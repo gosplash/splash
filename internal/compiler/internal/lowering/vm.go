@@ -399,6 +399,9 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		}
 		op.Args = []int{arg}
 	case *ast.BinaryExpr:
+		if e.Op == token.AND_AND || e.Op == token.OR_OR {
+			return b.shortCircuit(e)
+		}
 		var ok bool
 		op.Op, ok = binaryOps[e.Op]
 		if !ok {
@@ -509,6 +512,34 @@ func (b *functionBuilder) coalesce(expr *ast.NullCoalesceExpr, result ir.Kind) (
 	b.fn.Blocks[some].End = ir.Terminator{Op: ir.Jump, Target: join, Source: source}
 	b.current = join
 	return b.emit(ir.Instruction{Op: ir.Load, Type: payload, Index: slot, Source: source}), nil
+}
+
+func (b *functionBuilder) shortCircuit(expr *ast.BinaryExpr) (int, error) {
+	if b.module.Types[expr.Left] != types.Bool || b.module.Types[expr.Right] != types.Bool {
+		return -1, unsupported(expr.Pos(), "short-circuit operators require Bool operands")
+	}
+	left, err := b.valueAs(expr.Left, ir.Bool)
+	if err != nil {
+		return -1, err
+	}
+	result := len(b.fn.Locals)
+	b.fn.Locals = append(b.fn.Locals, ir.Bool)
+	b.emit(ir.Instruction{Op: ir.Store, Type: ir.Void, Index: result, Args: []int{left}, Source: expr.Pos()})
+	readRight, join := b.addBlock(), b.addBlock()
+	branch := ir.Terminator{Op: ir.Branch, Value: left, Target: readRight, Else: join, Source: expr.Pos()}
+	if expr.Op == token.OR_OR {
+		branch.Target, branch.Else = branch.Else, branch.Target
+	}
+	b.terminate(branch)
+	b.current = readRight
+	right, err := b.valueAs(expr.Right, ir.Bool)
+	if err != nil {
+		return -1, err
+	}
+	b.emit(ir.Instruction{Op: ir.Store, Type: ir.Void, Index: result, Args: []int{right}, Source: expr.Pos()})
+	b.terminate(ir.Terminator{Op: ir.Jump, Target: join, Source: expr.Pos()})
+	b.current = join
+	return b.emit(ir.Instruction{Op: ir.Load, Type: ir.Bool, Index: result, Source: expr.Pos()}), nil
 }
 
 func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruction) (int, error) {
