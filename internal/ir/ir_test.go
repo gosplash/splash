@@ -2,11 +2,43 @@ package ir
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"gosplash.dev/splash/internal/token"
 )
+
+func TestValidateListOperations(t *testing.T) {
+	intList, boolList := ListKind(Int), ListKind(Bool)
+	for _, test := range []struct {
+		name   string
+		make   Instruction
+		access Instruction
+		want   string
+	}{
+		{"typed list", Instruction{Op: MakeList, Type: intList, Dest: 2, Args: []int{0}}, Instruction{Op: ListAt, Type: Int, Dest: 3, Args: []int{2, 0}}, ""},
+		{"empty typed list", Instruction{Op: MakeList, Type: boolList, Dest: 2}, Instruction{Op: ListLength, Type: Int, Dest: 3, Args: []int{2}}, ""},
+		{"wrong element type", Instruction{Op: MakeList, Type: intList, Dest: 2, Args: []int{1}}, Instruction{}, "matching element types"},
+		{"unknown nominal kind", Instruction{Op: MakeList, Type: ListKind(RecordBase), Dest: 2}, Instruction{}, "known element type"},
+		{"oversize", Instruction{Op: MakeList, Type: intList, Dest: 2, Args: slices.Repeat([]int{0}, MaxListElements+1)}, Instruction{}, "at most"},
+		{"wrong index type", Instruction{Op: MakeList, Type: intList, Dest: 2, Args: []int{0}}, Instruction{Op: ListAt, Type: Int, Dest: 3, Args: []int{2, 1}}, "invalid result or operand types"},
+		{"wrong result type", Instruction{Op: MakeList, Type: intList, Dest: 2, Args: []int{0}}, Instruction{Op: ListAt, Type: Bool, Dest: 3, Args: []int{2, 0}}, "invalid result or operand types"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			program := Program{Functions: []Function{{Result: Void, Blocks: []Block{{
+				Ops: []Instruction{
+					{Op: Const, Type: Int, Dest: 0}, {Op: Const, Type: Bool, Dest: 1}, test.make, test.access,
+				},
+				End: Terminator{Op: Return, Value: -1},
+			}}}}}
+			err := Validate(program)
+			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Fatalf("Validate returned %v; want %q", err, test.want)
+			}
+		})
+	}
+}
 
 func TestValidateNestedRecordSchemas(t *testing.T) {
 	first, second, third := RecordBase, RecordBase+1, RecordBase+2

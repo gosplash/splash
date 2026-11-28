@@ -143,7 +143,7 @@ func recordFor(module *typechecker.TypedFile, decl *ast.TypeDecl, records map[*a
 	seen := make(map[string]bool, len(decl.Fields))
 	for _, field := range decl.Fields {
 		kind := annotationKind(module, field.Type, records)
-		fieldKind := ir.IsPrimitiveValue(kind) || kind >= ir.RecordBase
+		fieldKind := ir.IsPrimitiveValue(kind) || kind >= ir.RecordBase && ir.ListElement(kind) == 0
 		if !fieldKind || field.Default != nil || len(field.Annotations) != 0 {
 			return ir.Record{}, unsupported(field.Pos(), "VM requires supported record field types without defaults or annotations")
 		}
@@ -181,8 +181,17 @@ func annotationKind(module *typechecker.TypedFile, expr ast.TypeExpr, records ma
 		payload = optional.Inner
 	}
 	named, ok := payload.(*ast.NamedTypeExpr)
-	if !ok || len(named.TypeArgs) != 0 {
+	if !ok {
 		return 0
+	}
+	if len(named.TypeArgs) != 0 {
+		if named.Name != "List" || len(named.TypeArgs) != 1 {
+			return 0
+		}
+		element, ok := named.TypeArgs[0].(*ast.NamedTypeExpr)
+		if !ok || len(element.TypeArgs) != 0 {
+			return 0
+		}
 	}
 	return valueKind(module.Types[expr], records)
 }
@@ -200,6 +209,12 @@ func valueKind(typ types.Type, records map[*ast.TypeDecl]ir.Kind) ir.Kind {
 	}
 	if optional, ok := typ.(*types.OptionalType); ok {
 		return ir.OptionalKind(valueKind(optional.Inner, nil))
+	}
+	if list, ok := typ.(*types.ListType); ok {
+		switch list.Element.(type) {
+		case *types.PrimitiveType, *types.NamedType:
+			return ir.ListKind(valueKind(list.Element, records))
+		}
 	}
 	if named, ok := typ.(*types.NamedType); ok {
 		return records[named.Declaration]
@@ -340,6 +355,9 @@ func (b *functionBuilder) valueAs(expr ast.Expr, expected ir.Kind) (int, error) 
 		return -1, unsupported(expr.Pos(), "VM requires a resolved value type in the supported subset")
 	}
 	payload := ir.OptionalPayload(expected)
+	if expected != 0 && kind != expected && (ir.ListElement(expected) != 0 || ir.ListElement(kind) != 0) {
+		return -1, unsupported(expr.Pos(), fmt.Sprintf("list value boundary requires %s", expected))
+	}
 	if expected != 0 && kind != expected && (payload == 0 || kind != payload) &&
 		(payload != 0 || ir.OptionalPayload(kind) != 0) {
 		return -1, unsupported(expr.Pos(), fmt.Sprintf("optional value boundary requires %s", expected))
@@ -422,6 +440,21 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		op.Args = []int{b.use(left), right}
 	case *ast.StructLiteral:
 		return b.constructRecord(e, op)
+	case *ast.ListLiteral:
+		return b.constructList(e, op)
+	case *ast.IndexExpr:
+		list, err := b.capture(e.Object, 0)
+		if err != nil {
+			return -1, err
+		}
+		if ir.ListElement(list.kind) != op.Type {
+			return -1, unsupported(e.Pos(), "VM requires a resolved list element type for indexing")
+		}
+		index, err := b.valueAs(e.Index, ir.Int)
+		if err != nil {
+			return -1, err
+		}
+		op.Op, op.Args = ir.ListAt, []int{b.use(list), index}
 	case *ast.MemberExpr:
 		named, ok := b.module.Types[e.Object].(*types.NamedType)
 		if !ok || b.records[named.Declaration] == 0 {
@@ -564,6 +597,9 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 		if ir.OptionalPayload(value.kind) != 0 {
 			return -1, unsupported(field.Pos, "VM does not support optional record field values")
 		}
+		if ir.ListElement(value.kind) != 0 {
+			return -1, unsupported(field.Pos, "VM does not support list record field values")
+		}
 		values[field.Name] = value
 	}
 	for _, field := range declaration.Fields {
@@ -574,6 +610,29 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 		op.Args = append(op.Args, b.use(value))
 	}
 	op.Op = ir.MakeRecord
+	return b.emit(op), nil
+}
+
+func (b *functionBuilder) constructList(expr *ast.ListLiteral, op ir.Instruction) (int, error) {
+	element := ir.ListElement(op.Type)
+	if len(expr.Elements) > ir.MaxListElements {
+		return -1, unsupported(expr.Pos(), fmt.Sprintf("VM lists support at most %d elements", ir.MaxListElements))
+	}
+	values := make([]operand, 0, len(expr.Elements))
+	for _, expr := range expr.Elements {
+		value, err := b.capture(expr, element)
+		if err != nil {
+			return -1, err
+		}
+		if value.kind != element {
+			return -1, unsupported(expr.Pos(), "VM list construction requires the declared element type")
+		}
+		values = append(values, value)
+	}
+	for _, value := range values {
+		op.Args = append(op.Args, b.use(value))
+	}
+	op.Op = ir.MakeList
 	return b.emit(op), nil
 }
 

@@ -519,7 +519,7 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 		if s.Type != nil {
 			declType := tc.resolveTypeExpr(s.Type, typeParamEnv, true)
 			typed.Types[s.Type] = declType
-			valType = contextualizeNone(typed, s.Value, valType, declType)
+			valType = contextualizeLiteral(typed, s.Value, valType, declType)
 			if declType == types.Unknown {
 				tc.errorf(s.Type.Pos(), "unknown type %q", s.Type.String())
 			} else if !valType.IsAssignableTo(declType) {
@@ -532,7 +532,7 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 	case *ast.ReturnStmt:
 		if s.Value != nil {
 			valType := tc.checkExpr(s.Value, env, typed, typeParamEnv)
-			valType = contextualizeNone(typed, s.Value, valType, returnType)
+			valType = contextualizeLiteral(typed, s.Value, valType, returnType)
 			if returnType != types.Void && returnType != types.Unknown && valType != types.Unknown && !valType.IsAssignableTo(returnType) {
 				tc.typeMismatch(s.Pos(), returnType, valType, "cannot return %s from function returning %s")
 			}
@@ -569,11 +569,17 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 	}
 }
 
-// A direct none literal gets its type from an already resolved optional
+// A direct none or empty list literal gets its type from an already resolved
 // context. Other expressions retain the type established by checkExpr.
-func contextualizeNone(typed *TypedFile, expr ast.Expr, actual, expected types.Type) types.Type {
-	if _, literal := expr.(*ast.NoneLiteral); literal {
+func contextualizeLiteral(typed *TypedFile, expr ast.Expr, actual, expected types.Type) types.Type {
+	switch literal := expr.(type) {
+	case *ast.NoneLiteral:
 		if opt, optional := expected.(*types.OptionalType); optional && opt.Inner != types.Unknown {
+			typed.Types[expr] = expected
+			return expected
+		}
+	case *ast.ListLiteral:
+		if list, isList := expected.(*types.ListType); isList && len(literal.Elements) == 0 && list.Element != types.Unknown {
 			typed.Types[expr] = expected
 			return expected
 		}
@@ -656,7 +662,10 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 		if len(e.Elements) > 0 {
 			elemType := tc.checkExpr(e.Elements[0], env, typed, typeParamEnv)
 			for _, el := range e.Elements[1:] {
-				tc.checkExpr(el, env, typed, typeParamEnv)
+				actual := tc.checkExpr(el, env, typed, typeParamEnv)
+				if elemType != types.Unknown && actual != types.Unknown && !actual.IsAssignableTo(elemType) {
+					tc.typeMismatch(el.Pos(), elemType, actual, "cannot use %s as a list element of type %s")
+				}
 			}
 			result = &types.ListType{Element: elemType}
 		} else {
@@ -664,8 +673,11 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 		}
 	case *ast.IndexExpr:
 		objType := tc.checkExpr(e.Object, env, typed, typeParamEnv)
-		tc.checkExpr(e.Index, env, typed, typeParamEnv)
+		indexType := tc.checkExpr(e.Index, env, typed, typeParamEnv)
 		if lt, ok := objType.(*types.ListType); ok {
+			if indexType != types.Int && indexType != types.Unknown {
+				tc.typeMismatch(e.Index.Pos(), types.Int, indexType, "cannot use %s as a list index of type %s")
+			}
 			result = lt.Element
 		} else {
 			result = types.Unknown
@@ -768,8 +780,10 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 	// Generic call signatures are not instantiated by this checker.
 	if fnDecl == nil || len(fnDecl.TypeParams) == 0 {
 		for i, param := range ft.Params[:min(len(ft.Params), len(argTypes))] {
-			argTypes[i] = contextualizeNone(typed, e.Args[i], argTypes[i], param)
-			if record, ok := param.(*types.NamedType); ok && record.Declaration != nil &&
+			argTypes[i] = contextualizeLiteral(typed, e.Args[i], argTypes[i], param)
+			record, isRecord := param.(*types.NamedType)
+			list, isList := param.(*types.ListType)
+			if (isRecord && record.Declaration != nil || isList && list.Element != types.Unknown) &&
 				argTypes[i] != types.Unknown && !argTypes[i].IsAssignableTo(param) {
 				tc.errorf(e.Args[i].Pos(), "cannot pass %s as argument %d of type %s", argTypes[i].TypeName(), i+1, param.TypeName())
 			}

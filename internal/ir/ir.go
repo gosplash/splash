@@ -22,7 +22,16 @@ const (
 	RecordBase // Record kinds start here and index the program's record table.
 )
 
+// MaxListElements bounds the number of values copied into one immutable list.
+const MaxListElements = 4096
+
+// The high bit distinguishes lists from scalar and nominal record kinds.
+const listTag Kind = 1 << 31
+
 func (kind Kind) String() string {
+	if element := ListElement(kind); element != 0 {
+		return "List<" + element.String() + ">"
+	}
 	if payload := OptionalPayload(kind); payload != 0 {
 		return payload.String() + "?"
 	}
@@ -36,7 +45,7 @@ func (kind Kind) String() string {
 	case Bool:
 		return "Bool"
 	default:
-		if kind >= RecordBase {
+		if kind >= RecordBase && kind < listTag {
 			return fmt.Sprintf("record %d", kind-RecordBase)
 		}
 		return fmt.Sprintf("invalid kind %d", kind)
@@ -56,7 +65,7 @@ type Record struct {
 }
 
 func RecordFor(records []Record, kind Kind) (Record, bool) {
-	if kind < RecordBase || uint64(kind-RecordBase) >= uint64(len(records)) {
+	if kind < RecordBase || kind >= listTag || uint64(kind-RecordBase) >= uint64(len(records)) {
 		return Record{}, false
 	}
 	return records[kind-RecordBase], true
@@ -72,6 +81,27 @@ func CloneRecords(records []Record) []Record {
 
 func IsPrimitiveValue(kind Kind) bool {
 	return kind == Int || kind == Bool || kind == String
+}
+
+// ListKind encodes a scalar or nominal record element kind, or returns zero.
+// Validate verifies that a nominal element exists in the owning program.
+func ListKind(element Kind) Kind {
+	if !IsPrimitiveValue(element) && (element < RecordBase || element >= listTag) {
+		return 0
+	}
+	return listTag | element
+}
+
+// ListElement returns the element kind of a list, or zero for a non-list kind.
+func ListElement(kind Kind) Kind {
+	if kind < listTag {
+		return 0
+	}
+	element := kind &^ listTag
+	if !IsPrimitiveValue(element) && element < RecordBase {
+		return 0
+	}
+	return element
 }
 
 // OptionalKind returns the optional kind for a scalar payload, or zero.
@@ -103,6 +133,10 @@ func OptionalPayload(kind Kind) Kind {
 }
 
 func IsValue(records []Record, kind Kind) bool {
+	if element := ListElement(kind); element != 0 {
+		_, record := RecordFor(records, element)
+		return record || IsPrimitiveValue(element)
+	}
 	_, record := RecordFor(records, kind)
 	return record || IsPrimitiveValue(kind) || OptionalPayload(kind) != 0
 }
@@ -194,6 +228,9 @@ const (
 	Some
 	IsPresent
 	Unwrap
+	MakeList
+	ListAt
+	ListLength
 )
 
 // Instruction defines a fresh temporary in Dest when Type is non-void.
@@ -292,6 +329,9 @@ func validateBlocks(program Program, function Function) error {
 	for _, block := range function.Blocks {
 		temporaries := make(map[int]Kind)
 		for _, inst := range block.Ops {
+			if inst.Op == MakeList && len(inst.Args) > MaxListElements {
+				return invalid(inst.Source, "list construction supports at most %d values", MaxListElements)
+			}
 			operands := make([]Kind, 0, len(inst.Args))
 			for _, arg := range inst.Args {
 				kind, ok := temporaries[arg]
@@ -399,6 +439,25 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 			return invalid(inst.Source, "invalid field projection")
 		}
 		return nil
+	case MakeList:
+		element := ListElement(inst.Type)
+		if element == 0 || !IsValue(program.Records, inst.Type) || inst.Index != 0 {
+			return invalid(inst.Source, "list construction requires a known element type and no index")
+		}
+		for _, operand := range operands {
+			if operand != element {
+				return invalid(inst.Source, "list construction requires matching element types")
+			}
+		}
+		return nil
+	case ListAt, ListLength:
+		if len(operands) == 0 || inst.Index != 0 || !IsValue(program.Records, operands[0]) || ListElement(operands[0]) == 0 {
+			return invalid(inst.Source, "list operation requires a known list type")
+		}
+		if inst.Op == ListLength {
+			return expect(Int, operands[0])
+		}
+		return expect(ListElement(operands[0]), operands[0], Int)
 	default:
 		return invalid(inst.Source, "unknown operation %d", inst.Op)
 	}

@@ -41,11 +41,14 @@ const (
 	Some
 	IsPresent
 	Unwrap
+	MakeList
+	ListAt
+	ListLength
 )
 
 // Instruction uses Index for a local, function, branch target, or field slot.
-// Const specifies a primitive kind. Record and optional operations specify
-// the record or optional kind they operate on.
+// MakeList uses it for the element count. Const specifies a primitive kind.
+// Record, optional, and list operations specify the kind they operate on.
 type Instruction struct {
 	Op     Op
 	Index  int
@@ -114,7 +117,9 @@ func lowerFunction(fn ir.Function) Function {
 				instruction.Bool, instruction.Text = operation.Bool, operation.Text
 			case ir.MakeRecord, ir.None, ir.Some:
 				instruction.Kind = operation.Type
-			case ir.GetField, ir.IsPresent, ir.Unwrap:
+			case ir.MakeList:
+				instruction.Kind, instruction.Index = operation.Type, len(operation.Args)
+			case ir.GetField, ir.IsPresent, ir.Unwrap, ir.ListAt, ir.ListLength:
 				instruction.Kind = out.Locals[temps[operation.Args[0]]]
 				instruction.Index = operation.Index
 			}
@@ -158,6 +163,7 @@ func instructionOp(op ir.Op) Op {
 		ir.Ge: Ge, ir.Neg: Neg, ir.Not: Not, ir.Call: Call, ir.Print: Print,
 		ir.MakeRecord: MakeRecord, ir.GetField: GetField,
 		ir.None: None, ir.Some: Some, ir.IsPresent: IsPresent, ir.Unwrap: Unwrap,
+		ir.MakeList: MakeList, ir.ListAt: ListAt, ir.ListLength: ListLength,
 	}[op]
 }
 
@@ -222,6 +228,13 @@ func validateFunctionEncoding(fn Function, program Program) error {
 		case None, Some, IsPresent, Unwrap:
 			if ir.OptionalPayload(instruction.Kind) == 0 || instruction.Index != 0 {
 				return &ValidationError{Source: instruction.Source, Detail: "invalid optional instruction operands"}
+			}
+			continue
+		case MakeList, ListAt, ListLength:
+			if ir.ListElement(instruction.Kind) == 0 || !ir.IsValue(program.Records, instruction.Kind) ||
+				instruction.Index < 0 || instruction.Index > ir.MaxListElements ||
+				instruction.Op != MakeList && instruction.Index != 0 {
+				return &ValidationError{Source: instruction.Source, Detail: "invalid list instruction operands"}
 			}
 			continue
 		case Load, Store:
@@ -405,6 +418,28 @@ func (s *flowState) apply(fn Function, program Program, instruction Instruction)
 		}
 		record, _ := ir.RecordFor(program.Records, instruction.Kind)
 		s.stack = append(s.stack, record.Fields[instruction.Index])
+	case MakeList:
+		element := ir.ListElement(instruction.Kind)
+		base := len(s.stack) - instruction.Index
+		if base < 0 {
+			return badStack
+		}
+		for _, operand := range s.stack[base:] {
+			if operand != element {
+				return badStack
+			}
+		}
+		s.stack = append(s.stack[:base], instruction.Kind)
+	case ListAt:
+		if !s.pop(ir.Int) || !s.pop(instruction.Kind) {
+			return badStack
+		}
+		s.stack = append(s.stack, ir.ListElement(instruction.Kind))
+	case ListLength:
+		if !s.pop(instruction.Kind) {
+			return badStack
+		}
+		s.stack = append(s.stack, ir.Int)
 	case JumpIfFalse:
 		if !s.pop(ir.Bool) {
 			return badStack

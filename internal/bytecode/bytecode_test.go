@@ -88,6 +88,41 @@ func TestValidateRequiresUTF8InStringConstants(t *testing.T) {
 	}
 }
 
+func TestValidateChecksListOperands(t *testing.T) {
+	list := ir.ListKind(ir.Int)
+	position := token.Position{File: "list.splash", Line: 2, Column: 4}
+	constInt := Instruction{Op: Const, Kind: ir.Int}
+	for _, test := range []struct {
+		name   string
+		prefix []Instruction
+		op     Instruction
+	}{
+		{"negative count after return", []Instruction{{Op: Return}}, Instruction{Op: MakeList, Kind: list, Index: -1}},
+		{"oversized count after return", []Instruction{{Op: Return}}, Instruction{Op: MakeList, Kind: list, Index: ir.MaxListElements + 1}},
+		{"unknown record element after return", []Instruction{{Op: Return}}, Instruction{Op: MakeList, Kind: ir.ListKind(ir.RecordBase)}},
+		{"tagged kind passed to record instruction", []Instruction{{Op: Return}}, Instruction{Op: MakeRecord, Kind: list}},
+		{"wrong element on stack", []Instruction{{Op: Const, Kind: ir.Bool}}, Instruction{Op: MakeList, Kind: list, Index: 1}},
+		{"missing element on stack", nil, Instruction{Op: MakeList, Kind: list, Index: 1}},
+		{"wrong index on stack", []Instruction{{Op: MakeList, Kind: list}, {Op: Const, Kind: ir.Bool}}, Instruction{Op: ListAt, Kind: list}},
+		{"non-list length operand", []Instruction{constInt}, Instruction{Op: ListLength, Kind: list}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.op.Source = position
+			program := Program{Functions: []Function{{Result: ir.Void, Code: append(test.prefix, test.op, Instruction{Op: Return})}}}
+			var invalid *ValidationError
+			if err := Validate(program); !errors.As(err, &invalid) || invalid.Source != position {
+				t.Fatalf("want list validation error at %s, got %v", position, err)
+			}
+		})
+	}
+	program := Program{Entry: -1, Functions: []Function{{Result: ir.Int, Code: []Instruction{
+		constInt, {Op: MakeList, Kind: list, Index: 1}, {Op: ListLength, Kind: list}, {Op: Return},
+	}}}}
+	if err := Validate(program); err != nil {
+		t.Fatalf("valid list operations rejected: %v", err)
+	}
+}
+
 func TestValidateChecksRecordOperands(t *testing.T) {
 	first, second := ir.RecordBase, ir.RecordBase+1
 	pos := token.Position{File: "records.splash", Line: 5, Column: 5}

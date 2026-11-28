@@ -644,6 +644,24 @@ fn sample() -> Shipment { return Shipment { stock: `
 	t.Fatalf("expected a mismatched nominal field type error, got %v", diags)
 }
 
+func TestListTypeCheckingRejectsIncompatibleValues(t *testing.T) {
+	for _, test := range []struct{ name, source, want string }{
+		{"mixed literal", "fn main() { let values = [1, true] }", "list element"},
+		{"wrong index", "fn main() { println([1][true]) }", "list index"},
+		{"wrong argument", "fn accept(values: List<Int>) {}\nfn main() { accept([false]) }", "argument"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			diags := check("module main\n" + test.source + "\n")
+			for _, diag := range diags {
+				if diag.Severity == diagnostic.Error && strings.Contains(diag.Message, test.want) {
+					return
+				}
+			}
+			t.Fatalf("expected %q error, got %v", test.want, diags)
+		})
+	}
+}
+
 func TestAgentKeywordFunctionTypechecks(t *testing.T) {
 	src := `
 module app
