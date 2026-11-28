@@ -479,7 +479,6 @@ func TestVM001RejectsUnsupportedSourceBeforeOutput(t *testing.T) {
 		body string
 	}{
 		{"float", `println(4.2)`},
-		{"short circuit", `println(true && false)`},
 		{"guard", `guard true else { println("yes") }`},
 	} {
 		t.Run(test.name, func(t *testing.T) {

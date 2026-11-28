@@ -16,7 +16,10 @@ fn left(value: Bool) -> Bool { println("left") return value }
 fn right(value: Bool) -> Bool { println("right") return value }
 type Pair { first: Bool
  second: Bool }
-fn second(first: Bool, next: Bool) -> Bool { return next }
+fn second_if_first_is_false(first: Bool, next: Bool) -> Bool {
+    if first { return false }
+    return next
+}
 fn fault() -> Bool {
     let zero = 0
     return 1 / zero == 0
@@ -40,14 +43,25 @@ fn fault() -> Bool {
 		{
 			name: "preserves prior operands across a branch",
 			source: `fn main() {
-    println(left(true) == (left(false) || right(true)))
-    println(second(left(true), left(false) || right(true)))
-    let pair = Pair { second: left(true), first: left(false) || right(true) }
+    println(left(false) == (left(false) || right(true)))
+    println(second_if_first_is_false(left(false), left(false) || right(true)))
+    let pair = Pair { second: left(false), first: left(false) || right(true) }
     println(pair.first)
     println(pair.second)
 }
 `,
-			output: "left\nleft\nright\ntrue\nleft\nleft\nright\ntrue\nleft\nleft\nright\ntrue\ntrue\n",
+			output: "left\nleft\nright\nfalse\nleft\nleft\nright\ntrue\nleft\nleft\nright\ntrue\nfalse\n",
+		},
+		{
+			name: "composes with optional branches",
+			source: `fn main() {
+    let missing: Bool? = none
+    let present: Bool? = true
+    println((missing ?? left(false)) || (present ?? fault()))
+    println((present ?? fault()) || (missing ?? fault()))
+}
+`,
+			output: "left\ntrue\ntrue\n",
 		},
 		{
 			name:       "requires Boolean operands even when skipped",
@@ -62,7 +76,7 @@ fn fault() -> Bool {
 		{
 			name:       "skipped operand still requires admission",
 			source:     `fn main() { println(false && (1.5 < 2.5)) }`,
-			diagnostic: "SPLASH_VM_UNSUPPORTED_SOURCE",
+			diagnostic: "VM requires a resolved value type in the supported subset",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
