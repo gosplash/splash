@@ -63,6 +63,7 @@ fn main() {
 }
 `,
 			limits:     []string{"--max-instructions", "90"},
+			output:     "1\n",
 			diagnostic: "SPLASH_VM_INSTRUCTION_LIMIT",
 		},
 		{
@@ -83,6 +84,17 @@ fn main() {
 }
 `,
 			diagnostic: `missing declared effect Net for call to "external"`,
+		},
+		{
+			name: "VM admission checks loop body even for empty input",
+			source: `module main
+fn main() {
+    let empty: List<Int> = []
+    println("before")
+    for item in empty { 1 }
+}
+`,
+			diagnostic: "VM supports only call expressions as statements",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -105,16 +117,32 @@ fn main() {
 				t.Fatalf("want diagnostic containing %q, got %v and stderr %q", test.diagnostic, err, stderr)
 			}
 			if len(test.limits) != 0 {
-				if !strings.HasPrefix(stdout, "1\n") || strings.Contains(stdout, "done") {
-					t.Fatalf("budget must expire after iteration starts and before completion, output %q", stdout)
-				}
 				againOut, againErr, againRunErr := run()
 				if againRunErr == nil || againOut != stdout || againErr != stderr {
 					t.Fatalf("repeated run = %q, %q, %v, want deterministic exhaustion", againOut, againErr, againRunErr)
 				}
-			} else if stdout != test.output {
+			}
+			if stdout != test.output {
 				t.Fatalf("stdout = %q, want %q", stdout, test.output)
 			}
 		})
+	}
+}
+
+func TestListIterationMatchesIndependentOutputAcrossBackends(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", `module main
+fn main() { for item in [3, 5, 8] { println(item) } }
+`)
+	program, err := analyzeProgram(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := requireVerified(t, program)
+	const want = "3\n5\n8\n"
+	if got := runVM003(t, verified); got != want {
+		t.Fatalf("VM output = %q, want %q", got, want)
+	}
+	if got := runVM003GeneratedGo(t, verified); got != want {
+		t.Fatalf("Go output = %q, want %q", got, want)
 	}
 }
