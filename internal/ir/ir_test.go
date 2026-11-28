@@ -8,6 +8,46 @@ import (
 	"gosplash.dev/splash/internal/token"
 )
 
+func TestValidateNestedRecordSchemas(t *testing.T) {
+	first, second, third := RecordBase, RecordBase+1, RecordBase+2
+	for _, test := range []struct {
+		name    string
+		records []Record
+		want    string
+	}{
+		{"forward references and shared child", []Record{{Fields: []Kind{second, third}}, {Fields: []Kind{third}}, {Fields: []Kind{Int}}}, ""},
+		{"unknown field kind", []Record{{Fields: []Kind{second}}}, "invalid value type"},
+		{"direct cycle", []Record{{Fields: []Kind{first}}}, "recursive record schema"},
+		{"mutual cycle", []Record{{Fields: []Kind{second}}, {Fields: []Kind{first}}}, "recursive record schema"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			program := Program{Records: test.records, Functions: []Function{
+				{Result: Void, Blocks: []Block{{End: Terminator{Op: Return, Value: -1}}}},
+			}}
+			err := Validate(program)
+			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Fatalf("Validate returned %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestValidateChecksNominalNestedRecordFields(t *testing.T) {
+	child, impostor, parent := RecordBase, RecordBase+1, RecordBase+2
+	makeParent := Instruction{Op: MakeRecord, Type: parent, Dest: 2, Args: []int{1}}
+	ops := []Instruction{{Op: Const, Type: Int, Dest: 0}, {Op: MakeRecord, Type: child, Dest: 1, Args: []int{0}}, makeParent}
+	program := Program{Records: []Record{{Fields: []Kind{Int}}, {Fields: []Kind{Int}}, {Fields: []Kind{child}}}, Functions: []Function{
+		{Result: Void, Blocks: []Block{{Ops: ops, End: Terminator{Op: Return, Value: -1}}}},
+	}}
+	if err := Validate(program); err != nil {
+		t.Fatal(err)
+	}
+	ops[1].Type = impostor
+	if err := Validate(program); err == nil || !strings.Contains(err.Error(), "field") {
+		t.Fatalf("want a nominal field mismatch, got %v", err)
+	}
+}
+
 func TestValidateRequiresUTF8InStringConstants(t *testing.T) {
 	pos := token.Position{File: "strings.splash", Line: 2, Column: 5}
 	ops := []Instruction{{Op: Const, Type: String, Text: "水🌊", Source: pos}}

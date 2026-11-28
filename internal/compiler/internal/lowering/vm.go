@@ -43,7 +43,12 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 		module *typechecker.TypedFile
 		decl   *ast.FunctionDecl
 	}
+	type ownedRecord struct {
+		module *typechecker.TypedFile
+		decl   *ast.TypeDecl
+	}
 	var declarations []ownedFunction
+	var recordDeclarations []ownedRecord
 
 	for _, module := range modules {
 		if module == nil || module.File == nil || module.File.Module == nil {
@@ -61,12 +66,8 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 		for _, decl := range file.Declarations {
 			switch d := decl.(type) {
 			case *ast.TypeDecl:
-				record, err := recordFor(module, d)
-				if err != nil {
-					return ir.Program{}, err
-				}
-				records[d] = ir.RecordBase + ir.Kind(len(program.Records))
-				program.Records = append(program.Records, record)
+				records[d] = ir.RecordBase + ir.Kind(len(recordDeclarations))
+				recordDeclarations = append(recordDeclarations, ownedRecord{module: module, decl: d})
 			case *ast.FunctionDecl:
 				// Source verification has already checked sandbox constraints on
 				// this capture. Admission still excludes declared effects and
@@ -81,6 +82,16 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 				return ir.Program{}, unsupported(decl.Pos(), "declaration is outside the VM subset")
 			}
 		}
+	}
+
+	// All nominal kinds are available before lowering fields, including later
+	// declarations in the same module and qualified imports.
+	for _, owned := range recordDeclarations {
+		record, err := recordFor(owned.module, owned.decl, records)
+		if err != nil {
+			return ir.Program{}, err
+		}
+		program.Records = append(program.Records, record)
 	}
 
 	for id, owned := range declarations {
@@ -124,16 +135,17 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 	return program, nil
 }
 
-func recordFor(module *typechecker.TypedFile, decl *ast.TypeDecl) (ir.Record, error) {
+func recordFor(module *typechecker.TypedFile, decl *ast.TypeDecl, records map[*ast.TypeDecl]ir.Kind) (ir.Record, error) {
 	if len(decl.TypeParams) != 0 || len(decl.Annotations) != 0 {
 		return ir.Record{}, unsupported(decl.Pos(), "VM requires plain, non-generic record declarations")
 	}
 	var record ir.Record
 	seen := make(map[string]bool, len(decl.Fields))
 	for _, field := range decl.Fields {
-		kind := annotationKind(module, field.Type, nil)
-		if !ir.IsPrimitiveValue(kind) || field.Default != nil || len(field.Annotations) != 0 {
-			return ir.Record{}, unsupported(field.Pos(), "VM requires primitive record fields without defaults or annotations")
+		kind := annotationKind(module, field.Type, records)
+		fieldKind := ir.IsPrimitiveValue(kind) || kind >= ir.RecordBase
+		if !fieldKind || field.Default != nil || len(field.Annotations) != 0 {
+			return ir.Record{}, unsupported(field.Pos(), "VM requires supported record field types without defaults or annotations")
 		}
 		if seen[field.Name] {
 			return ir.Record{}, unsupported(field.Pos(), "VM requires distinct record field names")

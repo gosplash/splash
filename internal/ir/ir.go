@@ -73,6 +73,53 @@ func IsValue(records []Record, kind Kind) bool {
 	return record || IsPrimitiveValue(kind)
 }
 
+// ValidateRecordSchemas checks field kinds and rejects required field cycles.
+// Nested record values are finite, and repeated field types may share a schema.
+func ValidateRecordSchemas(records []Record) error {
+	const (
+		visiting = 1
+		complete = 2
+	)
+	type frame struct{ record, nextField int }
+	state := make([]uint8, len(records))
+	var path []frame
+	for root := range records {
+		if state[root] == complete {
+			continue
+		}
+		state[root] = visiting
+		path = append(path, frame{record: root})
+		for len(path) != 0 {
+			top := &path[len(path)-1]
+			fields := records[top.record].Fields
+			if top.nextField == len(fields) {
+				state[top.record] = complete
+				path = path[:len(path)-1]
+				continue
+			}
+			field := top.nextField
+			top.nextField++
+			kind := fields[field]
+			if IsPrimitiveValue(kind) {
+				continue
+			}
+			if _, ok := RecordFor(records, kind); !ok {
+				return fmt.Errorf("record %d field %d has invalid value type %s", top.record, field, kind)
+			}
+			child := int(kind - RecordBase)
+			switch state[child] {
+			case visiting:
+				return fmt.Errorf("recursive record schema at record %d field %d", top.record, field)
+			case complete:
+				continue
+			}
+			state[child] = visiting
+			path = append(path, frame{record: child})
+		}
+	}
+	return nil
+}
+
 type Function struct {
 	Params []Kind
 	Result Kind
@@ -162,12 +209,8 @@ func invalid(source token.Position, format string, args ...any) error {
 // Validate checks structure and types everywhere, and definite local
 // initialization on every reachable control-flow path.
 func Validate(program Program) error {
-	for index, record := range program.Records {
-		for field, kind := range record.Fields {
-			if !IsPrimitiveValue(kind) {
-				return invalid(token.Position{}, "record %d field %d requires a primitive value type", index, field)
-			}
-		}
+	if err := ValidateRecordSchemas(program.Records); err != nil {
+		return &ValidationError{Detail: err.Error()}
 	}
 	if program.Entry < 0 || program.Entry >= len(program.Functions) {
 		return invalid(token.Position{}, "invalid entry function %d", program.Entry)

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"gosplash.dev/splash/internal/ir"
@@ -111,6 +112,44 @@ func TestValidateChecksRecordOperands(t *testing.T) {
 				t.Fatalf("want record error at %s, got %v", pos, err)
 			}
 		})
+	}
+}
+
+func TestValidateNestedRecordSchemas(t *testing.T) {
+	parent, child := ir.RecordBase, ir.RecordBase+1
+	for _, test := range []struct {
+		name    string
+		records []ir.Record
+		want    string
+	}{
+		{"forward reference", []ir.Record{{Fields: []ir.Kind{child}}, {Fields: []ir.Kind{ir.Int}}}, ""},
+		{"unknown kind", []ir.Record{{Fields: []ir.Kind{child}}}, "invalid value type"},
+		{"cycle", []ir.Record{{Fields: []ir.Kind{child}}, {Fields: []ir.Kind{parent}}}, "recursive record schema"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			program := Program{Records: test.records, Functions: []Function{{Result: ir.Void, Code: []Instruction{{Op: Return}}}}}
+			err := Validate(program)
+			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Fatalf("Validate returned %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestValidateChecksNominalNestedRecordFields(t *testing.T) {
+	child, impostor, parent := ir.RecordBase, ir.RecordBase+1, ir.RecordBase+2
+	pos := token.Position{File: "records.splash", Line: 5, Column: 5}
+	code := []Instruction{{Op: Const, Kind: ir.Int}, {Op: MakeRecord, Kind: child}, {Op: MakeRecord, Kind: parent, Source: pos}, {Op: Return}}
+	program := Program{Entry: -1, Records: []ir.Record{{Fields: []ir.Kind{ir.Int}}, {Fields: []ir.Kind{ir.Int}}, {Fields: []ir.Kind{child}}}, Functions: []Function{
+		{Result: parent, Code: code},
+	}}
+	if err := Validate(program); err != nil {
+		t.Fatal(err)
+	}
+	code[1].Kind = impostor
+	var invalid *ValidationError
+	if err := Validate(program); !errors.As(err, &invalid) || invalid.Source != pos || !strings.Contains(invalid.Detail, "incorrect operand types") {
+		t.Fatalf("want a nominal field mismatch at %s, got %v", pos, err)
 	}
 }
 
