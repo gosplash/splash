@@ -36,7 +36,7 @@ type testAuthorityReport struct {
 				Reason        string
 				Kind          string
 				Before, After *struct {
-					Parameters []struct{ TypeIdentity struct{ Name, Path string } }
+					Parameters []struct{ TypeIdentity *testTypeIdentity }
 				}
 			}
 		}
@@ -92,7 +92,9 @@ func TestAuthorityDiffPreservesDeclarationOwnershipAndNominalBindings(t *testing
 	signature := signatures.Changes[0]
 	if signature.Kind != "modified" || signature.Function.Path != "main.splash" ||
 		signature.Function.Name != "receive" || signature.Before == nil || signature.After == nil ||
-		len(signature.Before.Parameters) != 1 || len(signature.After.Parameters) != 1 || signature.Before.Parameters[0].TypeIdentity.Path != "books.splash" ||
+		len(signature.Before.Parameters) != 1 || len(signature.After.Parameters) != 1 ||
+		signature.Before.Parameters[0].TypeIdentity == nil || signature.After.Parameters[0].TypeIdentity == nil ||
+		signature.Before.Parameters[0].TypeIdentity.Path != "books.splash" ||
 		signature.After.Parameters[0].TypeIdentity.Path != "warehouse.splash" {
 		t.Fatalf("nominal type rebinding was not reported: %s", raw)
 	}
@@ -298,5 +300,137 @@ func TestAuthorityDiffKeepsConcreteChangesWithinSymbolicTypes(t *testing.T) {
 				t.Fatalf("expected a concrete type change and generic uncertainty: %s", raw)
 			}
 		})
+	}
+}
+
+func TestAuthorityDiffKeepsConcreteChangesWithinErasedTypeApplications(t *testing.T) {
+	binary := buildSplashCLI(t)
+	for _, tc := range []struct{ name, baseType, headType, status, kind string }{
+		{"result arm", "Result<Int<Missing>, Int>", "Result<Int<Missing>, Bool>", "changed", "modified"},
+		{"callback result", "fn(List<Int<Missing>>) -> Int", "fn(List<Int<Missing>>) -> Bool", "changed", "modified"},
+		{"erased arguments only", "Result<Int<Missing>, Int>", "Result<Int<Other>, Int>", "indeterminate", "indeterminate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const source = "module app\nfn handle(value: %s) {}\n"
+			base := writeSplashFile(t, t.TempDir(), "main.splash", fmt.Sprintf(source, tc.baseType))
+			head := writeSplashFile(t, t.TempDir(), "main.splash", fmt.Sprintf(source, tc.headType))
+			report, raw := runTestAuthorityDiff(t, binary, base, head, 0)
+			if report.Comparison == nil {
+				t.Fatalf("missing comparison: %s", raw)
+			}
+			signatures := report.Comparison.PublicSignatures
+			if signatures.Status != tc.status || signatures.Complete ||
+				len(signatures.Changes) != 1 || signatures.Changes[0].Kind != tc.kind ||
+				signatures.Changes[0].Reason == "" {
+				t.Fatalf("wrong comparison for an incomplete signature: %s", raw)
+			}
+			change := signatures.Changes[0]
+			if change.Before == nil || change.After == nil ||
+				len(change.Before.Parameters) != 1 || len(change.After.Parameters) != 1 ||
+				change.Before.Parameters[0].TypeIdentity != nil || change.After.Parameters[0].TypeIdentity != nil {
+				t.Fatalf("serialized an incomplete type identity: %s", raw)
+			}
+		})
+	}
+}
+
+func TestAuthorityDiffReportsPrivilegedMovesAndGrantChangesWithIncompleteSignatures(t *testing.T) {
+	binary := buildSplashCLI(t)
+	makeCapture := func(t *testing.T, moduleFile, grant, extra string) string {
+		t.Helper()
+		dir := t.TempDir()
+		writeSplashFile(t, dir, moduleFile+".splash", "module inventory\nexpose Item\ntype Item { count: Int }\n"+
+			"fn replenish() needs Net, DB.write {}\n"+extra+"\n")
+		return writeSplashFile(t, dir, "main.splash", "module app\nexpose identity\nuse "+moduleFile+" as stock\n"+
+			"fn identity<T>(value: T) -> T { return value }\nfn adjust() needs "+grant+" {}\n")
+	}
+	base := makeCapture(t, "old_ops", "DB.read", "fn retire() needs DB.read {}")
+	head := makeCapture(t, "new_ops", "DB", "fn propose() needs Queue {}")
+	report, raw := runTestAuthorityDiff(t, binary, base, head, 0)
+	if report.Comparison == nil || report.Comparison.PublicSignatures.Status != "indeterminate" ||
+		report.Comparison.PublicSignatures.Complete || report.Comparison.DeclaredAuthority.Status != "changed" {
+		t.Fatalf("incomplete signature evidence obscured known declared changes: %s", raw)
+	}
+	changes := report.Comparison.DeclaredAuthority.Changes
+	want := []struct {
+		path, name, kind string
+		added, removed   []string
+	}{
+		{"main.splash", "adjust", "modified", []string{"DB.write"}, []string{}},
+		{"new_ops.splash", "propose", "added", []string{"Queue"}, []string{}},
+		{"new_ops.splash", "replenish", "added", []string{"DB.write", "Net"}, []string{}},
+		{"old_ops.splash", "replenish", "removed", []string{}, []string{"DB.write", "Net"}},
+		{"old_ops.splash", "retire", "removed", []string{}, []string{"DB.read"}},
+	}
+	if len(changes) != len(want) {
+		t.Fatalf("missing declaration or grant changes: %s", raw)
+	}
+	for i, change := range changes {
+		expected := want[i]
+		if change.Function.Path != expected.path || change.Function.Name != expected.name ||
+			change.Kind != expected.kind || !reflect.DeepEqual(change.Added, expected.added) ||
+			!reflect.DeepEqual(change.Removed, expected.removed) {
+			t.Fatalf("declaration change %d = %+v, want %+v", i, change, expected)
+		}
+	}
+}
+
+func TestAuthorityDiffIgnoresDeclarationAndLabelOrdering(t *testing.T) {
+	binary := buildSplashCLI(t)
+	const first = "module inventory\nfn retain() needs DB.read, DB.write, Net {}\nfn count() -> Int { return 1 }\n"
+	const reordered = "module inventory\nfn count() -> Int { return 1 }\nfn retain() needs Net, DB.write, DB.read {}\n"
+	base := writeSplashFile(t, t.TempDir(), "main.splash", first)
+	head := writeSplashFile(t, t.TempDir(), "main.splash", reordered)
+	for _, tc := range []struct {
+		name, head string
+		identical  bool
+	}{
+		{"identical", base, true},
+		{"reordered", head, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, raw := runTestAuthorityDiff(t, binary, base, tc.head, 0)
+			if report.Comparison == nil || report.Base.Identity == nil || report.Head.Identity == nil ||
+				(report.Base.Identity.AnalysisID == report.Head.Identity.AnalysisID) != tc.identical {
+				t.Fatalf("wrong capture identity: %s", raw)
+			}
+			authority, signatures := report.Comparison.DeclaredAuthority, report.Comparison.PublicSignatures
+			if authority.Status != "unchanged" || len(authority.Changes) != 0 ||
+				signatures.Status != "unchanged" || !signatures.Complete || len(signatures.Changes) != 0 {
+				t.Fatalf("ordering created semantic changes: %s", raw)
+			}
+			if _, again := runTestAuthorityDiff(t, binary, base, tc.head, 0); !bytes.Equal(raw, again) {
+				t.Fatalf("comparison was nondeterministic: %s vs %s", raw, again)
+			}
+		})
+	}
+}
+
+func TestAuthorityDiffScopesUnchangedGrantsDespiteNewReachability(t *testing.T) {
+	binary := buildSplashCLI(t)
+	const source = "module inventory\nfn record() needs DB.write {}\nagent fn reconcile() needs DB.write { %s }\n"
+	base := writeSplashFile(t, t.TempDir(), "main.splash", fmt.Sprintf(source, ""))
+	head := writeSplashFile(t, t.TempDir(), "main.splash", fmt.Sprintf(source, "record()"))
+	before, beforeRaw := readDependencies(t, binary, "callees", base, "reconcile", "--transitive")
+	after, afterRaw := readDependencies(t, binary, "callees", head, "reconcile", "--transitive")
+	if before.Result == nil || len(before.Result.Relationships) != 0 || before.Result.Coverage.Status != "complete" ||
+		after.Result == nil || len(after.Result.Relationships) != 1 || after.Result.Coverage.Status != "complete" ||
+		after.Result.Relationships[0].Function.Symbol != "inventory.record" {
+		t.Fatalf("control did not add a resolved reachable declaration: %s vs %s", beforeRaw, afterRaw)
+	}
+
+	report, raw := runTestAuthorityDiff(t, binary, base, head, 0)
+	if report.Comparison == nil || report.Base.Identity == nil || report.Head.Identity == nil ||
+		report.Base.Identity.AnalysisID == report.Head.Identity.AnalysisID ||
+		report.Comparison.DeclaredAuthority.Status != "unchanged" ||
+		report.Comparison.PublicSignatures.Status != "unchanged" {
+		t.Fatalf("expected equal modeled properties on distinct captures: %s", raw)
+	}
+	var wire struct {
+		Comparison map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil || len(wire.Comparison) != 2 ||
+		wire.Comparison["declaredAuthority"] == nil || wire.Comparison["publicSignatures"] == nil {
+		t.Fatalf("comparison claimed additional properties: %s (%v)", raw, err)
 	}
 }

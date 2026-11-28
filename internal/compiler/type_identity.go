@@ -77,3 +77,45 @@ func (a *analysis) typeArguments(input []types.Type) []TypeIdentity {
 	}
 	return out
 }
+
+// partialSignatureTypeIdentity keeps checked container shapes and available
+// children for comparison. An erased application contributes an unknown
+// child. The published signature still uses the complete-only projection.
+func (a *analysis) partialSignatureTypeIdentity(expr ast.TypeExpr, checked types.Type) TypeIdentity {
+	switch expr := expr.(type) {
+	case *ast.NamedTypeExpr:
+		if len(expr.TypeArgs) == 0 {
+			return a.typeIdentity(checked)
+		}
+		switch checked := checked.(type) {
+		case *types.ListType:
+			if len(expr.TypeArgs) == 1 {
+				element := a.partialSignatureTypeIdentity(expr.TypeArgs[0], checked.Element)
+				return TypeIdentity{Kind: "list", Arguments: []TypeIdentity{element}}
+			}
+		case *types.ResultType:
+			if len(expr.TypeArgs) == 2 {
+				okType := a.partialSignatureTypeIdentity(expr.TypeArgs[0], checked.Ok)
+				errType := a.partialSignatureTypeIdentity(expr.TypeArgs[1], checked.Err)
+				return TypeIdentity{Kind: "result", Arguments: []TypeIdentity{okType, errType}}
+			}
+		}
+	case *ast.OptionalTypeExpr:
+		if optional, ok := checked.(*types.OptionalType); ok {
+			inner := a.partialSignatureTypeIdentity(expr.Inner, optional.Inner)
+			return TypeIdentity{Kind: "optional", Arguments: []TypeIdentity{inner}}
+		}
+	case *ast.FnTypeExpr:
+		if fn, ok := checked.(*types.FunctionType); ok && len(fn.Params) == len(expr.Params) {
+			params := make([]TypeIdentity, len(expr.Params))
+			for i, param := range expr.Params {
+				params[i] = a.partialSignatureTypeIdentity(param, fn.Params[i])
+			}
+			ret := a.partialSignatureTypeIdentity(expr.ReturnType, fn.Return)
+			return TypeIdentity{Kind: "function", Parameters: params, ReturnType: &ret}
+		}
+	default:
+		return a.typeIdentity(checked)
+	}
+	return TypeIdentity{}
+}

@@ -75,6 +75,7 @@ type authorityFunctionFacts struct {
 type authorityPublicFunction struct {
 	shape       Signature
 	checkedType *types.FunctionType
+	declaration *ast.FunctionDecl
 }
 
 func (f *authorityPublicFunction) displaySignature() *Signature {
@@ -128,7 +129,7 @@ func CompareAuthority(base, head *VerifiedProgram) (AuthorityComparison, error) 
 				Added: (next.declared &^ old.declared).Labels(), Removed: (old.declared &^ next.declared).Labels(),
 			})
 		}
-		comparison.PublicSignatures.add(id, old.public, next.public)
+		comparison.PublicSignatures.add(base.verified, head.verified, id, old.public, next.public)
 	}
 	return comparison, nil
 }
@@ -163,7 +164,7 @@ func (a *analysis) authorityFacts() (map[AuthorityFunctionID]authorityFunctionFa
 			if len(exposes) == 0 || exposes[function.Name] {
 				fnType := checkedFunctionType(owner, function)
 				functionFacts.public = &authorityPublicFunction{
-					shape: a.functionSignatureShape(fnType, function), checkedType: fnType,
+					shape: a.functionSignatureShape(fnType, function), checkedType: fnType, declaration: function,
 				}
 			}
 			result[id] = functionFacts
@@ -172,7 +173,7 @@ func (a *analysis) authorityFacts() (map[AuthorityFunctionID]authorityFunctionFa
 	return result, nil
 }
 
-func (c *PublicSignatureComparison) add(id AuthorityFunctionID, before, after *authorityPublicFunction) {
+func (c *PublicSignatureComparison) add(base, head *analysis, id AuthorityFunctionID, before, after *authorityPublicFunction) {
 	if before == nil && after == nil {
 		return
 	}
@@ -186,7 +187,7 @@ func (c *PublicSignatureComparison) add(id AuthorityFunctionID, before, after *a
 		kind = "added"
 	case after == nil:
 		kind = "removed"
-	case knownSignatureDifference(&before.shape, &after.shape):
+	case knownSignatureDifference(base, head, before, after):
 		kind = "modified"
 	case reason != "":
 		kind = "indeterminate"
@@ -225,15 +226,38 @@ func (f *authorityPublicFunction) uncertainty() string {
 	return ""
 }
 
-func knownSignatureDifference(a, b *Signature) bool {
-	if a.Async != b.Async || len(a.TypeParameters) != len(b.TypeParameters) ||
-		differentKnownTypes(a.ReturnTypeIdentity, b.ReturnTypeIdentity) {
+func knownSignatureDifference(base, head *analysis, before, after *authorityPublicFunction) bool {
+	a, b := &before.shape, &after.shape
+	if a.Async != b.Async || len(a.TypeParameters) != len(b.TypeParameters) || len(a.Parameters) != len(b.Parameters) {
 		return true
 	}
-	return !slices.EqualFunc(a.Parameters, b.Parameters, func(a, b Parameter) bool {
-		return a.Name == b.Name && a.HasDefault == b.HasDefault && a.Variadic == b.Variadic &&
-			!differentKnownTypes(a.TypeIdentity, b.TypeIdentity)
-	})
+	oldReturn, newReturn := a.ReturnTypeIdentity, b.ReturnTypeIdentity
+	if oldReturn.Kind == "" {
+		oldReturn = base.partialSignatureTypeIdentity(before.declaration.ReturnType, before.checkedType.Return)
+	}
+	if newReturn.Kind == "" {
+		newReturn = head.partialSignatureTypeIdentity(after.declaration.ReturnType, after.checkedType.Return)
+	}
+	if differentKnownTypes(oldReturn, newReturn) {
+		return true
+	}
+	for i, old := range a.Parameters {
+		next := b.Parameters[i]
+		if old.Name != next.Name || old.HasDefault != next.HasDefault || old.Variadic != next.Variadic {
+			return true
+		}
+		oldType, nextType := old.TypeIdentity, next.TypeIdentity
+		if oldType.Kind == "" {
+			oldType = base.partialSignatureTypeIdentity(before.declaration.Params[i].Type, before.checkedType.Params[i])
+		}
+		if nextType.Kind == "" {
+			nextType = head.partialSignatureTypeIdentity(after.declaration.Params[i].Type, after.checkedType.Params[i])
+		}
+		if differentKnownTypes(oldType, nextType) {
+			return true
+		}
+	}
+	return false
 }
 
 // Compare established parts of a checked type independently. An unknown or

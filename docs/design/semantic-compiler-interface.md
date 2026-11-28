@@ -440,6 +440,8 @@ Functions match by capture-relative file locator, declared module name and funct
 
 Each property reports `unchanged`, `changed`, or `indeterminate`. Public membership changes are established from the exposed declaration sets. A known change keeps the status `changed` when another signature is indeterminate. In that case `complete` is false and the report includes the uncertain entries and reasons alongside the known changes. Function body behavior, default expressions, type declaration layouts, inferred effects, approval paths, tool schemas and agent reachability require separate evidence.
 
+For example, a body edit can make an existing function with a `DB.write` grant newly reachable from an agent while `declaredAuthority.status` stays `unchanged`. That status compares declared labels and declaration membership. Review newly reachable operations and changes to approval paths using separate evidence.
+
 This command supports source review. A release gate still needs protected base and head acquisition, a pinned verifier, coverage of the properties it enforces, and linkage to the released artifact.
 
 ### Further authority snapshot work
