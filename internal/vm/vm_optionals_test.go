@@ -44,7 +44,7 @@ func TestVMOptionalRejectsMalformedBytecode(t *testing.T) {
 		name string
 		code []bytecode.Instruction
 	}{
-		{"invalid optional encoding", []bytecode.Instruction{{Op: bytecode.None, Kind: ir.Int}, {Op: bytecode.Store}}},
+		{"invalid optional encoding", []bytecode.Instruction{{Op: bytecode.None, Kind: ir.Int}, {Op: bytecode.Print}}},
 		{"wrong payload", []bytecode.Instruction{{Op: bytecode.Const, Kind: ir.Bool}, {Op: bytecode.Some, Kind: ir.IntOptional}, {Op: bytecode.Store}}},
 		{"wrong optional operand", []bytecode.Instruction{{Op: bytecode.None, Kind: ir.StringOptional}, {Op: bytecode.IsPresent, Kind: ir.IntOptional}, {Op: bytecode.Print}}},
 		{"wrong local type", []bytecode.Instruction{{Op: bytecode.None, Kind: ir.BoolOptional}, {Op: bytecode.Store}}},
