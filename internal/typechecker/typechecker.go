@@ -519,6 +519,7 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 		if s.Type != nil {
 			declType := tc.resolveTypeExpr(s.Type, typeParamEnv, true)
 			typed.Types[s.Type] = declType
+			valType = contextualizeNone(typed, s.Value, valType, declType)
 			if declType == types.Unknown {
 				tc.errorf(s.Type.Pos(), "unknown type %q", s.Type.String())
 			} else if !valType.IsAssignableTo(declType) {
@@ -531,6 +532,7 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 	case *ast.ReturnStmt:
 		if s.Value != nil {
 			valType := tc.checkExpr(s.Value, env, typed, typeParamEnv)
+			valType = contextualizeNone(typed, s.Value, valType, returnType)
 			if returnType != types.Void && returnType != types.Unknown && valType != types.Unknown && !valType.IsAssignableTo(returnType) {
 				tc.typeMismatch(s.Pos(), returnType, valType, "cannot return %s from function returning %s")
 			}
@@ -565,6 +567,18 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 	default:
 		tc.markEffectGap(stmt.Pos(), "unsupported statement")
 	}
+}
+
+// A direct none literal gets its type from an already resolved optional
+// context. Other expressions retain the type established by checkExpr.
+func contextualizeNone(typed *TypedFile, expr ast.Expr, actual, expected types.Type) types.Type {
+	if _, literal := expr.(*ast.NoneLiteral); literal {
+		if opt, optional := expected.(*types.OptionalType); optional && opt.Inner != types.Unknown {
+			typed.Types[expr] = expected
+			return expected
+		}
+	}
+	return actual
 }
 
 func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type) types.Type {
@@ -754,6 +768,7 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 	// Generic call signatures are not instantiated by this checker.
 	if fnDecl == nil || len(fnDecl.TypeParams) == 0 {
 		for i, param := range ft.Params[:min(len(ft.Params), len(argTypes))] {
+			argTypes[i] = contextualizeNone(typed, e.Args[i], argTypes[i], param)
 			if record, ok := param.(*types.NamedType); ok && record.Declaration != nil &&
 				argTypes[i] != types.Unknown && !argTypes[i].IsAssignableTo(param) {
 				tc.errorf(e.Args[i].Pos(), "cannot pass %s as argument %d of type %s", argTypes[i].TypeName(), i+1, param.TypeName())

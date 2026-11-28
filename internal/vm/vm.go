@@ -25,6 +25,7 @@ const (
 	OutputError       ErrorCode = "SPLASH_VM_OUTPUT_ERROR"
 	IntegerOverflow   ErrorCode = "SPLASH_RUNTIME_INTEGER_OVERFLOW"
 	DivisionByZero    ErrorCode = "SPLASH_RUNTIME_DIVISION_BY_ZERO"
+	AbsentOptional    ErrorCode = "SPLASH_RUNTIME_ABSENT_OPTIONAL"
 )
 
 type Error struct {
@@ -49,11 +50,16 @@ type Limits struct {
 }
 
 type Value struct {
-	Kind   ir.Kind
-	Int    int64
-	Bool   bool
-	Text   string
-	record *recordValue
+	Kind ir.Kind
+	// Retain the original kind independently of Kind, which callers can
+	// change on their copy of a returned value.
+	optionalKind ir.Kind
+
+	Int     int64
+	Bool    bool
+	present bool
+	Text    string
+	record  *recordValue
 }
 
 // Records own their fields and share only an immutable handle when copied.
@@ -127,7 +133,11 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 		if argument.Kind != fn.Params[index] {
 			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument type does not match function signature"}
 		}
-		if argument.Kind == ir.String && !utf8.ValidString(argument.Text) {
+		payload := ir.OptionalPayload(argument.Kind)
+		if payload != 0 && argument.optionalKind != argument.Kind || payload == 0 && argument.optionalKind != 0 {
+			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument requires a value of the expected optional type"}
+		}
+		if (argument.Kind == ir.String || payload == ir.String && argument.present) && !utf8.ValidString(argument.Text) {
 			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "string argument must be valid UTF-8"}
 		}
 		if (argument.record != nil || argument.Kind >= ir.RecordBase) &&
@@ -158,6 +168,22 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 		switch instruction.Op {
 		case bytecode.Const:
 			current.stack = append(current.stack, Value{Kind: instruction.Kind, Int: instruction.Int, Bool: instruction.Bool, Text: instruction.Text})
+		case bytecode.None:
+			current.stack = append(current.stack, Value{Kind: instruction.Kind, optionalKind: instruction.Kind})
+		case bytecode.Some:
+			value := current.pop()
+			value.Kind, value.optionalKind, value.present = instruction.Kind, instruction.Kind, true
+			current.stack = append(current.stack, value)
+		case bytecode.IsPresent:
+			value := current.pop()
+			current.stack = append(current.stack, Value{Kind: ir.Bool, Bool: value.present})
+		case bytecode.Unwrap:
+			value := current.pop()
+			if !value.present {
+				return fail(AbsentOptional, "cannot unwrap an absent optional")
+			}
+			value.Kind, value.optionalKind, value.present = ir.OptionalPayload(instruction.Kind), 0, false
+			current.stack = append(current.stack, value)
 		case bytecode.Load:
 			current.stack = append(current.stack, current.locals[instruction.Index])
 		case bytecode.Store:

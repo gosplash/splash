@@ -16,10 +16,16 @@ const (
 	String
 	Int
 	Bool
+	StringOptional
+	IntOptional
+	BoolOptional
 	RecordBase // Record kinds start here and index the program's record table.
 )
 
 func (kind Kind) String() string {
+	if payload := OptionalPayload(kind); payload != 0 {
+		return payload.String() + "?"
+	}
 	switch kind {
 	case Void:
 		return "Void"
@@ -68,9 +74,37 @@ func IsPrimitiveValue(kind Kind) bool {
 	return kind == Int || kind == Bool || kind == String
 }
 
+// OptionalKind returns the optional kind for a scalar payload, or zero.
+func OptionalKind(payload Kind) Kind {
+	switch payload {
+	case String:
+		return StringOptional
+	case Int:
+		return IntOptional
+	case Bool:
+		return BoolOptional
+	default:
+		return 0
+	}
+}
+
+// OptionalPayload returns the scalar kind of an optional, or zero.
+func OptionalPayload(kind Kind) Kind {
+	switch kind {
+	case StringOptional:
+		return String
+	case IntOptional:
+		return Int
+	case BoolOptional:
+		return Bool
+	default:
+		return 0
+	}
+}
+
 func IsValue(records []Record, kind Kind) bool {
 	_, record := RecordFor(records, kind)
-	return record || IsPrimitiveValue(kind)
+	return record || IsPrimitiveValue(kind) || OptionalPayload(kind) != 0
 }
 
 // ValidateRecordSchemas checks field kinds and rejects required field cycles.
@@ -156,6 +190,10 @@ const (
 	Print
 	MakeRecord
 	GetField
+	None
+	Some
+	IsPresent
+	Unwrap
 )
 
 // Instruction defines a fresh temporary in Dest when Type is non-void.
@@ -329,6 +367,23 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 			return invalid(inst.Source, "print requires one value operand and a Void result")
 		}
 		return nil
+	case None, Some:
+		payload := OptionalPayload(inst.Type)
+		if payload == 0 || inst.Index != 0 {
+			return invalid(inst.Source, "optional construction requires a scalar optional result")
+		}
+		if inst.Op == None {
+			return expect(inst.Type)
+		}
+		return expect(inst.Type, payload)
+	case IsPresent, Unwrap:
+		if len(operands) != 1 || OptionalPayload(operands[0]) == 0 || inst.Index != 0 {
+			return invalid(inst.Source, "optional operation requires one scalar optional operand")
+		}
+		if inst.Op == IsPresent {
+			return expect(Bool, operands[0])
+		}
+		return expect(OptionalPayload(operands[0]), operands[0])
 	case MakeRecord:
 		record, ok := RecordFor(program.Records, inst.Type)
 		if !ok || !slices.Equal(operands, record.Fields) {
