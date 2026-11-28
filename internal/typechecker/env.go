@@ -9,6 +9,7 @@ import (
 type LocalBinding struct {
 	Param *ast.Param
 	Let   *ast.LetStmt
+	For   *ast.ForStmt
 }
 
 type binding struct {

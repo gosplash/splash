@@ -309,6 +309,8 @@ func (b *functionBuilder) statement(stmt ast.Stmt) error {
 		return err
 	case *ast.IfStmt:
 		return b.conditional(s)
+	case *ast.ForStmt:
+		return b.iterate(s)
 	default:
 		return unsupported(stmt.Pos(), "statement is outside the VM subset")
 	}
@@ -344,6 +346,61 @@ func (b *functionBuilder) conditional(stmt *ast.IfStmt) error {
 		}
 	}
 	b.current = join
+	return nil
+}
+
+func (b *functionBuilder) iterate(stmt *ast.ForStmt) error {
+	listKind := valueKind(b.module.Types[stmt.Iter], b.records)
+	elementKind := ir.ListElement(listKind)
+	if elementKind == 0 {
+		return unsupported(stmt.Iter.Pos(), "VM iteration requires a supported list")
+	}
+	list, err := b.valueAs(stmt.Iter, listKind)
+	if err != nil {
+		return err
+	}
+	source := stmt.Pos()
+	newSlot := func(kind ir.Kind) int {
+		slot := len(b.fn.Locals)
+		b.fn.Locals = append(b.fn.Locals, kind)
+		return slot
+	}
+	store := func(slot, value int) {
+		b.emit(ir.Instruction{Op: ir.Store, Type: ir.Void, Index: slot, Args: []int{value}, Source: source})
+	}
+	load := func(slot int) int {
+		return b.emit(ir.Instruction{Op: ir.Load, Type: b.fn.Locals[slot], Index: slot, Source: source})
+	}
+
+	listSlot := newSlot(listKind)
+	lengthSlot := newSlot(ir.Int)
+	indexSlot := newSlot(ir.Int)
+	bindingSlot := newSlot(elementKind)
+	b.slots[typechecker.LocalBinding{For: stmt}] = bindingSlot
+	length := b.emit(ir.Instruction{Op: ir.ListLength, Type: ir.Int, Args: []int{list}, Source: source})
+	start := b.emit(ir.Instruction{Op: ir.Const, Type: ir.Int, Source: source})
+	store(listSlot, list)
+	store(lengthSlot, length)
+	store(indexSlot, start)
+
+	test, body, exit := b.addBlock(), b.addBlock(), b.addBlock()
+	b.terminate(ir.Terminator{Op: ir.Jump, Target: test, Source: source})
+	b.current = test
+	cond := b.emit(ir.Instruction{Op: ir.Lt, Type: ir.Bool, Args: []int{load(indexSlot), load(lengthSlot)}, Source: source})
+	b.terminate(ir.Terminator{Op: ir.Branch, Value: cond, Target: body, Else: exit, Source: source})
+	b.current = body
+	item := b.emit(ir.Instruction{Op: ir.ListAt, Type: elementKind, Args: []int{load(listSlot), load(indexSlot)}, Source: source})
+	store(bindingSlot, item)
+	if err := b.lowerBlock(stmt.Body); err != nil {
+		return err
+	}
+	if b.current >= 0 {
+		one := b.emit(ir.Instruction{Op: ir.Const, Type: ir.Int, Int: 1, Source: source})
+		next := b.emit(ir.Instruction{Op: ir.Add, Type: ir.Int, Args: []int{load(indexSlot), one}, Source: source})
+		store(indexSlot, next)
+		b.terminate(ir.Terminator{Op: ir.Jump, Target: test, Source: source})
+	}
+	b.current = exit
 	return nil
 }
 

@@ -555,11 +555,11 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 		typed.LocalNames[s.Binding] = true
 		iterType := tc.checkExpr(s.Iter, env, typed, typeParamEnv)
 		inner := NewEnv(env)
+		element := types.Type(types.Unknown)
 		if lt, ok := iterType.(*types.ListType); ok {
-			inner.Set(s.Binding, lt.Element)
-		} else {
-			inner.Set(s.Binding, types.Unknown)
+			element = lt.Element
 		}
+		inner.symbols[s.Binding] = binding{typ: element, local: LocalBinding{For: s}}
 		tc.checkBlock(s.Body, inner, typed, typeParamEnv, returnType)
 	case *ast.AssignStmt:
 		tc.checkExpr(s.Target, env, typed, typeParamEnv)
