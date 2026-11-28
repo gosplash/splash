@@ -425,9 +425,13 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		if !ok {
 			return -1, unsupported(e.Pos(), "binary operation is outside the VM subset")
 		}
-		if ir.OptionalPayload(valueKind(b.module.Types[e.Left], b.records)) != 0 ||
-			ir.OptionalPayload(valueKind(b.module.Types[e.Right], b.records)) != 0 {
+		leftKind := valueKind(b.module.Types[e.Left], b.records)
+		rightKind := valueKind(b.module.Types[e.Right], b.records)
+		if ir.OptionalPayload(leftKind) != 0 || ir.OptionalPayload(rightKind) != 0 {
 			return -1, unsupported(e.Pos(), "VM does not support binary operators on optionals other than coalescing")
+		}
+		if ir.ListElement(leftKind) != 0 || ir.ListElement(rightKind) != 0 {
+			return -1, unsupported(e.Pos(), "VM does not support binary operators on lists")
 		}
 		left, err := b.capture(e.Left, 0)
 		if err != nil {
@@ -449,6 +453,9 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		}
 		if ir.ListElement(list.kind) != op.Type {
 			return -1, unsupported(e.Pos(), "VM requires a resolved list element type for indexing")
+		}
+		if b.module.Types[e.Index] != types.Int {
+			return -1, unsupported(e.Index.Pos(), "VM list index must be Int")
 		}
 		index, err := b.valueAs(e.Index, ir.Int)
 		if err != nil {
@@ -654,8 +661,12 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 			return -1, unsupported(call.Pos(), "VM requires builtin println with one argument")
 		}
 		op.Op = ir.Print
-		if ir.OptionalPayload(valueKind(b.module.Types[call.Args[0]], b.records)) != 0 {
+		argumentKind := valueKind(b.module.Types[call.Args[0]], b.records)
+		if ir.OptionalPayload(argumentKind) != 0 {
 			return -1, unsupported(call.Args[0].Pos(), "VM does not support printing optional values")
+		}
+		if ir.ListElement(argumentKind) != 0 {
+			return -1, unsupported(call.Args[0].Pos(), "VM does not support printing list values")
 		}
 	} else {
 		id, ok := b.targets[b.module.FunctionReferences[call.Callee]]

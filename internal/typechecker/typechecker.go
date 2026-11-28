@@ -662,10 +662,7 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 		if len(e.Elements) > 0 {
 			elemType := tc.checkExpr(e.Elements[0], env, typed, typeParamEnv)
 			for _, el := range e.Elements[1:] {
-				actual := tc.checkExpr(el, env, typed, typeParamEnv)
-				if elemType != types.Unknown && actual != types.Unknown && !actual.IsAssignableTo(elemType) {
-					tc.typeMismatch(el.Pos(), elemType, actual, "cannot use %s as a list element of type %s")
-				}
+				tc.checkExpr(el, env, typed, typeParamEnv)
 			}
 			result = &types.ListType{Element: elemType}
 		} else {
@@ -673,11 +670,8 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 		}
 	case *ast.IndexExpr:
 		objType := tc.checkExpr(e.Object, env, typed, typeParamEnv)
-		indexType := tc.checkExpr(e.Index, env, typed, typeParamEnv)
+		tc.checkExpr(e.Index, env, typed, typeParamEnv)
 		if lt, ok := objType.(*types.ListType); ok {
-			if indexType != types.Int && indexType != types.Unknown {
-				tc.typeMismatch(e.Index.Pos(), types.Int, indexType, "cannot use %s as a list index of type %s")
-			}
 			result = lt.Element
 		} else {
 			result = types.Unknown
@@ -781,9 +775,7 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 	if fnDecl == nil || len(fnDecl.TypeParams) == 0 {
 		for i, param := range ft.Params[:min(len(ft.Params), len(argTypes))] {
 			argTypes[i] = contextualizeLiteral(typed, e.Args[i], argTypes[i], param)
-			record, isRecord := param.(*types.NamedType)
-			list, isList := param.(*types.ListType)
-			if (isRecord && record.Declaration != nil || isList && list.Element != types.Unknown) &&
+			if record, ok := param.(*types.NamedType); ok && record.Declaration != nil &&
 				argTypes[i] != types.Unknown && !argTypes[i].IsAssignableTo(param) {
 				tc.errorf(e.Args[i].Pos(), "cannot pass %s as argument %d of type %s", argTypes[i].TypeName(), i+1, param.TypeName())
 			}
