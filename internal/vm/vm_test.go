@@ -125,6 +125,7 @@ func TestNestedRecordValuesRetainImmutableRuntimeHandles(t *testing.T) {
 		t.Fatal(err)
 	}
 	program.Records[1].Fields[0] = ir.Bool
+	program.Records[1].Fields = append(program.Records[1].Fields, ir.Int)
 	original, err := runtime.Invoke(0, nil)
 	if err != nil {
 		t.Fatal(err)
