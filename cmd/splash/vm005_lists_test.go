@@ -116,6 +116,14 @@ func TestVM005RejectsUnsupportedListOperandsBeforeOutput(t *testing.T) {
 			name: "mismatched typed argument", declarations: "fn accept(items: List<Int>) {}\n",
 			body: "accept([false])", want: "list value boundary requires List<Int>",
 		},
+		{
+			name: "surplus list argument", declarations: "fn accept() {}\n",
+			body: "accept([1])", want: "call argument count must match the checked signature",
+		},
+		{
+			name: "missing list argument", declarations: "fn accept(items: List<Int>) {}\n",
+			body: "accept()", want: "call argument count must match the checked signature",
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			source := "module main\n" + test.declarations + "fn main() {\nprintln(99)\n" + test.body + "\n}\n"

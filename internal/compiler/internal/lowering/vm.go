@@ -675,6 +675,17 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 		}
 		op.Op, op.Index = ir.Call, id
 		params = b.functions[id].Params
+		if len(call.Args) != len(params) {
+			hasListParam := slices.ContainsFunc(params, func(kind ir.Kind) bool {
+				return ir.ListElement(kind) != 0
+			})
+			hasListArg := slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
+				return ir.ListElement(valueKind(b.module.Types[arg], b.records)) != 0
+			})
+			if hasListParam || hasListArg {
+				return -1, unsupported(call.Pos(), "VM call argument count must match the checked signature")
+			}
+		}
 	}
 	args := make([]operand, 0, len(call.Args))
 	for i, arg := range call.Args {
