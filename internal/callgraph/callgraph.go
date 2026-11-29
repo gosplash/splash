@@ -420,6 +420,12 @@ func walkExprContext(expr ast.Expr, node *Node, target func(*ast.CallExpr) (stri
 	case *ast.NullCoalesceExpr:
 		walkExpr(e.Left, node, target)
 		walkExpr(e.Right, node, target)
+	case *ast.MatchExpr:
+		walkExpr(e.Subject, node, target)
+		for _, arm := range e.Arms {
+			walkExpr(arm.Pattern, node, target)
+			walkExpr(arm.Body, node, target)
+		}
 	case *ast.ListLiteral:
 		for _, el := range e.Elements {
 			walkExpr(el, node, target)

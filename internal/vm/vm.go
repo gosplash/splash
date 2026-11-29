@@ -63,13 +63,15 @@ type Value struct {
 	optionalKind ir.Kind
 
 	Int       int64
+	variant   uint32
 	Bool      bool
 	present   bool
 	Text      string
 	aggregate *aggregateValue
 }
 
-// Records and lists own their values and share an immutable handle when copied.
+// Records and lists share an immutable handle. Enum values use the handle for
+// their runtime and nominal identity, with the ordinal stored on Value.
 type aggregateValue struct {
 	owner  *Runtime
 	kind   ir.Kind
@@ -84,14 +86,16 @@ type Runtime struct {
 	maxInstructions   uint64
 	maxFrames         int
 	maxAggregateSlots uint64
+	enumIdentities    []aggregateValue
 	// The address identifies this runtime's absent aggregate optionals.
 	absentAggregate aggregateValue
 }
 
 func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, error) {
 	snapshot := bytecode.Program{
-		Entry: program.Entry, Records: ir.CloneRecords(program.Records), Composites: slices.Clone(program.Composites),
-		Functions: slices.Clone(program.Functions),
+		Entry: program.Entry, Records: ir.CloneRecords(program.Records), Enums: slices.Clone(program.Enums),
+		Composites: slices.Clone(program.Composites),
+		Functions:  slices.Clone(program.Functions),
 	}
 	for index := range snapshot.Functions {
 		fn := &snapshot.Functions[index]
@@ -112,10 +116,15 @@ func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, e
 	if limits.AggregateSlots != nil {
 		maxAggregateSlots = *limits.AggregateSlots
 	}
-	return &Runtime{
+	runtime := &Runtime{
 		program: snapshot, output: output,
 		maxInstructions: limits.Instructions, maxFrames: limits.Frames, maxAggregateSlots: maxAggregateSlots,
-	}, nil
+		enumIdentities: make([]aggregateValue, len(snapshot.Enums)),
+	}
+	for index := range runtime.enumIdentities {
+		runtime.enumIdentities[index] = aggregateValue{owner: runtime, kind: ir.EnumKind(index)}
+	}
+	return runtime, nil
 }
 
 type frame struct {
@@ -174,7 +183,10 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 		}
 		if (argument.aggregate != nil || aggregateKind >= ir.RecordBase) &&
 			(argument.aggregate == nil || argument.aggregate.owner != runtime || argument.aggregate.kind != aggregateKind) {
-			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "record or list argument requires a value of this runtime and type"}
+			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "record, list or enum argument requires a value of this runtime and type"}
+		}
+		if enum, ok := ir.EnumFor(runtime.program.Enums, argument.Kind); ok && argument.variant >= enum.VariantCount {
+			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "enum argument has an invalid variant"}
 		}
 	}
 	if runtime.maxFrames < 1 {
@@ -201,6 +213,12 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 		switch instruction.Op {
 		case bytecode.Const:
 			current.stack = append(current.stack, Value{Kind: instruction.Kind, Int: instruction.Int, Bool: instruction.Bool, Text: instruction.Text})
+		case bytecode.EnumConst:
+			identity := &runtime.enumIdentities[instruction.Kind-ir.EnumBase]
+			current.stack = append(current.stack, Value{Kind: instruction.Kind, variant: uint32(instruction.Index), aggregate: identity})
+		case bytecode.EnumEqual:
+			right, left := current.pop(), current.pop()
+			current.stack = append(current.stack, Value{Kind: ir.Bool, Bool: left.variant == right.variant})
 		case bytecode.None:
 			value := Value{Kind: instruction.Kind, optionalKind: instruction.Kind}
 			if composites.OptionalPayload(instruction.Kind) >= ir.RecordBase {

@@ -684,7 +684,7 @@ Splash `type` declarations become Go `struct` types. Field names are emitted as-
 
 ### 11.3 Enum Types
 
-Splash `enum` declarations become Go type aliases with constants. Variants with payloads are represented as structs.
+The Go backend emits enum declarations as marker interfaces and variant structs. Go artifact production rejects resolved unit enum constructors and match expressions. The VM supports unit enum values and exhaustive matches over them.
 
 ### 11.4 The Agent Error Boundary
 

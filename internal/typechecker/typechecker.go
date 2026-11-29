@@ -23,6 +23,8 @@ type TypedFile struct {
 	// Call checking uses Types, where uninstantiated parameters are Unknown.
 	GenericSignatures  map[*ast.FunctionDecl]*types.FunctionType
 	FunctionReferences map[ast.Expr]*ast.FunctionDecl
+	EnumVariants       map[*ast.MemberExpr]EnumVariantRef
+	ExhaustiveMatches  map[*ast.MatchExpr]*ast.EnumDecl
 	LocalReferences    map[*ast.Ident]LocalBinding
 	PrintlnCalls       map[*ast.CallExpr]bool
 	UnresolvedCalls    map[*ast.CallExpr]bool
@@ -154,8 +156,15 @@ func (tc *TypeChecker) pass1(file *ast.File, typed *TypedFile) {
 				continue
 			}
 			typeNames[d.Name] = true
+			variants := make(map[string]bool, len(d.Variants))
+			for _, variant := range d.Variants {
+				if variants[variant.Name] {
+					tc.errorf(variant.Pos, "duplicate enum variant %q in %s", variant.Name, d.Name)
+				}
+				variants[variant.Name] = true
+			}
 			et := &types.EnumType{Declaration: d}
-			tc.globals.Set(d.Name, et)
+			tc.globals.symbols[d.Name] = binding{typ: et, enum: d}
 			typed.Types[d] = et
 		}
 	}
@@ -280,7 +289,7 @@ func (tc *TypeChecker) injectModule(typed *TypedFile, u *ast.UseDecl) {
 		case *ast.EnumDecl:
 			if exportAll || exposed[d.Name] {
 				et := typed.Types[d]
-				tc.setImportedBinding(d.Name, binding{typ: et, imported: d})
+				tc.setImportedBinding(d.Name, binding{typ: et, enum: d, imported: d})
 				namespaceExports[d.Name] = et
 			}
 		case *ast.FunctionDecl:
@@ -639,12 +648,18 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 		result = tc.checkCallExpr(e, env, typed, typeParamEnv)
 	case *ast.MemberExpr:
 		objType := tc.checkExpr(e.Object, env, typed, typeParamEnv)
+		if enum := enumNamespace(e.Object, env, typed); enum != nil {
+			result = tc.checkEnumVariant(e, enum, typed)
+			break
+		}
 		result = tc.resolveMemberType(objType, e.Member, e.Optional, e.Pos())
 		if mod, ok := objType.(*types.ModuleType); ok && !e.Optional {
 			if fn := tc.moduleFunctions[mod][e.Member]; fn != nil {
 				typed.FunctionReferences[e] = fn
 			}
 		}
+	case *ast.MatchExpr:
+		result = tc.checkMatch(e, env, typed, typeParamEnv)
 	case *ast.BinaryExpr:
 		left := tc.checkExpr(e.Left, env, typed, typeParamEnv)
 		tc.checkExpr(e.Right, env, typed, typeParamEnv)
@@ -715,7 +730,8 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 				record, isRecord := payloadType.(*types.NamedType)
 				_, isList := payloadType.(*types.ListType)
 				annotation, isNamed := payloadExpr.(*ast.NamedTypeExpr)
-				if isList || isRecord && record.Declaration != nil && len(record.Declaration.TypeParams) == 0 &&
+				_, isEnum := fieldType.(*types.EnumType)
+				if isEnum || isList || isRecord && record.Declaration != nil && len(record.Declaration.TypeParams) == 0 &&
 					isNamed && len(annotation.TypeArgs) == 0 {
 					if recordFieldTypes == nil {
 						recordFieldTypes = make(map[string]types.Type)
@@ -749,7 +765,8 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 				}
 			}
 			if _, isList := expected.(*types.ListType); !isList &&
-				expected != nil && actual != nil && actual != types.Unknown && !actual.IsAssignableTo(expected) {
+				expected != nil && actual != nil && actual != types.Unknown && !actual.IsAssignableTo(expected) &&
+				!acceptsGoNilEnum(f.Value, expected) {
 				tc.typeMismatch(f.Value.Pos(), expected, actual, "cannot use %s as record field of type %s")
 			}
 		}
@@ -816,8 +833,10 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 	if fnDecl == nil || len(fnDecl.TypeParams) == 0 {
 		for i, param := range ft.Params[:min(len(ft.Params), len(argTypes))] {
 			argTypes[i] = contextualizeLiteral(typed, e.Args[i], argTypes[i], param)
-			if record, ok := param.(*types.NamedType); ok && record.Declaration != nil &&
-				argTypes[i] != types.Unknown && !argTypes[i].IsAssignableTo(param) {
+			record, isRecord := param.(*types.NamedType)
+			_, isEnum := param.(*types.EnumType)
+			if (isEnum || isRecord && record.Declaration != nil) && argTypes[i] != types.Unknown &&
+				!argTypes[i].IsAssignableTo(param) && !acceptsGoNilEnum(e.Args[i], param) {
 				tc.errorf(e.Args[i].Pos(), "cannot pass %s as argument %d of type %s", argTypes[i].TypeName(), i+1, param.TypeName())
 			}
 		}

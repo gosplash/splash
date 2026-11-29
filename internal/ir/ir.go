@@ -31,7 +31,7 @@ const (
 )
 
 func isRecordKind(kind Kind) bool {
-	return kind >= RecordBase && kind < optionalRecordTag
+	return kind >= RecordBase && kind < EnumBase
 }
 
 func (kind Kind) String() string {
@@ -54,6 +54,9 @@ func (kind Kind) String() string {
 		if isRecordKind(kind) {
 			return fmt.Sprintf("record %d", kind-RecordBase)
 		}
+		if IsEnumKind(kind) {
+			return fmt.Sprintf("enum %d", kind-EnumBase)
+		}
 		if kind&compositeTag == compositeTag {
 			return fmt.Sprintf("composite type %d", kind&^compositeTag)
 		}
@@ -63,6 +66,7 @@ func (kind Kind) String() string {
 
 type Program struct {
 	Records    []Record
+	Enums      []Enum
 	Composites CompositeTypes
 	Functions  []Function
 	Entry      int
@@ -149,20 +153,29 @@ func OptionalPayload(kind Kind) Kind {
 	}
 }
 
-func isCompactValue(records []Record, kind Kind) bool {
+func isCompactValue(records []Record, enums []Enum, kind Kind) bool {
 	if payload := OptionalPayload(kind); payload != 0 {
 		kind = payload
 	} else if element := ListElement(kind); element != 0 {
 		kind = element
 	}
 	_, record := RecordFor(records, kind)
-	return record || IsPrimitiveValue(kind)
+	_, enum := EnumFor(enums, kind)
+	return record || enum || IsPrimitiveValue(kind)
 }
 
 // ValidateSchemas checks type descriptors and record fields. Lists and
 // optionals can hold no records, so only required record fields form edges.
-func (types CompositeTypes) ValidateSchemas(records []Record) error {
-	if err := types.validate(records); err != nil {
+func (types CompositeTypes) ValidateSchemas(records []Record, enums []Enum) error {
+	if uint64(len(records)) > uint64(EnumBase-RecordBase) || uint64(len(enums)) > uint64(optionalRecordTag-EnumBase) {
+		return fmt.Errorf("too many nominal types")
+	}
+	for index, enum := range enums {
+		if enum.VariantCount == 0 {
+			return fmt.Errorf("enum %d has no variants", index)
+		}
+	}
+	if err := types.validate(records, enums); err != nil {
 		return err
 	}
 	const (
@@ -189,8 +202,9 @@ func (types CompositeTypes) ValidateSchemas(records []Record) error {
 			field := top.nextField
 			top.nextField++
 			kind := fields[field]
-			if IsPrimitiveValue(kind) ||
-				(types.ListElement(kind) != 0 || types.OptionalPayload(kind) >= RecordBase) && types.IsValue(records, kind) {
+			_, enum := EnumFor(enums, kind)
+			if IsPrimitiveValue(kind) || enum ||
+				(types.ListElement(kind) != 0 || types.OptionalPayload(kind) >= RecordBase) && types.IsValue(records, enums, kind) {
 				continue
 			}
 			if _, ok := RecordFor(records, kind); !ok {
@@ -253,6 +267,8 @@ const (
 	MakeList
 	ListAt
 	ListLength
+	EnumConst
+	EnumEqual
 )
 
 // Instruction defines a fresh temporary in Dest when Type is non-void.
@@ -306,7 +322,7 @@ func invalid(source token.Position, format string, args ...any) error {
 // Validate checks structure and types everywhere, and definite local
 // initialization on every reachable control-flow path.
 func Validate(program Program) error {
-	if err := program.Composites.ValidateSchemas(program.Records); err != nil {
+	if err := program.Composites.ValidateSchemas(program.Records, program.Enums); err != nil {
 		return &ValidationError{Detail: err.Error()}
 	}
 	if program.Entry < 0 || program.Entry >= len(program.Functions) {
@@ -317,7 +333,7 @@ func Validate(program Program) error {
 		return invalid(entry.Source, "entry function must take no parameters and return Void")
 	}
 	for _, function := range program.Functions {
-		if function.Result != Void && !program.Composites.IsValue(program.Records, function.Result) {
+		if function.Result != Void && !program.Composites.IsValue(program.Records, program.Enums, function.Result) {
 			return invalid(function.Source, "invalid function result type %s", function.Result)
 		}
 		if len(function.Params) > len(function.Locals) {
@@ -327,7 +343,7 @@ func Validate(program Program) error {
 			if slot < len(function.Params) && kind != function.Params[slot] {
 				return invalid(function.Source, "parameter %d does not match its local slot", slot)
 			}
-			if !program.Composites.IsValue(program.Records, kind) {
+			if !program.Composites.IsValue(program.Records, program.Enums, kind) {
 				return invalid(function.Source, "invalid local type %s in slot %d", kind, slot)
 			}
 		}
@@ -414,6 +430,20 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 			return expect(Bool, Bool, Bool)
 		}
 		return expect(Bool, Int, Int)
+	case EnumConst:
+		enum, ok := EnumFor(program.Enums, inst.Type)
+		if !ok || !enum.HasVariant(inst.Index) || inst.Int != 0 || inst.Bool || inst.Text != "" {
+			return invalid(inst.Source, "invalid enum variant")
+		}
+		return expect(inst.Type)
+	case EnumEqual:
+		if len(operands) != 2 || inst.Index != 0 || inst.Int != 0 || inst.Bool || inst.Text != "" {
+			return invalid(inst.Source, "enum comparison requires two enum operands")
+		}
+		if _, ok := EnumFor(program.Enums, operands[0]); !ok {
+			return invalid(inst.Source, "enum comparison requires a known enum")
+		}
+		return expect(Bool, operands[0], operands[0])
 	case Neg:
 		return expect(Int, Int)
 	case Not:
@@ -431,7 +461,7 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 		return nil
 	case None, Some:
 		payload := program.Composites.OptionalPayload(inst.Type)
-		if payload == 0 || !program.Composites.IsValue(program.Records, inst.Type) || inst.Index != 0 {
+		if payload == 0 || !program.Composites.IsValue(program.Records, program.Enums, inst.Type) || inst.Index != 0 {
 			return invalid(inst.Source, "optional construction requires a known optional result type")
 		}
 		if inst.Op == None {
@@ -440,7 +470,7 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 		return expect(inst.Type, payload)
 	case IsPresent, Unwrap:
 		if len(operands) != 1 || program.Composites.OptionalPayload(operands[0]) == 0 ||
-			!program.Composites.IsValue(program.Records, operands[0]) || inst.Index != 0 {
+			!program.Composites.IsValue(program.Records, program.Enums, operands[0]) || inst.Index != 0 {
 			return invalid(inst.Source, "optional operation requires one known optional operand")
 		}
 		if inst.Op == IsPresent {
@@ -464,7 +494,7 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 		return nil
 	case MakeList:
 		element := program.Composites.ListElement(inst.Type)
-		if element == 0 || !program.Composites.IsValue(program.Records, inst.Type) || inst.Index != 0 {
+		if element == 0 || !program.Composites.IsValue(program.Records, program.Enums, inst.Type) || inst.Index != 0 {
 			return invalid(inst.Source, "list construction requires a known element type and no index")
 		}
 		for _, operand := range operands {
@@ -474,7 +504,7 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 		}
 		return nil
 	case ListAt, ListLength:
-		if len(operands) == 0 || inst.Index != 0 || !program.Composites.IsValue(program.Records, operands[0]) || program.Composites.ListElement(operands[0]) == 0 {
+		if len(operands) == 0 || inst.Index != 0 || !program.Composites.IsValue(program.Records, program.Enums, operands[0]) || program.Composites.ListElement(operands[0]) == 0 {
 			return invalid(inst.Source, "list operation requires a known list type")
 		}
 		if inst.Op == ListLength {

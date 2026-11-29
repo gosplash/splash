@@ -1166,20 +1166,19 @@ func (p *Parser) parseQualifiedIdent() string {
 }
 
 func (p *Parser) isStructLiteralAhead() bool {
-	if !isNameKind(p.current().Kind) {
+	name := p.pos
+	if p.peek().Kind == token.DOT && name+2 < len(p.tokens) && isNameKind(p.tokens[name+2].Kind) {
+		name += 2
+	}
+	brace := name + 1
+	if brace+1 >= len(p.tokens) || !startsUpper(p.tokens[name].Literal) || p.tokens[brace].Kind != token.LBRACE {
 		return false
 	}
-	if p.peek().Kind == token.LBRACE {
-		return startsUpper(p.current().Literal)
-	}
-	if p.peek().Kind == token.DOT &&
-		p.pos+2 < len(p.tokens) &&
-		isNameKind(p.tokens[p.pos+2].Kind) &&
-		p.pos+3 < len(p.tokens) &&
-		p.tokens[p.pos+3].Kind == token.LBRACE {
-		return startsUpper(p.tokens[p.pos+2].Literal)
-	}
-	return false
+	// A nonempty record literal starts with a field and colon. Match arms
+	// can follow a qualified constructor without being part of it.
+	first := p.tokens[brace+1].Kind
+	return first == token.RBRACE ||
+		isNameKind(first) && brace+2 < len(p.tokens) && p.tokens[brace+2].Kind == token.COLON
 }
 
 func startsUpper(s string) bool {

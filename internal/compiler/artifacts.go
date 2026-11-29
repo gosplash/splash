@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"gosplash.dev/splash/internal/ast"
 	"gosplash.dev/splash/internal/bytecode"
 	"gosplash.dev/splash/internal/compiler/internal/codegen"
 	"gosplash.dev/splash/internal/compiler/internal/lowering"
@@ -39,14 +40,27 @@ func (v *VerifiedProgram) emitGo(executable bool) (string, error) {
 		return "", ErrUnverifiedProgram
 	}
 	p := v.verified
-	source := codegen.NewGoBackend().Emit(p.merged, codegen.Options{
+	var enumVariants map[*ast.MemberExpr]bool
+	for _, module := range p.modules {
+		for expr := range module.EnumVariants {
+			if enumVariants == nil {
+				enumVariants = make(map[*ast.MemberExpr]bool)
+			}
+			enumVariants[expr] = true
+		}
+	}
+	source, err := codegen.NewGoBackend().Emit(p.merged, codegen.Options{
 		ApprovalCallers:    p.graph.Callers(p.graph.ApprovalFunctions()),
 		FunctionKey:        p.graph.FunctionKey,
 		FunctionReferences: p.functionReferences,
+		EnumVariants:       enumVariants,
 		PrintlnCalls:       p.printlnCalls,
 		LocalNames:         p.localNames,
 		Entry:              p.modules[len(p.modules)-1].File,
 	})
+	if err != nil {
+		return "", err
+	}
 	if module := p.merged.Module; executable && module != nil && module.Name != "main" {
 		source = strings.Replace(source, "package "+module.Name+"\n", "package main\n", 1)
 	}
