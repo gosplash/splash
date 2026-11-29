@@ -1,105 +1,154 @@
 # Splash Roadmap
 
-What's shipped, what's next, and why things are ordered the way they are.
+**Designed for machines to write and humans to trust.**
 
----
+Splash is an experimental, statically typed programming language for backend and control-plane software. Its roadmap has two complementary objectives:
 
-## v0.1 — Implementation baseline
+- **Authorship:** reduce the time and cost of producing independently correct software with autonomous coding agents.
+- **Authority:** make the authority of software that executes agents explicit, inspectable, reviewable and, within supported boundaries, enforceable.
 
-The [implementation status](README.md#implementation-status) describes current coverage. The compiler, examples and April whitepaper show the original design and the subset available today. The [current engineering plan](docs/design/engineering-plan.md) runs compiler soundness and conventional authoring research in parallel.
+The compiler, execution environment and engineering workflow are all part of the design. Faster compilation alone is not evidence of faster software delivery, and passing functional tests alone is not evidence of preserved authority.
 
-**Language core**
-- Lexer, parser, type checker and declared effect metadata
-- Call graph construction and agent-reachability analysis for modeled calls
-- Go codegen, `Backend` interface abstraction
-- `splash check`, `splash build`, `splash emit`, `splash tools`
+This is a capability-driven roadmap, not a calendar or a promise of production readiness. The [specification](SPEC.md) defines language intent; the [README](README.md) describes supported behavior. The [engineering plan](docs/design/engineering-plan.md), [execution design](docs/design/independent-execution-and-governed-runtime.md) and [research program](https://gosplash.dev/research/) contain the detailed designs and evidence.
 
-**Supported safety checks and lowering**
-- `redline fn` — compile-time rejection of modeled agent paths, with a witness
-- `approve fn` — generated approval adapter dispatch and error propagation for supported calls
-- `@containment` — entry-module policy evaluated over the modeled graph
-- `@sandbox` — configurable allow/deny checks over declared effects on modeled reachable functions
-- `@budget` — compile-time argument type validation
-- `@sensitive` / `@restricted` — checks for selected tool result and logging type shapes
-- `Loggable` built-in; unknown constraint names are compile errors
+## Current state · November 2026
 
-**Tooling**
-- `splash tools` — argument schemas from `tool fn` declarations after current safety checks, with `--format anthropic|openai`
-- Multi-file modules (`use path` loads sibling `.splash` files; cycle detection; `expose` list)
-- `std/ai` frontend bindings and prompt type handling
-- Native and illustrative examples with different levels of support
+The published release is [v0.1.0-experimental.1](https://github.com/gosplash/splash/releases/tag/v0.1.0-experimental.1), built from `ec401b9`. Mainline has advanced substantially since that release. The status below is anchored to the confirmed merge of [PR #48](https://github.com/gosplash/splash/pull/48) at [`3e1f342`](https://github.com/gosplash/splash/commit/3e1f34273600c734dfdb0f88ff7f00128da38f54). It describes merged source, not the feature set of every released binary.
 
----
+| Area | Implemented on mainline, within supported scope |
+| --- | --- |
+| Canonical compiler | Captured typed source closure, resolved declaration identity and module ownership, declared and inferred effects, explicit coverage gaps, shared verification and an encapsulated `VerifiedProgram` for source artifact production. [#15](https://github.com/gosplash/splash/pull/15), [#17](https://github.com/gosplash/splash/pull/17), [#19–21](https://github.com/gosplash/splash/pull/21) |
+| Agent Experience (AX-001–004) | Versioned diagnostics, checked function contracts, resolved caller/callee queries, indexed semantic facts, capture identities, bounded module summaries and compact dependency views. [#22–24](https://github.com/gosplash/splash/pull/24), [#27–28](https://github.com/gosplash/splash/pull/28), [#31](https://github.com/gosplash/splash/pull/31) |
+| Source authority | Modeled reachability, sandbox, containment, approval-context and selected classification checks; tool schemas derived from checked signatures. Missing required evidence blocks artifact production. |
+| Authority comparison | AUTH-001 compares declared grants and supported public signatures. The initial AUTH-002 slices compare inferred effects, privileged reachability, approval declarations, gate-free reachability, tool declaration membership and provider-neutral checked tool input constraints. [#33](https://github.com/gosplash/splash/pull/33), [#43](https://github.com/gosplash/splash/pull/43), [#45–48](https://github.com/gosplash/splash/pull/48) |
+| Provenance | Initial VER-002 binds emitted Go source to the verified capture, measured compiler executable and applicable source-policy rules. It does not yet authenticate or authorize a final executable. [#32](https://github.com/gosplash/splash/pull/32) |
+| Independent VM | Typed IR, validated bytecode, checked signed 64-bit arithmetic, named and qualified calls, recursion, immutable nested nominal records, scalar and nominal optionals, immutable lists and list fields, nested and optional lists, lazy coalescing, short-circuiting and ordered list iteration for admitted forms. A narrow static sandbox subset is admitted. [#14](https://github.com/gosplash/splash/pull/14), [#34–42](https://github.com/gosplash/splash/pull/42), [#44](https://github.com/gosplash/splash/pull/44) |
+| Runtime limits | Instruction and frame limits, a 4,096-element limit per list, and configurable cumulative logical aggregate-slot accounting across an invocation, preserving immutable structural sharing. These do not bound all traversal, serialization or physical memory costs. [#40](https://github.com/gosplash/splash/pull/40) |
+| Distribution and research | Five-platform experimental compiler distribution; reproducible invoice comparisons against Go and Rust; completed exploratory TTCS pilots. No comparative autonomous authoring advantage has yet been established. [#16](https://github.com/gosplash/splash/pull/16), [research](https://gosplash.dev/research/) |
 
-## v0.2 — Making It Usable
+A prebuilt Splash binary can execute the admitted VM subset without an installed Go toolchain. The compiler and runtime are implemented in Go; generated Go remains a transitional backend. General effectful VM execution, role-bound public invocation, production approval, authenticated release evidence and portable executable loading remain future work.
 
-Everything here makes Splash usable for building real applications. None of it is required to understand what Splash is or why it matters — but all of it is required before someone can ship production code with it.
+Source verification, backend admission, bytecode validation, runtime authorization and functional correctness establish different properties. None is a substitute for the others.
 
-### `catch AIError` — local error handling escape hatch
+## Next: three application milestones
 
-By default, `ai.prompt<T>` returns `T` and errors propagate invisibly to the `needs Agent` boundary. This is the right default: most callers have no meaningful recovery strategy and the boundary is the correct place to handle AI failures.
+The runtime roadmap is organized around complete, independently graded applications rather than an open-ended list of language features. Warehouse is the acceptance workload; the existing reference invoice and Warehouse behavior should remain regression oracles throughout. Promote reference fixtures and reproducible instructions into the repository as the demonstrations mature.
 
-`catch AIError` is the opt-in escape for callers that do have a recovery strategy:
+### 1. Warehouse VM 2.0 — independent application execution
 
-```splash
-fn ask_health_coach(user_id: Int, question: String) needs Agent, DB.read, AI -> HealthInsight {
-  catch AIError {
-    return HealthInsight { summary: "Service unavailable", status: "error", recommendations: [], train_today: false }
-  }
-  return ai.prompt<HealthInsight>(PromptOptions { ... })
-}
+**Status:** In progress. Aggregate composition and allocation accounting have landed; typed variants, failures and the complete application remain.
+
+- Finish VM enums, exhaustive matching and typed result values and propagation in bounded slices. Define recoverable failures separately from arithmetic faults, authorization failures and exhausted budgets.
+- Complete the multi-line, multi-SKU, multi-warehouse application using the existing shared pricing and allocation rules, typed lookup failures, explicit fulfillment states and deterministic structured output.
+- Specify supported aggregate shapes precisely. Lists of optionals, nested optional wrappers, optional member access and maps should be introduced only where needed and with independent conformance. Define map key equality and iteration order before adding maps.
+- Bound aggregate traversal, serialization and input decoding separately from allocation accounting. Preserve nominal identity, immutable ownership and structural sharing; avoid recursively copying shared values.
+
+**Exit evidence:** Run with Go absent from `PATH`. Preserve the existing 22 single-order cases and sequential four-order inventory scenario. Independently grade multi-line allocations, insufficient stock, typed failures, monetary totals, inventory conservation and deterministic output. Record source-to-result latency, allocations and exact budget-boundary behavior.
+
+### 2. Warehouse Governed — independent stateful execution
+
+**Status:** Planned; runtime architecture and source-policy foundations exist. The current Go approval adapter is a trusted demonstration, not request-bound authorization.
+
+- Add role-bound, typed callable exports derived from verified signatures and policy facts (VM-007). Do not expose arbitrary internal function IDs as public invocation targets.
+- Introduce a typed operation registry and explicit host imports in IR and bytecode (VM-008). Start with deterministic in-memory `inventory.lookup` (`DB.read`), `inventory.reserve` and `inventory.release` (`DB.write`). Deny by default without an invocation grant; check exact resource scope and validate request and result types.
+- Establish request-bound, single-use approvals independently of caller-supplied Boolean flags (VM-009 / AUTH-005). Bind the decision to the operation, arguments, principal, scope, validity period and replay constraints. Deny before mutation.
+- Define multi-line commitment and failure semantics. Prefer a narrowly scoped atomic batch reservation when an order requires all-or-nothing commitment; document partial fulfillment and compensation separately.
+- Extend runtime resource accounting, cancellation and auditable host decisions (VM-010). A trusted adapter must honor its declared resource, failure and side-effect contract; validating a returned value does not undo a completed mutation.
+
+**Exit evidence:** Execute the governed workflow entirely through the Splash VM without generating Go. Independently grade the dispatched operations and resulting inventory state. Demonstrate no dispatch or governed mutation on missing grants, wrong scopes, invalid requests, exhausted pre-dispatch budgets and denied, mismatched or replayed approvals. Test business failure, atomicity, cancellation and adapter failure under a documented trust model.
+
+### 3. Portable Warehouse — independent distribution and embedding
+
+**Status:** Planned. Depends on governed execution and protected evidence from AUTH-003/004.
+
+- Define versioned portable bytecode artifacts, independently validate structure, types, instruction operands, imports, exports and supported limits at loading (VM-011).
+- Link the approved source closure, exact verifier, policy rules, build inputs and executable bytes. Require protected reanalysis or authenticated evidence for governed loading; an artifact cannot establish its own trust merely by carrying a manifest.
+- Introduce a small public embedding API with explicit invocation exports, value ownership, cancellation, resource grants and lifecycle/threading contracts (VM-012). Validate the API before generating Swift or Kotlin bindings.
+- Evaluate the VM as the preferred execution path for supported programs (VM-013). Retain Go for transitional compatibility and differential testing until the supported replacement is established.
+
+**Exit evidence:** Run the same independent application oracle through source execution, validated artifact loading and the embedding API. Reject corrupt, mismatched, stale and untrusted artifacts and invalid invocation values. Demonstrate equivalent supported behavior, bounded resource use and reproducible packaging across supported platforms.
+
+## Parallel workstream: authority and release verification
+
+Authority comparisons are currently source-review evidence. Both captures must verify, but individual comparison properties may still have incomplete evidence. The default v1 report remains available; semantic comparisons use the opt-in v2 report.
+
+```sh
+splash authority diff base.splash head.splash --json
+splash authority diff base.splash head.splash --json --semantic
 ```
 
-The `catch` block intercepts the error before it propagates. The function's return type stays `HealthInsight` — no `Result<T, E>` leak into the type system. The block must return a value of the declared return type.
+| Milestone | Status and next result |
+| --- | --- |
+| AUTH-001 | **Landed.** Declared grants and supported public signature comparison. |
+| AUTH-002 | **In progress.** Inferred effects, privileged reachability, approval declarations, reachability excluding approval declarations, tool markers and checked tool input constraints have landed. Tool invocation eligibility, redlines ([#49](https://github.com/gosplash/splash/pull/49) open at this snapshot), sandbox, containment and classification comparisons remain, as canonical evidence supports them. Provider schema comparison does not establish runtime invocation eligibility or complete record schema precision. Extend approval-path evidence to specific required gates; absence of a path avoiding every approval declaration does not prove a particular request is authorized. |
+| AUTH-003 | **Planned.** Protect baseline, verifier, required properties and review decisions outside candidate write access. Reject missing, incompatible, stale or indeterminate required evidence. |
+| AUTH-004 | **Planned.** Complete VER-002 with authenticated evidence or protected reanalysis linking reviewed source and policy to the actual artifact. Require that evidence at release promotion or deployment. |
+| AUTH-005 | **Planned.** Enforce concrete invocation grants and request-bound approval at the runtime/host boundary, with auditable outcomes. Coordinate with VM-008–010. |
 
-This is an opt-in escape hatch, not a replacement for the default. It's useful for retry logic, fallback responses, and graceful degradation below the Agent boundary. Without it, the only recovery option is at the agent entry point itself.
+Every compared property should distinguish known changes from missing evidence. Never interpret an unchanged declared-grant report as proof of unchanged reachable authority. Preserve deterministic witnesses and scope information; do not implement a second semantic resolver for comparisons.
 
-Design constraint: `catch AIError` applies only to the immediately enclosing function body. It cannot catch errors from called functions unless those functions also use `catch`. This prevents silent error swallowing across module boundaries.
+## Parallel workstream: agent experience and research
 
-### `@bypass` — auditable escape hatch
+AX-001 through AX-004 establish the compiler interface for machine-readable feedback and semantic discovery. They are not proof that agents become more effective when given that information.
 
-`@bypass(reason: "...", approved_by: "...")` for effect mismatches and classification violations that can't be avoided. Logged to the provenance chain, surfaced by `splash audit`. Not available for `@redline` — redlines are absolute. The escape is visible in the call graph and cannot silently propagate.
+The initial Time to Correct Software (TTCS) pilots established authoring and harness feasibility. Pilot 003 compared text, JSON and semantic tooling; the clock-corrected rerun remained inconclusive. Pilot 004 investigates a different question: whether compiler context can replace discovery work instead of merely adding context.
 
-Without this, developers hit a hard wall on legitimate edge cases and leave. With it, the escape is greppable, reviewable, and attributable.
+**Immediate research gate:** seal fresh private VM and native task variants, repeat installed-client delivery and isolation checks on the exact measured configuration, then run the four-arm experiment. Transport preflight against a local mock is complete in the working research record; it is not a hosted model efficacy result.
 
-### Phase 4c — Non-blocking approval adapters
+| Pilot 004 arm | Context delivery |
+| --- | --- |
+| Control | Conventional source access |
+| Pull | Matched semantic starter packet on request |
+| Push | Same packet supplied automatically |
+| Hybrid | Automatic delivery plus on-demand access |
 
-`SlackApproval` and `WebhookApproval` that return an error on denial without blocking a goroutine. The `ApprovalAdapter` interface is already defined — these are implementations, not language changes. `StdinApproval` exists for local development; this is the piece that makes `@approve` production-usable.
+Keep compiler, model, backend within each workload, shared tools, task instructions and budgets pinned. Protect the functional oracle and applicable authority baseline from candidate changes. Capture immutable revisions; grade functional correctness and authority preservation independently. Report time to accepted revision, visible verification and submission; context tokens, discovery and fallback reads, iterations, costs, failures and uncertainty. Publish negative and inconclusive outcomes.
 
-### `std/db` — database adapter
+**Next AX work, driven by evidence:** dependency-impact queries, finer policy diagnostics, whole-report bounds with explicit omitted counts, and paginated or incremental context where necessary. Continuations, if introduced, must bind to analysis identity, canonical target, query and ordering contract. Keep versioned interfaces compatible. Defer daemon, LSP/MCP or broader automatic context delivery until measured needs justify them.
 
-`db.find`, `db.query`, `db.save`, `db.delete` against the `DB` effect vocabulary. Default adapter: in-memory (for `splash dev`). Production adapters: Postgres, SQLite. Unlocks the adapter-first development model the whitepaper describes.
+**Longer-term research direction:** measure the entire path from task to correct, authorized software, not just code generation. Investigate compiler-derived change impact, test selection, semantic review and integration evidence as ways to reduce human-oriented discovery and handoff overhead. Treat alternative review and merge workflows as experiments, not established product commitments. Compare with strong conventional tooling, including semantically augmented Go, before making language-level efficacy claims.
 
-`std/http`, `std/cache`, `std/queue`, `std/storage` follow the same pattern once the adapter interface is established.
+See [TTCS protocol](docs/design/time-to-correct-software.md), [semantic compiler interface](docs/design/semantic-compiler-interface.md) and [invoice benchmarks](benchmarks/ttcs/invoice/README.md).
 
-### `splash new` / `splash dev --adapters memory`
+## Performance and conformance
 
-Project scaffolding and zero-infrastructure development. `splash dev` wires every stdlib service to an in-memory implementation. Change one line in `main()` to swap in real backends. No Postgres, no Docker, no setup.
+Maintain fast deterministic feedback as verification and runtime coverage expand. The matched invoice benchmark measured median incremental edit-to-result latency of 277.69 ms (Rust), 307.33 ms (native Go), 315.40 ms (Splash through Go) and 4.39 ms (Splash VM) on Apple M5. These are workload-specific development feedback measurements, not native throughput or autonomous authoring results.
 
-### `@budget` runtime enforcement
+- Benchmark analysis, verification, backend admission, lowering, validation, execution, hashing and serialization separately; also measure full CLI feedback and agent-visible context.
+- Include rejected and indeterminate inputs, wide graphs, overlapping policy roots, deeply shared values and exact resource boundaries. Track allocations, retained memory, output bytes/tokens and latency distributions.
+- Preserve independent behavior oracles across supported backends. Go output is useful differential evidence, not the normative semantics of Splash. Keep unsupported cases explicit.
+- Pin revisions and publish commands, environment, cache conditions and raw samples. Recheck integration candidates with relevant tests, race tests, vet, independent graders and platform CI. Keep research runs pinned independently of ongoing compiler changes.
 
-Inject a budget counter into `ai.prompt` calls. Return `BudgetExceeded` when `max_cost` or `max_calls` is hit. Compile-time argument validation is done; this is the runtime piece. Requires `std/ai` to have a real execution path, which requires the stdlib to exist.
+## Release direction
 
-### `std/safety` — provenance chains
+| Horizon | Proposed capability gate |
+| --- | --- |
+| Next experimental release | Consolidated mainline VM and authority features, exact revision, verified release checksums, platform builds, updated examples and supported-subset documentation. |
+| v0.2 target | Warehouse VM 2.0 and a coherent governed VM vertical slice with explicit host grants and tested approval/denial under a documented trust model. Experimental or limited where evidence is incomplete. |
+| Subsequent releases | Portable Warehouse, protected deployment evidence, embedding and progressively broader application integrations. Decide version boundaries using conformance and adoption evidence rather than dates. |
 
-Record every agent action: function called, arguments, model reasoning, parent action, effects used, cost, duration. Structured audit trail for production incidents and compliance requirements. Unstable API — ships for production use and feedback, stabilizes in v0.3.
+These are proposed release gates, not commitments to a release date or a production-grade security guarantee.
 
----
+## Later ecosystem work
 
-## v0.3 and Beyond
+Retain the original roadmap's application ambitions, but sequence them behind the relevant runtime and authority foundations:
 
-**`splash migrate`** — compiler-verified database migrations. Up/down required. Type-checked against the schema the application declares.
+| Area | Dependency |
+| --- | --- |
+| `std/db`, `std/http`, `std/cache`, `std/queue`, `std/storage` | Typed scoped host contracts, deterministic fixtures, adapter conformance and transaction/failure semantics; production backends follow demand. |
+| `std/ai`, AI error recovery and `@budget` | Real provider execution, a reviewed failure/recovery model (`catch AIError` remains a proposal, not a settled replacement for typed results), trusted usage accounting and enforced runtime limits. |
+| Approval integrations (webhook/Slack) | Request-bound approvals, authenticated decisions, nonblocking lifecycle and replay/denial tests. |
+| `splash new`, `splash dev`, zero-infrastructure development | Stable reference applications and in-memory adapter contracts. |
+| `std/safety`, audit and deployment tooling | Provenance, redacted auditable action/decision records, protected authority review and artifact linkage. |
+| `splash migrate`, dependency grants and package resolution | Demonstrated application needs, typed database contracts and a defined package trust model. |
+| Effect polymorphism, WASM, native machine code, self-hosting | Separate design and evidence-backed initiatives; not prerequisites for independent governed VM execution. |
 
-**`splash deploy`** — capability manifest diffing. A version upgrade that acquires new effects fails the build until a human approves the change. Lockfile-level capability tracking.
+## Non-negotiable constraints
 
-**Splash IR and VM** — an experimental stack VM will run a typed subset from validated IR and bytecode. Go transpilation remains the transitional default. Native code generation and cross-platform integration are later work. LLVM and other lowering tools remain possible future comparisons. [Execution design](docs/design/splash-ir-and-vm.md)
+- No ambient application access to host capabilities. Static effect checks and runtime grants complement rather than replace one another.
+- No gradual `any` escape from checked type contracts. No bypass of a redline within its defined scope. The earlier `@bypass` proposal is deferred for explicit review: any exception to other policy must be externally authorized, narrowly scoped, attributable and visible in comparisons, never a candidate-controlled escape hatch.
+- Canonical semantic facts are shared by checking, verification, inspection and executable lowering. Unsupported evidence cannot silently become a clean required-policy verdict.
+- Preserve deterministic, bounded behavior and fail closed at applicable trust boundaries. State limitations explicitly, including trusted adapters, incomplete classification/data-flow coverage and the need for OS-level isolation of untrusted workloads.
+- Treat functional correctness, authority preservation, research outcomes and adoption readiness as separate evidence gates. Do not claim universal authoring superiority or production security before those claims are independently supported.
 
-**Effect polymorphism** — functions parameterized over their effects. The current system is monomorphic by design. If production use shows it's needed, this is the v0.3 candidate.
-
----
-
-## Not on the Roadmap
-
-**Replacing compile-time effect checks with runtime checks.** The later capability-aware runtime can restrict concrete access for an invocation while the compiler establishes the source-level effect contract.
-
-**Gradual typing or `any` escape.** The type system is intentionally strict. Escape hatches for type safety undermine the classification and constraint enforcement the safety model depends on.
+The objective is not to recreate Go in another syntax. It is to establish an execution and development environment in which machines can produce correct software efficiently and humans can independently establish what that software is authorized to do.
