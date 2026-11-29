@@ -477,7 +477,11 @@ Duplicate field identities and missing checked field labels produce side-specifi
 
 If the builder cannot project a declaration on either side, the report lists its identity and the unavailable sides in `uncertainties` and sets `complete: false`. Known changes to other declarations remain visible and yield `changed`. A report with uncertainty and no known changes says `indeterminate`. The comparison uses the exporter's current models, including plain object schemas for records and its optional-type projection. Duplicate provider-facing names can still prevent export even when both declaration schemas are available. Provider and runtime validation require separate evidence.
 
-`comparison.gateFreeReachability` compares the same root-target pairs using only paths that contain no declaration marked `approve`, including at the root and target. Adding a longer gate-free path changes this membership even if a shorter gated path already reaches the same target. The comparison uses verified, resolved source calls. Identifying a particular required approval and establishing authorization of a runtime request require additional evidence.
+`comparison.gateFreeReachability` compares the same root-target pairs using only paths that contain no declaration marked `approve`, including at the root and target. Adding a longer gate-free path changes this membership even if a shorter gated path already reaches the same target. The comparison uses verified, resolved source calls.
+
+`comparison.requiredApprovalPaths` compares individual approval declarations that occur on every resolved source call path for each agent or tool root and reachable privileged declaration. It includes approved roots and targets. The property can change even if every path still crosses some approval. Each row adds or removes a canonical root, target and approval relationship.
+
+For a still-reachable privileged pair, `bypass` shows a bounded shortest path in the capture where the specific approval is no longer required. With `approvalDeclared: true` the path avoids that declaration. With `approvalDeclared: false` the path can visit the same function, which no longer declares that approval. Runtime request authorization needs separate evidence.
 
 ### Further authority snapshot work
 
