@@ -66,12 +66,13 @@ type PublicSignatureComparison struct {
 
 // AuthorityComparison describes differences in modeled source properties.
 type AuthorityComparison struct {
-	DeclaredAuthority      DeclaredAuthorityComparison       `json:"declaredAuthority"`
-	PublicSignatures       PublicSignatureComparison         `json:"publicSignatures"`
-	InferredEffects        *InferredEffectsComparison        `json:"inferredEffects,omitempty"`
-	PrivilegedReachability *PrivilegedReachabilityComparison `json:"privilegedReachability,omitempty"`
-	GateFreeReachability   *PrivilegedReachabilityComparison `json:"gateFreeReachability,omitempty"`
-	ApprovalDeclarations   *ApprovalDeclarationsComparison   `json:"approvalDeclarations,omitempty"`
+	DeclaredAuthority      DeclaredAuthorityComparison           `json:"declaredAuthority"`
+	PublicSignatures       PublicSignatureComparison             `json:"publicSignatures"`
+	InferredEffects        *InferredEffectsComparison            `json:"inferredEffects,omitempty"`
+	PrivilegedReachability *PrivilegedReachabilityComparison     `json:"privilegedReachability,omitempty"`
+	GateFreeReachability   *PrivilegedReachabilityComparison     `json:"gateFreeReachability,omitempty"`
+	ApprovalDeclarations   *AuthorityDeclarationMarkerComparison `json:"approvalDeclarations,omitempty"`
+	ToolDeclarations       *AuthorityDeclarationMarkerComparison `json:"toolDeclarations,omitempty"`
 }
 
 type authorityFunctionFacts struct {
@@ -163,15 +164,13 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	// closures. Inferred effects retain separate approval-host uncertainty.
 	reachable := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
 	gateFree := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
-	approvals := &ApprovalDeclarationsComparison{Status: ComparisonUnchanged, Changes: []ApprovalDeclarationChange{}}
+	approvals := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
+	tools := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
 	hasApprovals := len(oldGraph.approvals) != 0 || len(newGraph.approvals) != 0
 	for _, id := range ordered {
 		inferred.add(base.verified, head.verified, id, before[id].effects, after[id].effects)
-		oldApproval, newApproval := oldGraph.approvals[oldGraph.privileged[id]], newGraph.approvals[newGraph.privileged[id]]
-		if oldApproval != newApproval {
-			approvals.Status = ComparisonChanged
-			approvals.Changes = append(approvals.Changes, ApprovalDeclarationChange{Function: id, Before: oldApproval, After: newApproval})
-		}
+		approvals.add(id, oldGraph.approvals[oldGraph.privileged[id]], newGraph.approvals[newGraph.privileged[id]])
+		tools.add(id, oldGraph.tools[id], newGraph.tools[id])
 		if oldGraph.roots[id] == "" && newGraph.roots[id] == "" {
 			continue
 		}
@@ -200,6 +199,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	comparison.PrivilegedReachability = reachable
 	comparison.GateFreeReachability = gateFree
 	comparison.ApprovalDeclarations = approvals
+	comparison.ToolDeclarations = tools
 	return comparison, nil
 }
 

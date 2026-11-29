@@ -19,7 +19,7 @@ type testAuthorityPath struct {
 	Witness          []compiler.AuthorityFunctionID
 }
 
-type testAuthorityGate struct {
+type testAuthorityMarker struct {
 	Function      compiler.AuthorityFunctionID
 	Before, After bool
 }
@@ -45,7 +45,11 @@ type testAuthorityPathsReport struct {
 		}
 		ApprovalDeclarations *struct {
 			Status  string
-			Changes []testAuthorityGate
+			Changes []testAuthorityMarker
+		}
+		ToolDeclarations *struct {
+			Status  string
+			Changes []testAuthorityMarker
 		}
 	}
 }
@@ -122,7 +126,7 @@ agent fn restock() { confirm() }
 	report, raw := runTestAuthorityPaths(t, binary, base, head)
 	c := report.Comparison
 	gate := compiler.AuthorityFunctionID{Path: "main.splash", Module: "warehouse", Name: "confirm"}
-	want := []testAuthorityGate{{Function: gate, Before: true, After: false}}
+	want := []testAuthorityMarker{{Function: gate, Before: true, After: false}}
 	if report.Base.Verdict != "verified" || report.Head.Verdict != "verified" || c.DeclaredAuthority.Status != "unchanged" ||
 		c.InferredEffects.Status != "indeterminate" || c.InferredEffects.Complete ||
 		c.ApprovalDeclarations == nil || c.ApprovalDeclarations.Status != "changed" || !reflect.DeepEqual(c.ApprovalDeclarations.Changes, want) {
