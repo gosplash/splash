@@ -11,12 +11,13 @@ import (
 )
 
 func runVMCommand(args []string, output io.Writer) error {
-	const usage = "usage: splash run <file.splash> --backend vm [--max-instructions N] [--max-frames N]"
+	const usage = "usage: splash run <file.splash> --backend vm [--max-instructions N] [--max-frames N] [--max-aggregate-slots N]"
 	options := flag.NewFlagSet("splash run", flag.ContinueOnError)
 	options.SetOutput(io.Discard)
 	backend := options.String("backend", "", "execution backend (vm required)")
 	instructions := options.Uint64("max-instructions", 1_000_000, "maximum dispatched VM instructions")
 	frames := options.Int("max-frames", 256, "maximum active VM frames, including main")
+	aggregateSlots := options.Uint64("max-aggregate-slots", vm.DefaultAggregateSlots, "maximum logical record and list allocation slots per invocation")
 	help := func() {
 		fmt.Fprintln(output, usage)
 		options.SetOutput(output)
@@ -56,5 +57,5 @@ func runVMCommand(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return verified.RunVM(output, vm.Limits{Instructions: *instructions, Frames: *frames})
+	return verified.RunVM(output, vm.Limits{Instructions: *instructions, Frames: *frames, AggregateSlots: aggregateSlots})
 }

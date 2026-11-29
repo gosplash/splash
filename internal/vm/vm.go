@@ -18,15 +18,16 @@ import (
 type ErrorCode string
 
 const (
-	InvalidBytecode   ErrorCode = "SPLASH_VM_INVALID_BYTECODE"
-	InvalidInvocation ErrorCode = "SPLASH_VM_INVALID_INVOCATION"
-	InstructionLimit  ErrorCode = "SPLASH_VM_INSTRUCTION_LIMIT"
-	FrameLimit        ErrorCode = "SPLASH_VM_FRAME_LIMIT"
-	OutputError       ErrorCode = "SPLASH_VM_OUTPUT_ERROR"
-	IntegerOverflow   ErrorCode = "SPLASH_RUNTIME_INTEGER_OVERFLOW"
-	DivisionByZero    ErrorCode = "SPLASH_RUNTIME_DIVISION_BY_ZERO"
-	AbsentOptional    ErrorCode = "SPLASH_RUNTIME_ABSENT_OPTIONAL"
-	ListIndexBounds   ErrorCode = "SPLASH_RUNTIME_LIST_INDEX_OUT_OF_BOUNDS"
+	InvalidBytecode    ErrorCode = "SPLASH_VM_INVALID_BYTECODE"
+	InvalidInvocation  ErrorCode = "SPLASH_VM_INVALID_INVOCATION"
+	InstructionLimit   ErrorCode = "SPLASH_VM_INSTRUCTION_LIMIT"
+	FrameLimit         ErrorCode = "SPLASH_VM_FRAME_LIMIT"
+	AggregateSlotLimit ErrorCode = "SPLASH_VM_AGGREGATE_SLOT_LIMIT"
+	OutputError        ErrorCode = "SPLASH_VM_OUTPUT_ERROR"
+	IntegerOverflow    ErrorCode = "SPLASH_RUNTIME_INTEGER_OVERFLOW"
+	DivisionByZero     ErrorCode = "SPLASH_RUNTIME_DIVISION_BY_ZERO"
+	AbsentOptional     ErrorCode = "SPLASH_RUNTIME_ABSENT_OPTIONAL"
+	ListIndexBounds    ErrorCode = "SPLASH_RUNTIME_LIST_INDEX_OUT_OF_BOUNDS"
 )
 
 type Error struct {
@@ -44,10 +45,15 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%s: %s: %s", e.Source, e.Code, e.Detail)
 }
 
-// Limits applies to each invocation. Zero grants no instructions or frames.
+// DefaultAggregateSlots bounds logical record and list allocation per invocation.
+const DefaultAggregateSlots uint64 = 1_000_000
+
+// Limits applies to each invocation. Zero grants none of the specified resource.
 type Limits struct {
 	Instructions uint64
 	Frames       int
+	// AggregateSlots uses DefaultAggregateSlots when nil. New copies the value.
+	AggregateSlots *uint64
 }
 
 type Value struct {
@@ -73,9 +79,11 @@ type aggregateValue struct {
 // Runtime owns a validated program snapshot and the host-provided output
 // writer. Invocations have independent frames, stacks and resource counters.
 type Runtime struct {
-	program bytecode.Program
-	output  io.Writer
-	limits  Limits
+	program           bytecode.Program
+	output            io.Writer
+	maxInstructions   uint64
+	maxFrames         int
+	maxAggregateSlots uint64
 }
 
 func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, error) {
@@ -95,7 +103,14 @@ func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, e
 		}
 		return nil, result
 	}
-	return &Runtime{program: snapshot, output: output, limits: limits}, nil
+	maxAggregateSlots := DefaultAggregateSlots
+	if limits.AggregateSlots != nil {
+		maxAggregateSlots = *limits.AggregateSlots
+	}
+	return &Runtime{
+		program: snapshot, output: output,
+		maxInstructions: limits.Instructions, maxFrames: limits.Frames, maxAggregateSlots: maxAggregateSlots,
+	}, nil
 }
 
 type frame struct {
@@ -146,11 +161,12 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "record or list argument requires a value of this runtime and type"}
 		}
 	}
-	if runtime.limits.Frames < 1 {
+	if runtime.maxFrames < 1 {
 		return Value{}, &Error{Code: FrameLimit, Source: fn.Code[0].Source, Detail: "entry frame exceeds budget"}
 	}
 
 	frames := []frame{makeFrame(functionID, fn, args)}
+	remainingAggregateSlots := runtime.maxAggregateSlots
 	var dispatched uint64
 	for {
 		current := &frames[len(frames)-1]
@@ -161,7 +177,7 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 				Code: code, Source: instruction.Source, InstructionCount: dispatched, FrameDepth: len(frames), Detail: detail,
 			}
 		}
-		if dispatched == runtime.limits.Instructions {
+		if dispatched == runtime.maxInstructions {
 			return fail(InstructionLimit, "instruction budget exhausted")
 		}
 		dispatched++
@@ -229,6 +245,11 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 				record, _ := ir.RecordFor(runtime.program.Records, instruction.Kind)
 				count = len(record.Fields)
 			}
+			cost := uint64(count) + 1
+			if cost > remainingAggregateSlots {
+				return fail(AggregateSlotLimit, fmt.Sprintf("aggregate construction needs %d slots with %d remaining", cost, remainingAggregateSlots))
+			}
+			remainingAggregateSlots -= cost
 			base := len(current.stack) - count
 			values := slices.Clone(current.stack[base:])
 			clear(current.stack[base:])
@@ -254,7 +275,7 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 				current.pc = instruction.Index
 			}
 		case bytecode.Call:
-			if len(frames) >= runtime.limits.Frames {
+			if len(frames) >= runtime.maxFrames {
 				return fail(FrameLimit, "call frame exceeds budget")
 			}
 			callee := runtime.program.Functions[instruction.Index]
