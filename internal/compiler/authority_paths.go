@@ -26,15 +26,22 @@ type PrivilegedReachabilityChange struct {
 	WitnessTruncated bool                  `json:"witnessTruncated"`
 }
 
-type ApprovalDeclarationsComparison struct {
-	Status  ComparisonStatus            `json:"status"`
-	Changes []ApprovalDeclarationChange `json:"changes"`
+type AuthorityDeclarationMarkerComparison struct {
+	Status  ComparisonStatus                   `json:"status"`
+	Changes []AuthorityDeclarationMarkerChange `json:"changes"`
 }
 
-type ApprovalDeclarationChange struct {
+type AuthorityDeclarationMarkerChange struct {
 	Function AuthorityFunctionID `json:"function"`
 	Before   bool                `json:"before"`
 	After    bool                `json:"after"`
+}
+
+func (comparison *AuthorityDeclarationMarkerComparison) add(id AuthorityFunctionID, before, after bool) {
+	if before != after {
+		comparison.Status = ComparisonChanged
+		comparison.Changes = append(comparison.Changes, AuthorityDeclarationMarkerChange{Function: id, Before: before, After: after})
+	}
 }
 
 type sourceAuthorityGraph struct {
@@ -43,18 +50,23 @@ type sourceAuthorityGraph struct {
 	roots      map[AuthorityFunctionID]string
 	privileged map[AuthorityFunctionID]string
 	approvals  map[string]bool
+	tools      map[AuthorityFunctionID]bool
 }
 
 func (a *analysis) authorityGraph(facts map[AuthorityFunctionID]authorityFunctionFacts) sourceAuthorityGraph {
 	view := sourceAuthorityGraph{
 		graph: a.graph, ids: make(map[string]AuthorityFunctionID, len(facts)),
 		roots: make(map[AuthorityFunctionID]string), privileged: make(map[AuthorityFunctionID]string),
-		approvals: make(map[string]bool),
+		approvals: make(map[string]bool), tools: make(map[AuthorityFunctionID]bool),
 	}
 	for id, fact := range facts {
 		key := a.graph.FunctionKey(fact.effects.Function)
 		view.ids[key] = id
-		approval := a.graph.Node(key).HasAnnotation(ast.AnnotApprove)
+		node := a.graph.Node(key)
+		if node.HasAnnotation(ast.AnnotTool) {
+			view.tools[id] = true
+		}
+		approval := node.HasAnnotation(ast.AnnotApprove)
 		if approval {
 			view.approvals[key] = true
 		}

@@ -460,6 +460,8 @@ Each row records `addedKnown` and `removedKnown` evidence, with witnesses from t
 
 `comparison.approvalDeclarations` records `before` and `after` approval markers by declaration identity. It includes approval additions and removals even when call membership or declared grants stay unchanged.
 
+`comparison.toolDeclarations` records `before` and `after` tool markers by declaration identity. A tool can be added or removed with the same public signature and declared grants. Schema admission, provider representation and invocation eligibility require separate evidence.
+
 `comparison.gateFreeReachability` compares the same root-target pairs using only paths that contain no declaration marked `approve`, including at the root and target. Adding a longer gate-free path changes this membership even if a shorter gated path already reaches the same target. The comparison uses verified, resolved source calls. Identifying a particular required approval and establishing authorization of a runtime request require additional evidence.
 
 ### Further authority snapshot work
