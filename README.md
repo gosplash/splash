@@ -6,58 +6,39 @@ Splash is a statically typed programming language, semantic compiler, and indepe
 
 Software development was built around the constraints of human authorship. As machines increasingly write software, the systems surrounding them must evolve. Splash aims to reduce not just the time it takes to write code, but the time between human intent and trustworthy software in production.
 
-## Implementation status
+[Website](https://gosplash.dev) · [Research](https://gosplash.dev/research/) · [Releases](https://github.com/gosplash/splash/releases) · [Specification](SPEC.md) · [Roadmap](ROADMAP.md)
 
-| Behavior | Evidence |
+## Why Splash?
+
+We've accelerated the author of software without fundamentally changing the system through which software is produced.
+
+Programming languages, compilers, version control, pull requests, CI, and release processes evolved around the economics of human engineering. These systems weren't wrong. They were optimized for a different author.
+
+Faster code generation does not necessarily mean faster software delivery. Understanding, verification, integration, and trust remain significant constraints.
+
+Splash explores a different foundation.
+
+| Objective | Approach |
 | --- | --- |
-| Native Go backend for the documented pilot subset | Implemented and integration-tested on the reference examples. [Supported subset](docs/design/supported-subset.md) |
-| Experimental VM execution | `splash run <file.splash> --backend vm` runs typed business logic from a standalone Splash binary. [VM subset and limits](docs/design/splash-ir-and-vm.md#public-vm-execution) |
-| Named-call redline checking and CLI artifact rejection | Uses resolved direct and qualified named calls. Unresolved indirect calls are rejected in agent- and sandbox-reachable code and in programs with approval gates. |
-| Declared caller–callee effect compatibility | Enforced for resolved direct and qualified calls visited by the type checker. Unknown labels in `needs` and `@sandbox` effect lists are rejected. |
-| Inferred effects and coverage | `splash effects` reports declared grants, modeled effects and coverage separately. The compiler propagates modeled effects through resolved calls, including recursion, and rejects known effects outside declared authority. The first external contract covers `std/ai.prompt`. |
-| Required policy coverage | `check`, `emit`, `build`, `tools`, and VM `run` report indeterminate verification when required source coverage is missing. The shared gate preserves known violations and leaves effect inspection available. |
-| Approval and classification | Implemented for selected checks and lowering forms. Request-bound approval and general classified-data flow enforcement are proposed. |
-| Verified source artifact boundary | The compiler requires an encapsulated `VerifiedProgram` for Go emission, VM lowering, and tool export. It authorizes the captured source under the shared policy checks. |
-| Go source provenance | `splash emit <file.splash> --json` reports the verified capture, measured compiler digest, and generated source digest. [Emission provenance](docs/design/semantic-compiler-interface.md#go-source-emission-provenance) |
-| Structured check diagnostics | `splash check <file.splash> --json` emits a versioned source verdict, effect coverage, diagnostic codes, source locations, and resolved effect witnesses. [JSON report v1](docs/design/semantic-compiler-interface.md#check-json-v1) |
-| Function contract inspection | `splash inspect <file.splash> <module.function> --json` reports a signature, declared authority, inferred effects, and effect coverage. [Inspect JSON v1](docs/design/semantic-compiler-interface.md#inspect-json-v1) |
-| Module summaries | `splash summary <file.splash> --json` gives a bounded view of exported declarations and checked function contracts. [Compact context](docs/design/semantic-compiler-interface.md#compact-semantic-context) |
-| Dependency queries | `splash callers` and `splash callees` report resolved relationships, call-site witnesses, and scoped coverage. Use `--compact` for a bounded view. [Dependency JSON v1](docs/design/semantic-compiler-interface.md#dependency-json-v1) · [Compact context](docs/design/semantic-compiler-interface.md#compact-semantic-context) |
-| Authority comparisons | `splash authority diff <base.splash> <head.splash> --json` compares declared authority and public function signatures across verified captures. [Source comparison v1](docs/design/semantic-compiler-interface.md#source-authority-comparison-v1) |
-| TTCS and cost evaluation | Experimental methodology. Comparative authoring results are pending. |
+| **Authorship** | Help machines understand, write, repair, and verify software through fast execution and compiler-derived semantic knowledge. |
+| **Authority** | Make what software is permitted to do explicit, inspectable, and enforceable within defined boundaries. |
+| **Delivery** | Investigate how semantic comparisons, provenance, and compiler-directed verification can reduce the cost of safely integrating and releasing changes. |
 
-See the [repository assessment](docs/design/repository-assessment.md) for scoped evidence and the [status vocabulary](docs/design/product-and-roadmap.md#public-implementation-status) for how to read these labels.
+Authorship and authority are established language design objectives. Delivery is an emerging research direction.
 
-Core authority concepts now have first-class syntax:
+Splash initially focuses on typed backend and control-plane software, including conventional applications that contain no AI runtime.
 
-- `tool fn` for AI-callable tools
-- `approve fn` for human-gated operations
-- `agent fn` for agent entrypoints
+## Quick start
 
-`splash tools` emits argument JSON Schema from checked tool signatures. It accepts scalar parameters, optionals, lists, nonempty payload-free enums, and resolved record parameters projected as objects. Unresolved or unsupported parameter types stop export. `splash check` evaluates the current static checks. Use `splash build` and run the program to verify native behavior.
-
----
-
-## Quick Start
+Download a prebuilt compiler from [Releases](https://github.com/gosplash/splash/releases), or build from source:
 
 ```bash
-go build ./cmd/splash/...          # build the compiler
-
-./splash check examples/effects/effects.splash
-./splash check examples/sandbox/sandbox.splash
-./splash check examples/approval/approval.splash
-./splash inspect examples/hello/hello.splash hello.main --json
-./splash callees examples/hello/hello.splash hello.main --json --transitive
-
-./splash build examples/hello/hello.splash -o hello && ./hello
-./splash emit  examples/approval/approval.splash   # print generated Go
-./splash tools examples/agent_tools/agent_tools.splash  # print JSON Schema
-./splash graph examples/finance/finance.splash     # print agent roots + call edges
-./splash effects examples/finance/finance.splash   # print function effect surfaces
-./splash approvals examples/approval/approval.splash  # print approval-gated paths
+git clone https://github.com/gosplash/splash.git
+cd splash
+go build -o splash ./cmd/splash
 ```
 
-For the experimental VM, save this program as `main.splash`.
+Save the following as `main.splash`:
 
 ```splash
 module invoice
@@ -71,279 +52,250 @@ fn main() {
 }
 ```
 
-Run `./splash run main.splash --backend vm` to print `10000`. Running with an existing Splash binary requires no Go installation. The default limits are 1,000,000 dispatched instructions, 256 active frames, and 1,000,000 logical slots for record and list construction per invocation. Run `splash run --help` for the limit flags.
+Run it:
 
-Use OS-level process isolation for untrusted source. The VM meters instructions, active frames, and logical aggregate allocation within the Splash process. [Public VM execution](docs/design/splash-ir-and-vm.md#public-vm-execution)
+```bash
+./splash run main.splash --backend vm
+```
 
-All tests:
+```text
+10000
+```
+
+The Splash VM executes supported programs through its own typed intermediate representation and validated bytecode. An existing Splash binary requires no installed Go toolchain for VM execution.
+
+The project is experimental. Mainline capabilities may be ahead of the latest published release.
+
+## A fast feedback loop
+
+Splash is designed to make verification and execution inexpensive enough to become a continuous part of software engineering.
+
+The following measurements use equivalent invoice implementations evaluated against the same independent behavioral oracle.
+
+**Median incremental edit-to-result latency, Apple M5:**
+
+| Execution path | Latency |
+| --- | ---: |
+| Rust | 277.69 ms |
+| Native Go | 307.33 ms |
+| Splash through Go | 315.40 ms |
+| **Splash VM** | **4.39 ms** |
+
+On this workload, Splash VM provides approximately 63× lower feedback latency than Rust and 70× lower latency than native Go.
+
+Separate synthetic compiler benchmarks measured median in-process analysis of 2,000 functions at 3.24 ms and 10,000 functions at 17.14 ms.
+
+These are workload-specific measurements from pinned compiler revisions, not claims about native runtime throughput, equivalent static guarantees, or autonomous coding productivity.
+
+All executable samples in the Rust and Go comparison passed the independent oracle.
+
+[Benchmark methodology and raw results](https://gosplash.dev/research/)
+
+## A compiler that agents can query
+
+Coding agents typically reconstruct their understanding of software by reading source files, searching repositories, and interpreting compiler output.
+
+Splash exposes established program semantics directly through its compiler.
+
+```bash
+# Structured verification results
+splash check main.splash --json
+
+# Inspect a checked function contract
+splash inspect main.splash invoice.total --json
+
+# Discover resolved callers and callees
+splash callers main.splash invoice.total --json
+splash callees main.splash invoice.main --json --transitive
+
+# Retrieve bounded semantic context
+splash summary main.splash --json
+```
+
+The semantic interface exposes checked signatures, nominal type identities, declared authority, inferred effects, dependency relationships, diagnostic witnesses, and analysis coverage.
+
+Compact views reduce unnecessary context while preserving the distinction between omitted information and incomplete semantic evidence.
+
+The compiler's knowledge is available to humans and machines through the same underlying analyzed program.
+
+## Authority by construction
+
+Authority is an explicit part of a Splash function's contract.
+
+```splash
+fn fetch_report(id: Int) needs DB.read -> String {
+    return "report data"
+}
+
+fn generate_summary(id: Int) needs DB.read, AI -> String {
+    return fetch_report(id)
+}
+```
+
+The compiler checks that a caller's declared authority covers its callee's declared requirements, including capabilities the current implementation leaves unused.
+
+Declared authority and inferred effects are separate properties:
+
+- **Declared authority:** what the contract permits.
+- **Inferred effects:** what the compiler establishes the implementation may exercise under its modeled operations and boundaries.
+
+Splash also provides first-class authority declarations:
+
+| Construct | Purpose |
+| --- | --- |
+| `needs` | Declare permitted effects |
+| `agent fn` | Identify agent entry points |
+| `tool fn` | Declare candidates for tool-schema export |
+| `redline fn` | Prohibit modeled agent reachability |
+| `approve fn` | Declare an approval boundary |
+| `@sandbox` | Constrain reachable declared effects |
+| `@containment` | Define module-level agent policy |
+
+Tool argument schemas are derived from checked signatures rather than maintained separately.
+
+```bash
+splash effects examples/effects/effects.splash
+splash tools examples/agent_tools/agent_tools.splash
+```
+
+These guarantees depend on the supported source semantics and explicit trust boundaries. Production host authorization, request-bound approvals, and generalized information-flow enforcement remain under development.
+
+## Verification with explicit uncertainty
+
+Splash distinguishes three source verification outcomes:
+
+| Verdict | Meaning |
+| --- | --- |
+| `verified` | Required source checks completed successfully within their defined scope. |
+| `rejected` | A known language or policy violation was established. |
+| `indeterminate` | Required evidence is incomplete. |
+
+Unknown authority is not treated as absent authority.
+
+Artifact-producing compiler operations require an encapsulated `VerifiedProgram` bound to the captured analysis. Rejected and indeterminate programs remain available for semantic inspection but cannot pass the required source verification gate.
+
+Source verification, backend admission, bytecode validation, runtime authorization, and functional correctness establish different properties. None substitutes for the others.
+
+## Understand what changed
+
+Traditional version control describes changes to source text. Splash can additionally compare established semantic properties across verified source captures.
+
+```bash
+splash authority diff base/main.splash head/main.splash \
+  --json --semantic
+```
+
+Supported comparisons include declared authority, public signatures, inferred effects, privileged reachability, approval and redline declarations, gate-free reachability, tool input contracts, sandbox policies, and module containment.
+
+Comparisons distinguish known changes from incomplete evidence.
+
+The long-term objective is to make software changes reviewable through their consequences, not just their textual differences.
+
+Compiler-directed change verification, protected integration evidence, and authenticated release authorization remain research and engineering initiatives.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    S[Splash source] --> A[Canonical semantic analysis]
+    A --> Q[Diagnostics and semantic queries]
+    A --> V[Source verification]
+    V --> P[VerifiedProgram]
+    P --> IR[Typed IR]
+    IR --> B[Validated bytecode]
+    B --> VM[Splash VM]
+    P --> G[Transitional Go backend]
+    P --> T[Tool schema export]
+    P --> E[Artifact provenance]
+    P --> D[Semantic authority comparisons]
+```
+
+Splash owns its execution semantics through a typed IR and independent stack-based VM.
+
+The compiler and runtime are implemented in Go. Go source generation remains a transitional backend and differential testing target, rather than the normative definition of Splash's language semantics.
+
+The VM currently supports checked signed 64-bit arithmetic, recursive functions, qualified module calls, immutable nominal records, supported optional and list types, lazy coalescing, short-circuit evaluation, and ordered list iteration.
+
+Execution includes configurable instruction, frame, and logical aggregate-allocation limits. These limits do not constitute a complete process sandbox. Use OS-level isolation when executing untrusted source.
+
+See the [execution design](docs/design/splash-ir-and-vm.md) and [semantic compiler interface](docs/design/semantic-compiler-interface.md) for precise supported behavior.
+
+## Research
+
+Splash is an engineering project and an empirical investigation into autonomous software development.
+
+**Time to Correct Software (TTCS)** measures the time required for a coding agent to produce independently accepted software. We also examine context consumption, repair iterations, completion rates, regressions, and economic cost.
+
+Initial experiments investigate:
+
+- Whether faster compiler and execution feedback improves autonomous authoring.
+- Whether compiler-derived context can replace repository discovery work.
+- Whether structured diagnostics improve repair outcomes.
+- Whether explicit authority contracts improve the reliability of software changes.
+- Whether semantic verification and integration evidence can reduce time to production.
+
+Completed exploratory pilots establish that existing coding agents can successfully maintain supported Splash software. They have not established a comparative autonomous authoring advantage.
+
+We publish reproducible measurements, experimental limitations, and negative or inconclusive results.
+
+[Research program](https://gosplash.dev/research/) · [TTCS protocol](docs/design/time-to-correct-software.md)
+
+## Current state
+
+Splash is early, but independently executable.
+
+| Area | Status |
+| --- | --- |
+| Typed language and semantic analysis | Implemented within documented scope |
+| Independent VM and standalone execution | Experimental, integration-tested |
+| Machine-readable compiler diagnostics | Implemented |
+| Semantic contract and dependency queries | Implemented |
+| Declared and inferred effects | Implemented for modeled operations |
+| Source verification and artifact boundaries | Implemented |
+| Semantic authority comparisons | Implemented for supported properties |
+| Persisted provenance | Initial Go source emission support |
+| Governed stateful VM execution | In development |
+| Protected release authorization | Planned |
+| Portable artifacts and Swift/Kotlin embedding | Planned |
+| Compiler-directed change verification | Research direction |
+
+Production infrastructure adapters, broader language coverage, request-bound approvals, portable executable loading, and authenticated deployment evidence remain active roadmap areas.
+
+The [roadmap](ROADMAP.md) tracks capability gates and implementation evidence. The [specification](SPEC.md) defines language semantics and intended behavior.
+
+## Contributing
+
+Splash welcomes contributions from programming language designers, compiler engineers, security researchers, software engineers, and researchers studying autonomous coding systems.
+
+Particularly interesting areas include:
+
+- Compiler and VM conformance.
+- Performance and allocation scaling.
+- Semantic compiler interfaces.
+- Effect systems and capability security.
+- Autonomous software engineering evaluations.
+- Language interoperability.
+- Semantic change verification.
+
+Run the test suite:
 
 ```bash
 go test ./...
 ```
 
----
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the repository's engineering guidance before proposing changes.
 
-## Repository Layout
+## Documentation
 
-```
-cmd/splash/                 CLI: check / run / build / emit / tools / graph / effects / approvals
-internal/
-  lexer/                    tokenizer
-  parser/                   Pratt parser → AST
-  ast/                      AST node types, annotation kinds
-  effects/                  EffectSet bitmask, Parse(), String()
-  typechecker/              type inference, constraint checking, use-imports
-  callgraph/                call graph, Reachable(), Callers(), Parents(), PathTo()
-  safety/                   redline fn, approve fn, @containment, @sandbox, @budget, @sensitive
-  compiler/                 captured analysis, verification, and artifact APIs
-    internal/codegen/       private Go emitter
-    internal/lowering/      private Splash source to VM IR lowering
-    internal/toolschema/    private tool schema generation
-  ir/                       typed VM intermediate representation
-  bytecode/                 lowering and validation of VM instructions
-  vm/                       execution and runtime limits
-  diagnostic/               Diagnostic type (Error/Warning + position)
-  types/                    data classification lattice
-examples/                   native and illustrative Splash examples
-docs/superpowers/plans/     implementation plans (historical)
-WHITEPAPER.md               design rationale and formal model
-```
-
----
-
-## Compilation Pipeline
-
-```
-source (.splash)
-  → Lexer        tokenize
-  → Parser       produce *ast.File
-  → TypeChecker  type inference and selected constraint checks
-  → CallGraph    build directed call graph, compute agent roots + reachability
-  → SafetyChecker  redline fn, approve fn, @containment, @sandbox, @budget, @sensitive/@restricted
-  → VerifiedProgram
-      → Go source → go build
-      → VM admission → IR → validated bytecode → execution
-      → tool manifest
-```
-
-The CLI shares analysis and verification across `check`, `emit`, `build`, `tools`, and VM `run`. A verified handle stays bound to the captured source. Native compilation and VM admission can still fail after source verification succeeds.
-
----
-
-## Effect System
-
-Effects are declared in function signatures with `needs`. A resolved caller must cover the callee’s declared capabilities, including unused grants. `splash effects` separately shows effects inferred from modeled operations and resolved calls. Incomplete coverage preserves known effects and withholds unused-grant findings. The existing graph-based policy checks continue to use declared labels. [Effect checking](SPEC.md#53-effect-checking)
-
-```splash
-fn fetch(id: Int) needs DB.read -> Report { ... }
-fn summarize(id: Int) needs DB.read, AI -> String { return fetch(id) }
-// Under the specified rule a caller of summarize must declare DB.read and AI.
-```
-
-**Effect vocabulary:**
-
-| Effect | Meaning |
-|---|---|
-| `DB.read` | read from database |
-| `DB.write` | write to database |
-| `DB.admin` | schema-level database operations |
-| `Net` | outbound network calls |
-| `AI` | calls to AI model providers |
-| `Agent` | agent entry point (structural, not a capability) |
-| `FS` | filesystem access |
-| `Exec` | subprocess execution |
-| `Cache` | cache read/write |
-| `Secrets` | access to secrets store |
-| `Queue` | message queue operations |
-| `Metric` | metrics emission |
-
-`Agent` is structural — it marks a function as an agent entry point for call graph analysis. It does not represent a runtime capability.
-
----
-
-## Annotation Reference
-
-| Annotation | Applies To | Effect |
-|---|---|---|
-| `tool fn` | function | marks a tool candidate for argument schema export |
-| `redline fn` | function | safety check rejects a modeled agent path to this function |
-| `approve fn` | function | injects human approval gate; emits `(T, error)` Go signature |
-| `@reason "..."` | declaration | attaches human-readable justification metadata to the next declaration |
-| `@agent_allowed` | function | grants explicit permission under `approved_only` and the `DB.write` plus `Net` rule |
-| `@containment(agent: "none"\|"read_only"\|"approved_only")` | module | applies the policy of each function's owning module over the modeled graph |
-| `@sandbox(allow: [...], deny: [...])` | function | checks declared effects on modeled reachable functions |
-| `@budget(max_cost: Float, max_calls: Int)` | function | declares resource limits; types validated at compile time |
-| `@sensitive` | field | field is PII; containing type cannot satisfy `Loggable`; `tool fn` cannot return it |
-| `@restricted` | field | highest classification level for supported checks |
-| `@internal` | field | field is internal-only; affects classification lattice |
-
----
-
-## Data Classification
-
-Classification is a property of types, not values. Four levels form a lattice:
-
-```
-public < @internal < @sensitive < @restricted
-```
-
-The current checks cover selected type and sink shapes:
-
-1. Tool return classification checks primitives, void, payload-free enums, nongeneric records and their fields, optionals, lists, and both `Result` types. It rejects classified fields above `@internal` and requires enough type evidence to verify the return shape. [Tool return classification](SPEC.md#72-compile-time-enforcement)
-2. `println` and supported `Loggable` calls check argument type classification. Projected fields currently use the underlying field type.
-
----
-
-## `splash tools` Output
-
-Example argument schema from `splash tools <file.splash> --format anthropic`:
-
-```json
-[
-  {
-    "name": "search_catalog",
-    "description": "Search the catalog for items matching a query.",
-    "input_schema": {
-      "type": "object",
-      "properties": {
-        "query": { "type": "string" },
-        "limit": { "type": "integer" }
-      },
-      "required": ["query", "limit"]
-    },
-    "effects": ["DB.read"]
-  }
-]
-```
-
-The schema is derived entirely from the type signature and `///` doc comments. No hand-written schema.
-
----
-
-## Multi-File Modules
-
-```splash
-// billing.splash
-module billing
-expose charge_customer, Charge
-
-type Charge { id: Int; amount_cents: Int }
-fn charge_customer(id: Int, amount: Int) needs Net -> Charge { ... }
-
-// agent.splash
-module agent
-use billing
-
-fn run_billing_agent() needs Agent, Net -> Charge {
-    return charge_customer(1, 100)   // billing symbols injected flat
-}
-```
-
-`use billing` resolves to `billing.splash` in the same directory. Cycles are detected and rejected. The `expose` list controls what is injected into the importing namespace. If two imported modules export the same function name, use qualified calls such as `left.price()` and `right.price()`. A local binding shadows an imported or global function in an unqualified call. The compiler diagnoses ambiguous flat function references. Types still need distinct names in the flattened Go package. An approval-bearing call must be a standalone statement or the whole value of a `let` or `return`. Programs with approval gates reject unresolved indirect calls conservatively, since the compiler cannot establish which ones need the approval error channel. `splash emit` and `splash build` merge declarations into a single Go package.
-
----
-
-## `approve fn` Runtime
-
-`approve fn` on a function does three things at compile time:
-
-1. The function's Go return type is widened to `(T, error)`.
-2. `splashApprove("fn_name")` is injected as the first statement of the body.
-3. Modeled transitive callers gain error propagation for supported direct call forms.
-
-```go
-// Generated Go for approve fn charge_card(...) needs Net -> Charge
-func chargeCard(customerID int, amountCents int) (Charge, error) {
-    if err := splashApprove("charge_card"); err != nil {
-        return Charge{}, err
-    }
-    // ... body
-}
-```
-
-The default `ApprovalAdapter` prompts on stdin. Generated Go accepts a custom adapter through `SetApprovalAdapter`. A production webhook adapter and request-bound approval remain proposed.
-
----
-
-## Package Contracts
-
-**`internal/callgraph`**
-- `Build(f *ast.File) *Graph` — constructs the call graph
-- `g.AgentRoots() []string` — functions with `needs Agent` or `tool fn`
-- `g.Reachable(roots []string) map[string]bool` — forward BFS
-- `g.Callers(targets map[string]bool) map[string]bool` — reverse BFS (used for `approve fn` cascade)
-- `g.Parents(roots []string) map[string]string` — BFS parent map for path reconstruction
-- `callgraph.PathTo(parents, target)` — reconstruct call path for error messages
-
-**`internal/safety`**
-- `New().Check(modules, graph, effects)` returns known violations and missing required source evidence.
-- Add a new safety pass by adding a `checkFoo` method and calling it from `Check`
-
-**`internal/compiler`**
-- `Analyze(path)` captures source and resolved semantic facts.
-- `Verify(analyzed)` issues a `VerifiedProgram` after the required source checks pass.
-- Artifact entry points accept only that handle. The Go emitter, VM lowerer, and tool schema generator are private dependencies.
-
-**`internal/typechecker`**
-- `tc.SetFileLoader(baseDir, readFileFn)` — enables `use` import resolution
-- `tc.LoadedTypedFiles() []*TypedFile` — typed imported modules in dependency order
-- `tc.Check(f) (*TypedFile, []diagnostic.Diagnostic)`
-
----
-
-## Adding a Safety Check
-
-1. Add a `checkFoo(file *ast.File, g *callgraph.Graph) []diagnostic.Diagnostic` method to `internal/safety/checker.go`
-2. Call it from `Check()`
-3. Add tests to `internal/safety/checker_test.go` using the `check(src string)` helper
-
-The `check` helper parses, builds the call graph, and runs all safety passes. Write the failing test first.
-
----
-
-## Examples
-
-| Example | Demonstrates |
-|---|---|
-| `hello/` | types, optionals, null coalescing, struct literals |
-| `effects/` | `needs` declarations, effect propagation, `redline fn`, `approve fn` |
-| `data_safety/` | `@sensitive`, `@restricted`, data classification |
-| `containment/` | `@containment` module policy |
-| `agent_tools/` | `tool fn`, `redline fn` on dangerous operations, agent entry point |
-| `ai_prompt/` | Frontend `std/ai` and `ai.prompt<T>` examples |
-| `approval/` | `approve fn` runtime, `ApprovalAdapter` |
-| `multi_file/` | `use module`, cross-file types, `splash emit` merging |
-| `sandbox/` | `@sandbox` effect constraints, `@budget` resource limits |
-
----
-
-## Performance
-
-`splash check` runs parsing, type checking, call graph construction and the implemented safety passes. The April whitepaper reported these Apple M2 timings for an in-process synthetic chain fixture:
-
-| Chain size | Reported in-process check |
-|---|---|
-| 100 functions | 218 µs |
-| 500 functions | 1.06 ms |
-| 2,000 functions | 6.24 ms |
-
-The fixture includes file reads and excludes CLI startup, native compilation and functional tests. The [assessment](docs/design/repository-assessment.md#validation-and-performance) records later Apple M5 measurements and the limits of both methods.
-
-Run benchmarks: `go test -bench=. ./internal/callgraph/... ./internal/typechecker/... ./cmd/splash/...`
-
----
-
-## What's Not Done
-
-- `std/db`, `std/cache`, `std/http` standard library adapters
-- Runtime budget enforcement (compile-time type validation is done; counter injection in `ai.prompt` calls is not)
-- Non-blocking approval adapters (`SlackApproval`, `WebhookApproval`)
-- `@bypass(reason, approved_by)` auditable escape hatch
-- Splash VM support beyond the experimental literal-output subset, along with native and portable deployment targets. [Execution design](docs/design/splash-ir-and-vm.md)
-- `splash deploy` with capability manifest diffing
+- [Language specification](SPEC.md)
+- [Language guide](GUIDE.md)
+- [Roadmap](ROADMAP.md)
+- [Original whitepaper](WHITEPAPER.md)
+- [Agent Experience](docs/design/agent-experience.md)
+- [Semantic compiler interface](docs/design/semantic-compiler-interface.md)
+- [IR and VM architecture](docs/design/splash-ir-and-vm.md)
+- [Research and evaluation methodology](docs/design/time-to-correct-software.md)
 
 ## License
 
-Splash is licensed under the [MIT License](LICENSE).
-
-The Go toolchain and standard library are licensed under the [BSD 3-Clause License](https://github.com/golang/go/blob/master/LICENSE).
+[MIT License](LICENSE).
