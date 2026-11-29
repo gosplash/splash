@@ -718,6 +718,13 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 			actual := tc.checkExpr(f.Value, env, typed, typeParamEnv)
 			expected := recordFieldTypes[f.Name]
 			actual = contextualizeLiteral(typed, f.Value, actual, expected)
+			if _, optionalField := expected.(*types.OptionalType); optionalField {
+				if optional, ok := actual.(*types.OptionalType); ok && optional.Inner == types.Unknown {
+					// Preserve unresolved generic results for the Go backend. VM
+					// admission still requires evidence of the exact nominal payload.
+					continue
+				}
+			}
 			if _, isList := expected.(*types.ListType); !isList &&
 				expected != nil && actual != nil && actual != types.Unknown && !actual.IsAssignableTo(expected) {
 				tc.typeMismatch(f.Value.Pos(), expected, actual, "cannot use %s as record field of type %s")

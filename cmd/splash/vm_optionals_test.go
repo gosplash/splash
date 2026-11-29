@@ -206,6 +206,30 @@ fn main() {
 	}
 }
 
+func TestVMOptionalRejectsSameNamedNominalFallback(t *testing.T) {
+	dir := t.TempDir()
+	for _, module := range []string{"east", "west"} {
+		writeSplashFile(t, dir, module+".splash", "module "+module+"\ntype Stock { amount: Int }\n")
+	}
+	entry := writeSplashFile(t, dir, "main.splash", `module app
+use east as origin
+use west as other
+fn main() {
+    println("unreachable")
+    let item: origin.Stock? = none
+    println((item ?? other.Stock { amount: 3 }).amount)
+}
+`)
+	command := exec.Command(buildSplashCLI(t), "run", entry, "--backend", "vm")
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	err := command.Run()
+	const want = "SPLASH_VM_UNSUPPORTED_SOURCE: coalescing fallback must have the payload type"
+	if err == nil || stdout.Len() != 0 || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("VM returned %v, stdout %q, stderr %q, want %q before dispatch", err, &stdout, &stderr, want)
+	}
+}
+
 func TestVMOptionalInvocation(t *testing.T) {
 	path := writeSplashFile(t, t.TempDir(), "main.splash", `
 module main

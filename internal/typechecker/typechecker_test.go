@@ -686,6 +686,35 @@ fn sample() -> Shipment { return Shipment { stock: `
 	}
 }
 
+func TestOptionalRecordInitializerKeepsUnknownGenericPayload(t *testing.T) {
+	const source = `
+module app
+type Row { value: Int }
+type Holder { item: Row? }
+fn empty<Row>() -> Row? { return none }
+fn sample() -> Holder { return Holder { item: empty() } }
+`
+	p := parser.New("test.splash", lexer.New("test.splash", source).Tokenize())
+	file, parseDiagnostics := p.ParseFile()
+	if len(parseDiagnostics) != 0 {
+		t.Fatal(parseDiagnostics)
+	}
+	typed, diagnostics := typechecker.New().Check(file)
+	if hasError(diagnostics) {
+		t.Fatalf("legacy generic field initializer failed source checking: %v", diagnostics)
+	}
+	for expr, typ := range typed.Types {
+		if _, ok := expr.(*ast.CallExpr); !ok {
+			continue
+		}
+		if optional, ok := typ.(*types.OptionalType); !ok || optional.Inner != types.Unknown {
+			t.Fatalf("generic call type = %v, want Unknown?", typ)
+		}
+		return
+	}
+	t.Fatal("missing checked call expression")
+}
+
 func TestAgentKeywordFunctionTypechecks(t *testing.T) {
 	src := `
 module app
