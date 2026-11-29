@@ -65,11 +65,11 @@ func (c *Checker) Check(modules []Module, g *callgraph.Graph, inferred []*effect
 		file := module.File
 		diags = append(diags, c.checkRedline(file, g, agentPaths)...)
 		diags = append(diags, c.checkApprove(file, g, agentReachable)...)
-		policy, invalid := moduleContainment(file)
+		policy, invalid := ModuleContainment(file)
 		if invalid != nil {
 			diags = append(diags, *invalid)
-		} else if policy != containmentUnrestricted {
-			if policy == containmentApprovedOnly && agentCallees == nil {
+		} else if policy != ContainmentUnrestricted {
+			if policy == ContainmentApprovedOnly && agentCallees == nil {
 				agentCallees = make(map[string]bool)
 				for caller := range agentReachable {
 					if node := g.Node(caller); node != nil {
@@ -329,18 +329,19 @@ func (c *Checker) checkRedline(file *ast.File, g *callgraph.Graph, agentPaths ca
 	return diags
 }
 
-type containmentPolicy int
+// ContainmentPolicy is the checked agent access policy of a module.
+type ContainmentPolicy string
 
 const (
-	containmentNone         containmentPolicy = iota // no agent access
-	containmentReadOnly                              // DB.read only
-	containmentApprovedOnly                          // approve fn or @agent_allowed required
-	containmentUnrestricted                          // no containment annotation
+	ContainmentNone         ContainmentPolicy = "none"
+	ContainmentReadOnly     ContainmentPolicy = "read_only"
+	ContainmentApprovedOnly ContainmentPolicy = "approved_only"
+	ContainmentUnrestricted ContainmentPolicy = "unrestricted"
 )
 
-// moduleContainment distinguishes an absent annotation from an invalid policy.
-func moduleContainment(file *ast.File) (containmentPolicy, *diagnostic.Diagnostic) {
-	policy := containmentUnrestricted
+// ModuleContainment distinguishes an absent annotation from an invalid policy.
+func ModuleContainment(file *ast.File) (ContainmentPolicy, *diagnostic.Diagnostic) {
+	policy := ContainmentUnrestricted
 	if file.Module == nil {
 		return policy, nil
 	}
@@ -348,7 +349,7 @@ func moduleContainment(file *ast.File) (containmentPolicy, *diagnostic.Diagnosti
 		if ann.Kind != ast.AnnotContainment {
 			continue
 		}
-		if policy != containmentUnrestricted {
+		if policy != ContainmentUnrestricted {
 			diag := policyErrorf("containment.invalid_annotation", ann.Pos, "duplicate @containment annotation")
 			return policy, &diag
 		}
@@ -357,13 +358,9 @@ func moduleContainment(file *ast.File) (containmentPolicy, *diagnostic.Diagnosti
 			diag := policyErrorf("containment.invalid_annotation", ann.Pos, "@containment requires one string argument named agent")
 			return policy, &diag
 		}
-		switch agent.Value {
-		case "none":
-			policy = containmentNone
-		case "read_only":
-			policy = containmentReadOnly
-		case "approved_only":
-			policy = containmentApprovedOnly
+		switch value := ContainmentPolicy(agent.Value); value {
+		case ContainmentNone, ContainmentReadOnly, ContainmentApprovedOnly:
+			policy = value
 		default:
 			diag := policyErrorf("containment.invalid_annotation", agent.Pos(), "unknown @containment agent policy %q", agent.Value)
 			return policy, &diag
@@ -373,7 +370,7 @@ func moduleContainment(file *ast.File) (containmentPolicy, *diagnostic.Diagnosti
 }
 
 // checkContainment enforces the validated module policy against the agent-reachable set.
-func (c *Checker) checkContainment(policy containmentPolicy, file *ast.File, g *callgraph.Graph, agentReachable, agentCallees map[string]bool) []diagnostic.Diagnostic {
+func (c *Checker) checkContainment(policy ContainmentPolicy, file *ast.File, g *callgraph.Graph, agentReachable, agentCallees map[string]bool) []diagnostic.Diagnostic {
 	var diags []diagnostic.Diagnostic
 
 	for _, decl := range file.Declarations {
@@ -391,13 +388,13 @@ func (c *Checker) checkContainment(policy containmentPolicy, file *ast.File, g *
 		}
 
 		switch policy {
-		case containmentNone:
+		case ContainmentNone:
 			diags = append(diags, policyErrorf("containment.none",
 				fn.Position,
 				"function %q is agent-reachable but module has @containment(agent: \"none\")",
 				fn.Name,
 			))
-		case containmentReadOnly:
+		case ContainmentReadOnly:
 			if disallowed := node.Effects &^ (effects.DBRead | effects.Agent); disallowed != effects.None {
 				diags = append(diags, policyErrorf("containment.read_only",
 					fn.Position,
@@ -405,7 +402,7 @@ func (c *Checker) checkContainment(policy containmentPolicy, file *ast.File, g *
 					fn.Name, disallowed,
 				))
 			}
-		case containmentApprovedOnly:
+		case ContainmentApprovedOnly:
 			// Agent entry-point admission is independent of permission to call it.
 			if node.Effects.Has(effects.Agent) && !agentCallees[key] {
 				continue

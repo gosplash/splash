@@ -76,6 +76,7 @@ type AuthorityComparison struct {
 	ToolDeclarations       *AuthorityDeclarationMarkerComparison `json:"toolDeclarations,omitempty"`
 	ToolInputSchemas       *ToolInputSchemaComparison            `json:"toolInputSchemas,omitempty"`
 	RedlineDeclarations    *AuthorityDeclarationMarkerComparison `json:"redlineDeclarations,omitempty"`
+	ModuleContainment      *ModuleContainmentComparison          `json:"moduleContainment,omitempty"`
 }
 
 type authorityFunctionFacts struct {
@@ -162,6 +163,10 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	if !semantic {
 		return comparison, nil
 	}
+	containment, err := compareModuleContainment(base.verified, head.verified)
+	if err != nil {
+		return AuthorityComparison{}, err
+	}
 	oldGraph, newGraph := base.verified.authorityGraph(before), head.verified.authorityGraph(after)
 	inferred := &InferredEffectsComparison{Status: ComparisonUnchanged, Complete: true, Changes: []InferredEffectChange{}}
 	// Verification requires source coverage for agent roots and their resolved
@@ -215,6 +220,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	comparison.ToolDeclarations = tools
 	comparison.ToolInputSchemas = toolSchemas
 	comparison.RedlineDeclarations = redlines
+	comparison.ModuleContainment = containment
 	return comparison, nil
 }
 
