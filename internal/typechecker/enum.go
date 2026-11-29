@@ -127,6 +127,10 @@ func (tc *TypeChecker) checkEnumConstructor(call *ast.CallExpr, member *ast.Memb
 		tc.enumErrorf(call.Args[0].Pos(), "enum variant %q requires the exact declared payload type %s, got %s",
 			member.Member, variant.Payload.TypeName(), args[0].TypeName())
 	default:
+		if record, ok := args[0].(*types.NamedType); ok && record.ErasedTypeArguments {
+			tc.enumErrorf(call.Args[0].Pos(), "enum variant %q payload argument has unresolved type arguments", member.Member)
+			return
+		}
 		if typed.EnumConstructors == nil {
 			typed.EnumConstructors = make(map[*ast.CallExpr]EnumVariantRef)
 		}

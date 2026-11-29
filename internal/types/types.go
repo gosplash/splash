@@ -49,9 +49,12 @@ var (
 
 // NamedType represents a named type. Declared records carry their declaration identity.
 type NamedType struct {
-	Name                 string
-	Declaration          *ast.TypeDecl
-	TypeArgs             []Type
+	Name        string
+	Declaration *ast.TypeDecl
+	TypeArgs    []Type
+	// ErasedTypeArguments records an application the checker has not modeled.
+	// Ordinary nominal identity and the display name still use the declaration.
+	ErasedTypeArguments  bool
 	FieldClassifications []Classification
 }
 

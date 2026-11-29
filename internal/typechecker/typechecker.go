@@ -962,6 +962,12 @@ func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]
 			}
 		}
 		if t := tc.resolveTypeName(e.Name, e.Pos(), reportAmbiguity); t != nil {
+			if record, ok := t.(*types.NamedType); ok && record.Declaration != nil && len(e.TypeArgs) != 0 {
+				// Keep the original declaration type available for plain uses.
+				application := *record
+				application.ErasedTypeArguments = true
+				return &application
+			}
 			return t
 		}
 		return types.Unknown

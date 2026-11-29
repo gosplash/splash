@@ -158,3 +158,40 @@ fn main() {
 		t.Fatalf("run returned %v, stdout %q and stderr %q, want unsupported pattern before output", err, &stdout, &stderr)
 	}
 }
+
+func TestPayloadEnumRejectsErasedRecordApplication(t *testing.T) {
+	dir := t.TempDir()
+	writeSplashFile(t, dir, "shipping.splash", "module shipping\ntype Pack { units: Int }\n")
+	for _, test := range []struct{ name, declarations, body string }{
+		{"parameter", "", "fn bad(p: Pack<String>) -> E { return E.A(p) }"},
+		{"inferred alias", "", "fn bad(p: Pack<String>) -> E { let value = p return E.A(value) }"},
+		{"local annotation", "", "fn bad(p: Pack) -> E { let value: Pack<String> = p return E.A(value) }"},
+		{"field", "type Box { packed: Pack<String> }", "fn bad(box: Box) -> E { return E.A(box.packed) }"},
+		{"return", "fn legacy(p: Pack) -> Pack<String> { return p }", "fn bad(p: Pack) -> E { return E.A(legacy(p)) }"},
+		{"qualified parameter", "use shipping\nenum Other { Seal(shipping.Pack) }", "fn bad(p: shipping.Pack<String>) -> Other { return Other.Seal(p) }"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := writeSplashFile(t, dir, "main.splash", "module app\n"+test.declarations+"\n"+
+				"type Pack { units: Int }\nenum E { A(Pack) }\n"+test.body+"\nfn main() {}\n")
+			out, diagnostics, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+			if err == nil || out != "" || !strings.Contains(diagnostics, "payload argument has unresolved type arguments") {
+				t.Fatalf("check returned %v, stdout %q and stderr %q, want unresolved payload argument type", err, out, diagnostics)
+			}
+		})
+	}
+}
+
+func TestLegacyErasedRecordApplicationStillBuildsWithGo(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", `module app
+type Pack { units: Int }
+fn discard_type_arguments(p: Pack<String>) -> Pack { return p }
+fn main() { println(discard_type_arguments(Pack { units: 42 }).units) }
+`)
+	program, err := analyzeProgram(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output := runVM003GeneratedGo(t, requireVerified(t, program)); output != "42\n" {
+		t.Fatalf("native Go returned %q, want 42", output)
+	}
+}
