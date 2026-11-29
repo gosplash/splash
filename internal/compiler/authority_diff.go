@@ -77,6 +77,7 @@ type AuthorityComparison struct {
 	ToolInputSchemas       *ToolInputSchemaComparison            `json:"toolInputSchemas,omitempty"`
 	RedlineDeclarations    *AuthorityDeclarationMarkerComparison `json:"redlineDeclarations,omitempty"`
 	ModuleContainment      *ModuleContainmentComparison          `json:"moduleContainment,omitempty"`
+	SandboxPolicies        *SandboxPolicyComparison              `json:"sandboxPolicies,omitempty"`
 }
 
 type authorityFunctionFacts struct {
@@ -180,12 +181,16 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 		Status: ComparisonUnchanged, Complete: true,
 		Changes: []ToolInputSchemaChange{}, Uncertainties: []ToolInputSchemaUncertainty{},
 	}
+	sandboxes := &SandboxPolicyComparison{Status: ComparisonUnchanged, Changes: []SandboxPolicyChange{}}
 	hasApprovals := len(oldGraph.approvals) != 0 || len(newGraph.approvals) != 0
 	for _, id := range ordered {
 		inferred.add(base.verified, head.verified, id, before[id].effects, after[id].effects)
 		approvals.add(id, oldGraph.approvals[oldGraph.privileged[id]], newGraph.approvals[newGraph.privileged[id]])
 		tools.add(id, oldGraph.tools[id], newGraph.tools[id])
 		redlines.add(id, oldGraph.redlines[id], newGraph.redlines[id])
+		if err := sandboxes.add(id, before[id], after[id]); err != nil {
+			return AuthorityComparison{}, err
+		}
 		if oldGraph.tools[id] || newGraph.tools[id] {
 			toolSchemas.add(id, before[id], oldGraph.tools[id], after[id], newGraph.tools[id])
 		}
@@ -221,6 +226,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	comparison.ToolInputSchemas = toolSchemas
 	comparison.RedlineDeclarations = redlines
 	comparison.ModuleContainment = containment
+	comparison.SandboxPolicies = sandboxes
 	return comparison, nil
 }
 

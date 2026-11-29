@@ -455,10 +455,48 @@ func parseEffectListArg(expr ast.Expr) (effects.EffectSet, []diagnostic.Diagnost
 	return set, diags
 }
 
-// checkSandbox enforces @sandbox allow/deny constraints on annotated functions.
-// For each @sandbox function, it checks that every transitively reachable function's
-// effects satisfy the allow/deny lists. Agent is excluded from constraint checking
-// since it is a structural meta-effect, not a runtime capability.
+// SandboxPolicy holds the effect constraints on a sandboxed declaration.
+type SandboxPolicy struct {
+	Allow    effects.EffectSet
+	Deny     effects.EffectSet
+	HasAllow bool
+}
+
+// FunctionSandbox reads the first sandbox annotation and diagnoses invalid policies.
+func FunctionSandbox(fn *ast.FunctionDecl) (*SandboxPolicy, []diagnostic.Diagnostic) {
+	var diags []diagnostic.Diagnostic
+	var sandboxAnn *ast.Annotation
+	for i := range fn.Annotations {
+		if fn.Annotations[i].Kind == ast.AnnotSandbox {
+			if sandboxAnn != nil {
+				diags = append(diags, policyErrorf("sandbox.duplicate", fn.Annotations[i].Pos, "duplicate @sandbox annotation"))
+				continue
+			}
+			sandboxAnn = &fn.Annotations[i]
+		}
+	}
+	if sandboxAnn == nil {
+		return nil, diags
+	}
+
+	var allowSet effects.EffectSet
+	allowExpr, hasAllow := sandboxAnn.Args["allow"]
+	if hasAllow {
+		set, errors := parseEffectListArg(allowExpr)
+		allowSet = set
+		diags = append(diags, errors...)
+	}
+	var denySet effects.EffectSet
+	if denyExpr, ok := sandboxAnn.Args["deny"]; ok {
+		set, errors := parseEffectListArg(denyExpr)
+		denySet = set
+		diags = append(diags, errors...)
+	}
+	return &SandboxPolicy{Allow: allowSet, Deny: denySet, HasAllow: hasAllow}, diags
+}
+
+// checkSandbox enforces allow and deny constraints over each annotated function's
+// reachable declarations. The check considers capability effects and excludes Agent.
 func (c *Checker) checkSandbox(file *ast.File, g *callgraph.Graph, sandboxEffects func() effects.EffectSet) []diagnostic.Diagnostic {
 	var diags []diagnostic.Diagnostic
 
@@ -467,38 +505,15 @@ func (c *Checker) checkSandbox(file *ast.File, g *callgraph.Graph, sandboxEffect
 		if !ok {
 			continue
 		}
-		var sandboxAnn *ast.Annotation
-		for i := range fn.Annotations {
-			if fn.Annotations[i].Kind == ast.AnnotSandbox {
-				if sandboxAnn != nil {
-					diags = append(diags, policyErrorf("sandbox.duplicate", fn.Annotations[i].Pos, "duplicate @sandbox annotation"))
-					continue
-				}
-				sandboxAnn = &fn.Annotations[i]
-			}
-		}
-		if sandboxAnn == nil {
+		policy, policyDiagnostics := FunctionSandbox(fn)
+		diags = append(diags, policyDiagnostics...)
+		if policy == nil {
 			continue
 		}
-
-		var allowSet effects.EffectSet
-		allowExpr, hasAllow := sandboxAnn.Args["allow"]
-		if hasAllow {
-			set, errors := parseEffectListArg(allowExpr)
-			allowSet = set
-			diags = append(diags, errors...)
-		}
-		var denySet effects.EffectSet
-		if denyExpr, ok := sandboxAnn.Args["deny"]; ok {
-			set, errors := parseEffectListArg(denyExpr)
-			denySet = set
-			diags = append(diags, errors...)
-		}
-
 		// If no node declares a forbidden effect, no reachable subset
 		// can violate this policy. Keep the exact walk for mixed graphs.
 		graphEffects := sandboxEffects()
-		if graphEffects&denySet == effects.None && (!hasAllow || graphEffects&^allowSet == effects.None) {
+		if graphEffects&policy.Deny == effects.None && (!policy.HasAllow || graphEffects&^policy.Allow == effects.None) {
 			continue
 		}
 
@@ -515,8 +530,8 @@ func (c *Checker) checkSandbox(file *ast.File, g *callgraph.Graph, sandboxEffect
 				continue
 			}
 
-			if denySet != effects.None {
-				if violated := nodeEffects & denySet; violated != effects.None {
+			if policy.Deny != effects.None {
+				if violated := nodeEffects & policy.Deny; violated != effects.None {
 					diags = append(diags, policyErrorf("sandbox.denied_effect",
 						fn.Position,
 						"@sandbox on %q: reachable function %q uses denied effect %s",
@@ -524,8 +539,8 @@ func (c *Checker) checkSandbox(file *ast.File, g *callgraph.Graph, sandboxEffect
 					))
 				}
 			}
-			if hasAllow {
-				if disallowed := nodeEffects &^ allowSet; disallowed != effects.None {
+			if policy.HasAllow {
+				if disallowed := nodeEffects &^ policy.Allow; disallowed != effects.None {
 					diags = append(diags, policyErrorf("sandbox.effect_not_allowed",
 						fn.Position,
 						"@sandbox on %q: reachable function %q uses effect %s not in allow list",

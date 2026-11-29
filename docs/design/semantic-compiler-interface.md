@@ -463,6 +463,8 @@ Each row records `addedKnown` and `removedKnown` evidence, with witnesses from t
 
 `comparison.moduleContainment` compares module policies by capture-relative path and declared module name. It uses the verifier's checked values `none`, `read_only`, and `approved_only`. The report uses `unrestricted` for a side without a containment declaration under that identity. This includes a module that was added or removed. Function approvals, permissions, and source reachability remain separate from the module policy.
 
+`comparison.sandboxPolicies` reports the verifier's checked allow and deny sets under each sandboxed function's declaration identity. Presence of a `before` or `after` shape means that side declares `@sandbox`. A shape without `allow` has no allow list. An explicit `allow: []` permits no effects. The `deny` set can be empty. Effect names use the canonical atomic vocabulary and omit the structural `Agent` marker. The comparison reports the declared constraints, even with unchanged currently reachable effects.
+
 `comparison.toolDeclarations` records `before` and `after` tool markers by declaration identity. A tool can be added or removed with the same public signature and declared grants. Schema admission, provider representation and invocation eligibility require separate evidence.
 
 `comparison.toolInputSchemas` compares provider-neutral input constraints for each tool declaration using the checked signature and the same schema builder as `splash tools`. It reports added, removed, or modified schemas with the available `before` and `after` shapes. Required properties and enum values are compared as sets, including enum values nested in list items. Descriptions are excluded from the input constraints.
