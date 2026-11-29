@@ -91,6 +91,8 @@ The immutable list slice adds `List<Int>`, `List<Bool>`, `List<String>`, and lis
 
 The shared type checker retains existing Go backend inference for nonempty literals, and VM admission checks that every element has the same admitted kind. Nested lists, optional elements, list fields in records, whole-list printing and binary operators, mutation, and source-level length calls remain outside this slice. The IR and bytecode expose a typed length operation for later iteration lowering.
 
+The VM-006 iteration slice admits `for item in values` over supported lists. It evaluates the iterable once, then visits each element by index in source order. The loop binding follows the checked lexical declaration, including when a nested loop shadows the same name. Empty lists skip the body at execution. Source verification and VM admission still check the body, and every dispatched loop instruction counts against the invocation budget.
+
 ### Public VM execution
 
 VM-004 exposes the VM-003 subset through `splash run main.splash --backend vm`. An existing Splash binary analyzes the source and imports, applies the current safety checks, lowers to IR and bytecode, validates both representations, and runs `main` in-process. `splash build` continues to build through Go.
