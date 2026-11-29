@@ -70,6 +70,7 @@ type AuthorityComparison struct {
 	PublicSignatures       PublicSignatureComparison         `json:"publicSignatures"`
 	InferredEffects        *InferredEffectsComparison        `json:"inferredEffects,omitempty"`
 	PrivilegedReachability *PrivilegedReachabilityComparison `json:"privilegedReachability,omitempty"`
+	GateFreeReachability   *PrivilegedReachabilityComparison `json:"gateFreeReachability,omitempty"`
 	ApprovalDeclarations   *ApprovalDeclarationsComparison   `json:"approvalDeclarations,omitempty"`
 }
 
@@ -161,10 +162,12 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	// Verification requires source coverage for agent roots and their resolved
 	// closures. Inferred effects retain separate approval-host uncertainty.
 	reachable := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
+	gateFree := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
 	approvals := &ApprovalDeclarationsComparison{Status: ComparisonUnchanged, Changes: []ApprovalDeclarationChange{}}
+	hasApprovals := len(oldGraph.approvals) != 0 || len(newGraph.approvals) != 0
 	for _, id := range ordered {
 		inferred.add(base.verified, head.verified, id, before[id].effects, after[id].effects)
-		oldApproval, newApproval := oldGraph.approvals[id], newGraph.approvals[id]
+		oldApproval, newApproval := oldGraph.approvals[oldGraph.privileged[id]], newGraph.approvals[newGraph.privileged[id]]
 		if oldApproval != newApproval {
 			approvals.Status = ComparisonChanged
 			approvals.Changes = append(approvals.Changes, ApprovalDeclarationChange{Function: id, Before: oldApproval, After: newApproval})
@@ -173,19 +176,29 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 			continue
 		}
 		// Compare one root at a time and materialize witnesses only for changes.
-		oldPaths, newPaths := oldGraph.paths(id), newGraph.paths(id)
-		start := len(reachable.Changes)
-		reachable.Changes = oldGraph.appendUnmatched(reachable.Changes, newGraph, id, oldPaths, newPaths, "removed")
-		reachable.Changes = newGraph.appendUnmatched(reachable.Changes, oldGraph, id, newPaths, oldPaths, "added")
-		slices.SortFunc(reachable.Changes[start:], func(a, b PrivilegedReachabilityChange) int {
-			return compareAuthorityFunctionIDs(a.Target, b.Target)
-		})
+		oldPaths, newPaths := oldGraph.paths(id, nil), newGraph.paths(id, nil)
+		reachable.addRoot(oldGraph, newGraph, id, oldPaths, newPaths)
+		if !hasApprovals {
+			continue
+		}
+		if len(oldGraph.approvals) != 0 {
+			oldPaths = oldGraph.paths(id, oldGraph.approvals)
+		}
+		if len(newGraph.approvals) != 0 {
+			newPaths = newGraph.paths(id, newGraph.approvals)
+		}
+		gateFree.addRoot(oldGraph, newGraph, id, oldPaths, newPaths)
 	}
-	if len(reachable.Changes) != 0 {
-		reachable.Status = ComparisonChanged
+	if !hasApprovals {
+		gateFree.Status = reachable.Status
+		gateFree.Changes = slices.Clone(reachable.Changes)
+		for i := range gateFree.Changes {
+			gateFree.Changes[i].Witness = slices.Clone(gateFree.Changes[i].Witness)
+		}
 	}
 	comparison.InferredEffects = inferred
 	comparison.PrivilegedReachability = reachable
+	comparison.GateFreeReachability = gateFree
 	comparison.ApprovalDeclarations = approvals
 	return comparison, nil
 }

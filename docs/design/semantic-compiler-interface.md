@@ -458,7 +458,9 @@ Each row records `addedKnown` and `removedKnown` evidence, with witnesses from t
 
 `comparison.privilegedReachability` compares resolved source membership from each agent or tool root to declarations with a non-`Agent` grant or an `approve` marker. Root declarations can reach themselves. Changes distinguish added and removed root-target pairs, ordered by root and target identity. Each change shows the root and a suffix of a shortest path in the corresponding capture, with its full length and explicit truncation. Verification requires source call coverage in this scope. Approval host behavior remains part of the separate inferred-effect coverage. A different path between retained endpoints leaves the membership unchanged. Behavioral equivalence requires separate evidence.
 
-`comparison.approvalDeclarations` records `before` and `after` approval markers by declaration identity. It includes approval additions and removals even when call membership or declared grants stay unchanged. Evaluating whether all paths cross an expected gate requires separate path evidence.
+`comparison.approvalDeclarations` records `before` and `after` approval markers by declaration identity. It includes approval additions and removals even when call membership or declared grants stay unchanged.
+
+`comparison.gateFreeReachability` compares the same root-target pairs using only paths that contain no declaration marked `approve`, including at the root and target. Adding a longer gate-free path changes this membership even if a shorter gated path already reaches the same target. The comparison uses verified, resolved source calls. Identifying a particular required approval and establishing authorization of a runtime request require additional evidence.
 
 ### Further authority snapshot work
 

@@ -38,6 +38,11 @@ type testAuthorityPathsReport struct {
 			Complete bool
 			Changes  []testAuthorityPath
 		}
+		GateFreeReachability *struct {
+			Status   string
+			Complete bool
+			Changes  []testAuthorityPath
+		}
 		ApprovalDeclarations *struct {
 			Status  string
 			Changes []testAuthorityGate
@@ -93,6 +98,9 @@ agent fn audit() needs DB.write { reserve.commit() }
 	}
 	if !reflect.DeepEqual(c.PrivilegedReachability.Changes, want) {
 		t.Fatalf("incorrect changes or witnesses: %s", raw)
+	}
+	if !reflect.DeepEqual(c.GateFreeReachability, c.PrivilegedReachability) {
+		t.Fatalf("reachability properties must agree when neither capture declares approvals: %s", raw)
 	}
 	if _, repeat := runTestAuthorityPaths(t, binary, base, head); !bytes.Equal(raw, repeat) {
 		t.Fatalf("unstable semantic report: %s\n%s", raw, repeat)
