@@ -265,6 +265,8 @@ func TestGoArtifactPreservesDormantUnitEnumBindingMatch(t *testing.T) {
 		{"fresh binding", "", "value => value"},
 		{"shadowed binding", ", value: Int", "value => value"},
 		{"variant and wildcard", "", "State.Ready => 1, _ => 0"},
+		{"mixed arm result types", "", "State.Ready => 1, State.Held => true, _ => 0"},
+		{"mixed void arm result", "", "State.Ready => println(1), _ => 0"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready Held }\n"+

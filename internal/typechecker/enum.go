@@ -121,6 +121,9 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		default:
 			seen[variant.Index] = true
 		}
+		if legacy {
+			continue
+		}
 		if !resolvedMatchResult(body) {
 			tc.markEffectGap(arm.Body.Pos(), "unresolved match arm result")
 		} else if body == types.Void {
