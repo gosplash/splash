@@ -167,6 +167,26 @@ func (s *Summary) add(effect EffectSet, step effectStep) {
 	s.witness[effect] = step
 }
 
+// InferredWitness returns a bounded excerpt of the resolved steps for one
+// atomic effect and the full step count. The modeled origin is always shown.
+func (s *Summary) InferredWitness(effect EffectSet) ([]diagnostic.WitnessStep, int) {
+	step := s.witness[effect]
+	length, origin := step.length, step.origin
+	if length == 0 {
+		return nil, 0
+	}
+	shown := min(length, diagnostic.WitnessLimit)
+	witness := make([]diagnostic.WitnessStep, 0, shown)
+	for range shown - 1 {
+		target := step.next
+		witness = append(witness, diagnostic.WitnessStep{
+			Target: target.Function.Name, Site: step.at, End: step.end, Declaration: target.Function.Pos(),
+		})
+		step = target.witness[effect]
+	}
+	return append(witness, diagnostic.WitnessStep{Target: origin.Name, Site: origin.Position, End: origin.End}), length
+}
+
 // Diagnostics rejects established violations even when other effects remain
 // unknown. Each witness shows the start of a shortest resolved path and its
 // modeled origin, with an explicit count of any omitted steps.
@@ -192,30 +212,22 @@ func (s *Summary) Diagnostics() []diagnostic.Diagnostic {
 		}
 		step := s.witness[effect.flag]
 		origin := step.origin
-		length := step.length
-		shown := min(length, diagnostic.WitnessLimit)
+		witness, length := s.InferredWitness(effect.flag)
+		shown := len(witness)
 		chain := make([]string, 1, shown+2)
 		chain[0] = s.Function.Name
-		witness := make([]diagnostic.WitnessStep, 0, shown)
-		start, end := step.at, step.end
-		for range shown - 1 {
-			target := step.next
-			chain = append(chain, target.Function.Name)
-			witness = append(witness, diagnostic.WitnessStep{
-				Target: target.Function.Name, Site: step.at, End: step.end, Declaration: target.Function.Pos(),
-			})
-			step = target.witness[effect.flag]
+		for _, point := range witness[:max(0, shown-1)] {
+			chain = append(chain, point.Target)
 		}
 		if length > shown {
 			chain = append(chain, fmt.Sprintf("… (omitted %d of %d steps) …", length-shown, length))
 		}
 		chain = append(chain, origin.Name)
-		witness = append(witness, diagnostic.WitnessStep{Target: origin.Name, Site: origin.Position, End: origin.End})
-		diag := diagnostic.Errorf(start,
+		diag := diagnostic.Errorf(step.at,
 			"inferred effect %s exceeds %q's declared authority: %s (origin at %s)",
 			effect.flag, s.Function.Name, strings.Join(chain, " -> "), origin.Position).
 			WithCode(diagnostic.InferredEffectExceedsAuthority)
-		diag.End = end
+		diag.End = step.end
 		diag.Effects = []string{effect.name}
 		diag.Witness = witness
 		diag.WitnessLength = length

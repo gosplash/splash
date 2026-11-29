@@ -444,6 +444,18 @@ For example, a body edit can make an existing function with a `DB.write` grant n
 
 This command supports source review. A release gate still needs protected base and head acquisition, a pinned verifier, coverage of the properties it enforces, and linkage to the released artifact.
 
+### Inferred effect comparison v2
+
+```sh
+splash authority diff base/app/main.splash head/app/main.splash --json --semantic
+```
+
+The opt-in v2 report adds `comparison.inferredEffects` using the same function identities, order, verification requirement and exit behavior. The original invocation retains the v1 schema. This property compares the known inferred effect labels on each checked function, including private functions. Declared labels and signatures are still reported as independent properties.
+
+Each row records `addedKnown` and `removedKnown` evidence, with witnesses from the corresponding head or base capture. Each witness shows the start of a shortest resolved path and its modeled origin. `witnessLength` and `witnessTruncated` identify omitted steps. Locations use paths relative to the corresponding capture. The report includes a representative `beforeGap` or `afterGap` when that side's effect summary is incomplete, including unmodeled approval host boundaries.
+
+`changed` means the known sets differ. With incomplete coverage, the difference can represent newly available or lost evidence. `indeterminate` means the known sets agree but some coverage is incomplete. `unchanged` requires agreement and complete effect summaries in both captures. A known change stays visible alongside incomplete evidence, with `complete: false`.
+
 ### Further authority snapshot work
 
 Current graph facts can seed a labeled observational report of declarations, modeled direct reachability changes, tool declarations/schemas, and approval markers/caller sets. A verified diff requires the release gates in the [engineering plan](engineering-plan.md) and two comparable passing, complete analyses with matched rules and scope. Reject stale, failed, incompatible or missing result inputs. Compare canonical sets and policy-relevant relationships before choosing a shortest witness. Treat authority added to an existing root, newly reachable privileged functions, added tool membership, tool contract expansion and gate weakening as distinct events. A gate marker diff establishes a declaration change. Proving all paths remain gated requires a policy-specific path property, plus runtime request binding for an approval claim. Track removals and mixed changes, and flag renames or unknowns for review.
