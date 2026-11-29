@@ -27,6 +27,10 @@ type AuthorityFunctionID struct {
 	Name   string `json:"name"`
 }
 
+func compareAuthorityFunctionIDs(a, b AuthorityFunctionID) int {
+	return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Module, b.Module), cmp.Compare(a.Name, b.Name))
+}
+
 type AuthorityDeclarationLocation struct {
 	Line   int `json:"line"`
 	Column int `json:"column"`
@@ -62,9 +66,11 @@ type PublicSignatureComparison struct {
 
 // AuthorityComparison describes differences in modeled source properties.
 type AuthorityComparison struct {
-	DeclaredAuthority DeclaredAuthorityComparison `json:"declaredAuthority"`
-	PublicSignatures  PublicSignatureComparison   `json:"publicSignatures"`
-	InferredEffects   *InferredEffectsComparison  `json:"inferredEffects,omitempty"`
+	DeclaredAuthority      DeclaredAuthorityComparison       `json:"declaredAuthority"`
+	PublicSignatures       PublicSignatureComparison         `json:"publicSignatures"`
+	InferredEffects        *InferredEffectsComparison        `json:"inferredEffects,omitempty"`
+	PrivilegedReachability *PrivilegedReachabilityComparison `json:"privilegedReachability,omitempty"`
+	ApprovalDeclarations   *ApprovalDeclarationsComparison   `json:"approvalDeclarations,omitempty"`
 }
 
 type authorityFunctionFacts struct {
@@ -105,7 +111,7 @@ func CompareSemanticAuthority(base, head *VerifiedProgram) (AuthorityComparison,
 	return compareAuthority(base, head, true)
 }
 
-func compareAuthority(base, head *VerifiedProgram, includeEffects bool) (AuthorityComparison, error) {
+func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComparison, error) {
 	if base == nil || base.verified == nil || head == nil || head.verified == nil {
 		return AuthorityComparison{}, ErrUnverifiedProgram
 	}
@@ -124,17 +130,10 @@ func compareAuthority(base, head *VerifiedProgram, includeEffects bool) (Authori
 	for id := range after {
 		ids[id] = struct{}{}
 	}
-	ordered := slices.SortedFunc(maps.Keys(ids), func(a, b AuthorityFunctionID) int {
-		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Module, b.Module), cmp.Compare(a.Name, b.Name))
-	})
+	ordered := slices.SortedFunc(maps.Keys(ids), compareAuthorityFunctionIDs)
 	comparison := AuthorityComparison{
 		DeclaredAuthority: DeclaredAuthorityComparison{Status: ComparisonUnchanged, Changes: []DeclaredAuthorityChange{}},
 		PublicSignatures:  PublicSignatureComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PublicSignatureChange{}},
-	}
-	if includeEffects {
-		comparison.InferredEffects = &InferredEffectsComparison{
-			Status: ComparisonUnchanged, Complete: true, Changes: []InferredEffectChange{},
-		}
 	}
 	for _, id := range ordered {
 		old, next := before[id], after[id]
@@ -153,10 +152,41 @@ func compareAuthority(base, head *VerifiedProgram, includeEffects bool) (Authori
 			})
 		}
 		comparison.PublicSignatures.add(base.verified, head.verified, id, old.public, next.public)
-		if includeEffects {
-			comparison.InferredEffects.add(base.verified, head.verified, id, old.effects, next.effects)
-		}
 	}
+	if !semantic {
+		return comparison, nil
+	}
+	oldGraph, newGraph := base.verified.authorityGraph(before), head.verified.authorityGraph(after)
+	inferred := &InferredEffectsComparison{Status: ComparisonUnchanged, Complete: true, Changes: []InferredEffectChange{}}
+	// Verification requires source coverage for agent roots and their resolved
+	// closures. Inferred effects retain separate approval-host uncertainty.
+	reachable := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
+	approvals := &ApprovalDeclarationsComparison{Status: ComparisonUnchanged, Changes: []ApprovalDeclarationChange{}}
+	for _, id := range ordered {
+		inferred.add(base.verified, head.verified, id, before[id].effects, after[id].effects)
+		oldApproval, newApproval := oldGraph.approvals[id], newGraph.approvals[id]
+		if oldApproval != newApproval {
+			approvals.Status = ComparisonChanged
+			approvals.Changes = append(approvals.Changes, ApprovalDeclarationChange{Function: id, Before: oldApproval, After: newApproval})
+		}
+		if oldGraph.roots[id] == "" && newGraph.roots[id] == "" {
+			continue
+		}
+		// Compare one root at a time and materialize witnesses only for changes.
+		oldPaths, newPaths := oldGraph.paths(id), newGraph.paths(id)
+		start := len(reachable.Changes)
+		reachable.Changes = oldGraph.appendUnmatched(reachable.Changes, newGraph, id, oldPaths, newPaths, "removed")
+		reachable.Changes = newGraph.appendUnmatched(reachable.Changes, oldGraph, id, newPaths, oldPaths, "added")
+		slices.SortFunc(reachable.Changes[start:], func(a, b PrivilegedReachabilityChange) int {
+			return compareAuthorityFunctionIDs(a.Target, b.Target)
+		})
+	}
+	if len(reachable.Changes) != 0 {
+		reachable.Status = ComparisonChanged
+	}
+	comparison.InferredEffects = inferred
+	comparison.PrivilegedReachability = reachable
+	comparison.ApprovalDeclarations = approvals
 	return comparison, nil
 }
 

@@ -444,17 +444,21 @@ For example, a body edit can make an existing function with a `DB.write` grant n
 
 This command supports source review. A release gate still needs protected base and head acquisition, a pinned verifier, coverage of the properties it enforces, and linkage to the released artifact.
 
-### Inferred effect comparison v2
+### Semantic authority comparison v2
 
 ```sh
 splash authority diff base/app/main.splash head/app/main.splash --json --semantic
 ```
 
-The opt-in v2 report adds `comparison.inferredEffects` using the same function identities, order, verification requirement and exit behavior. The original invocation retains the v1 schema. This property compares the known inferred effect labels on each checked function, including private functions. Declared labels and signatures are still reported as independent properties.
+The opt-in v2 report adds implementation and policy evidence using the same function identities, verification requirement and exit behavior. The original invocation retains the v1 schema. `comparison.inferredEffects` compares the known inferred effect labels on each checked function, including private functions. Declared labels and signatures remain independent properties.
 
 Each row records `addedKnown` and `removedKnown` evidence, with witnesses from the corresponding head or base capture. Each witness shows the start of a shortest resolved path and its modeled origin. `witnessLength` and `witnessTruncated` identify omitted steps. Locations use paths relative to the corresponding capture. The report includes a representative `beforeGap` or `afterGap` when that side's effect summary is incomplete, including unmodeled approval host boundaries.
 
 `changed` means the known sets differ. With incomplete coverage, the difference can represent newly available or lost evidence. `indeterminate` means the known sets agree but some coverage is incomplete. `unchanged` requires agreement and complete effect summaries in both captures. A known change stays visible alongside incomplete evidence, with `complete: false`.
+
+`comparison.privilegedReachability` compares resolved source membership from each agent or tool root to declarations with a non-`Agent` grant or an `approve` marker. Root declarations can reach themselves. Changes distinguish added and removed root-target pairs, ordered by root and target identity. Each change shows the root and a suffix of a shortest path in the corresponding capture, with its full length and explicit truncation. Verification requires source call coverage in this scope. Approval host behavior remains part of the separate inferred-effect coverage. A different path between retained endpoints leaves the membership unchanged. Behavioral equivalence requires separate evidence.
+
+`comparison.approvalDeclarations` records `before` and `after` approval markers by declaration identity. It includes approval additions and removals even when call membership or declared grants stay unchanged. Evaluating whether all paths cross an expected gate requires separate path evidence.
 
 ### Further authority snapshot work
 
