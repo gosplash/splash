@@ -188,6 +188,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	}
 	sandboxes := &SandboxPolicyComparison{Status: ComparisonUnchanged, Changes: []SandboxPolicyChange{}}
 	hasApprovals := len(oldGraph.approvals) != 0 || len(newGraph.approvals) != 0
+	approvalDependenciesMayChange := hasApprovals && !sameApprovalDependencies(oldGraph, newGraph)
 	for _, id := range ordered {
 		inferred.add(base.verified, head.verified, id, before[id].effects, after[id].effects)
 		approvals.add(id, oldGraph.approvals[oldGraph.privileged[id]], newGraph.approvals[newGraph.privileged[id]])
@@ -209,7 +210,9 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 		if !hasApprovals {
 			continue
 		}
-		requiredApprovals.addRoot(oldGraph, newGraph, id, oldPaths, newPaths)
+		if approvalDependenciesMayChange {
+			requiredApprovals.addRoot(oldGraph, newGraph, id, oldPaths, newPaths)
+		}
 		if len(oldGraph.approvals) != 0 {
 			oldPaths = oldGraph.paths(id, oldGraph.approvals)
 		}

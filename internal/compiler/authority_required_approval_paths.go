@@ -37,6 +37,37 @@ type requiredApprovalChain struct {
 	depth    int
 }
 
+// Equal canonical topology and root, privilege and approval membership imply
+// equal approval dependencies. This proof is independent of the source text.
+func sameApprovalDependencies(base, head sourceAuthorityGraph) bool {
+	if len(base.ids) != len(head.ids) {
+		return false
+	}
+	headKeys := make(map[AuthorityFunctionID]string, len(head.ids))
+	for key, id := range head.ids {
+		headKeys[id] = key
+	}
+	for key, id := range base.ids {
+		nextKey, exists := headKeys[id]
+		if !exists || (base.roots[id] == "") != (head.roots[id] == "") ||
+			(base.privileged[id] == "") != (head.privileged[id] == "") ||
+			base.approvals[key] != head.approvals[nextKey] {
+			return false
+		}
+		before := base.graph.Node(key).Callees()
+		after := head.graph.Node(nextKey)
+		if len(before) != len(after.Callees()) {
+			return false
+		}
+		for _, edge := range before {
+			if target, known := base.ids[edge]; !known || !after.Calls(headKeys[target]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (view sourceAuthorityGraph) requiredApprovalChains(root AuthorityFunctionID, paths callgraph.PathTree, intern map[requiredApprovalChain]*requiredApprovalChain) map[AuthorityFunctionID]*requiredApprovalChain {
 	key := view.roots[root]
 	if key == "" || len(view.approvals) == 0 {
