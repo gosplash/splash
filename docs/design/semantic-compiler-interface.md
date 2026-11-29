@@ -465,6 +465,10 @@ Each row records `addedKnown` and `removedKnown` evidence, with witnesses from t
 
 `comparison.sandboxPolicies` reports the verifier's checked allow and deny sets under each sandboxed function's declaration identity. Presence of a `before` or `after` shape means that side declares `@sandbox`. A shape without `allow` has no allow list. An explicit `allow: []` permits no effects. The `deny` set can be empty. Effect names use the canonical atomic vocabulary and omit the structural `Agent` marker. The comparison reports the declared constraints, even with unchanged currently reachable effects.
 
+`comparison.fieldClassifications` compares checked record field labels by capture-relative path, declared module, record and field. Label changes include a change to or from a retained `public` field. An added or removed classified field omits the missing side. Public field additions and removals carry no classification change. Annotation order and weaker annotations do not affect the checked label.
+
+Duplicate field identities and missing checked field labels produce side-specific uncertainties. Known changes remain visible with `complete: false`. If only uncertainties remain, the comparison says `indeterminate`. This report concerns declared fields across the captured source closure. Tool return and logging policies still have their own coverage and enforcement. Data-flow coverage requires separate evidence.
+
 `comparison.toolDeclarations` records `before` and `after` tool markers by declaration identity. A tool can be added or removed with the same public signature and declared grants. Schema admission, provider representation and invocation eligibility require separate evidence.
 
 `comparison.toolInputSchemas` compares provider-neutral input constraints for each tool declaration using the checked signature and the same schema builder as `splash tools`. It reports added, removed, or modified schemas with the available `before` and `after` shapes. Required properties and enum values are compared as sets, including enum values nested in list items. Descriptions are excluded from the input constraints.
