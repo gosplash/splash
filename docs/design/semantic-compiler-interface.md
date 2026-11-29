@@ -462,6 +462,10 @@ Each row records `addedKnown` and `removedKnown` evidence, with witnesses from t
 
 `comparison.toolDeclarations` records `before` and `after` tool markers by declaration identity. A tool can be added or removed with the same public signature and declared grants. Schema admission, provider representation and invocation eligibility require separate evidence.
 
+`comparison.toolInputSchemas` compares provider-neutral input constraints for each tool declaration using the checked signature and the same schema builder as `splash tools`. It reports added, removed, or modified schemas with the available `before` and `after` shapes. Required properties and enum values are compared as sets, including enum values nested in list items. Descriptions are excluded from the input constraints.
+
+If the builder cannot project a declaration on either side, the report lists its identity and the unavailable sides in `uncertainties` and sets `complete: false`. Known changes to other declarations remain visible and yield `changed`. A report with uncertainty and no known changes says `indeterminate`. The comparison uses the exporter's current models, including plain object schemas for records and its optional-type projection. Duplicate provider-facing names can still prevent export even when both declaration schemas are available. Provider and runtime validation require separate evidence.
+
 `comparison.gateFreeReachability` compares the same root-target pairs using only paths that contain no declaration marked `approve`, including at the root and target. Adding a longer gate-free path changes this membership even if a shorter gated path already reaches the same target. The comparison uses verified, resolved source calls. Identifying a particular required approval and establishing authorization of a runtime request require additional evidence.
 
 ### Further authority snapshot work

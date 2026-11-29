@@ -73,11 +73,7 @@ func Extract(modules []*typechecker.TypedFile) ([]ToolSchema, error) {
 			if !ok || !hasAnnotation(fn.Annotations, ast.AnnotTool) {
 				continue
 			}
-			signature, ok := module.Types[fn].(*types.FunctionType)
-			if !ok || signature == nil || len(signature.Params) != len(fn.Params) {
-				return nil, fmt.Errorf("%s: tool %q has no checked signature", fn.Pos(), fn.Name)
-			}
-			schema, err := buildToolSchema(fn, signature)
+			schema, err := ExtractFunction(module, fn)
 			if err != nil {
 				return nil, err
 			}
@@ -85,6 +81,15 @@ func Extract(modules []*typechecker.TypedFile) ([]ToolSchema, error) {
 		}
 	}
 	return tools, nil
+}
+
+// ExtractFunction projects the schema of one tool from its owning checked module.
+func ExtractFunction(module *typechecker.TypedFile, fn *ast.FunctionDecl) (ToolSchema, error) {
+	signature, ok := module.Types[fn].(*types.FunctionType)
+	if !ok || signature == nil || len(signature.Params) != len(fn.Params) {
+		return ToolSchema{}, fmt.Errorf("%s: tool %q has no checked signature", fn.Pos(), fn.Name)
+	}
+	return buildToolSchema(fn, signature)
 }
 
 func hasAnnotation(anns []ast.Annotation, kind ast.AnnotationKind) bool {

@@ -8,6 +8,7 @@ import (
 
 	"gosplash.dev/splash/internal/ast"
 	"gosplash.dev/splash/internal/effects"
+	"gosplash.dev/splash/internal/typechecker"
 	"gosplash.dev/splash/internal/types"
 )
 
@@ -73,12 +74,14 @@ type AuthorityComparison struct {
 	GateFreeReachability   *PrivilegedReachabilityComparison     `json:"gateFreeReachability,omitempty"`
 	ApprovalDeclarations   *AuthorityDeclarationMarkerComparison `json:"approvalDeclarations,omitempty"`
 	ToolDeclarations       *AuthorityDeclarationMarkerComparison `json:"toolDeclarations,omitempty"`
+	ToolInputSchemas       *ToolInputSchemaComparison            `json:"toolInputSchemas,omitempty"`
 }
 
 type authorityFunctionFacts struct {
 	location *AuthorityDeclarationLocation
 	effects  *effects.Summary
 	public   *authorityPublicFunction
+	owner    *typechecker.TypedFile
 }
 
 func (f authorityFunctionFacts) declared() effects.EffectSet {
@@ -166,11 +169,18 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	gateFree := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
 	approvals := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
 	tools := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
+	toolSchemas := &ToolInputSchemaComparison{
+		Status: ComparisonUnchanged, Complete: true,
+		Changes: []ToolInputSchemaChange{}, Uncertainties: []ToolInputSchemaUncertainty{},
+	}
 	hasApprovals := len(oldGraph.approvals) != 0 || len(newGraph.approvals) != 0
 	for _, id := range ordered {
 		inferred.add(base.verified, head.verified, id, before[id].effects, after[id].effects)
 		approvals.add(id, oldGraph.approvals[oldGraph.privileged[id]], newGraph.approvals[newGraph.privileged[id]])
 		tools.add(id, oldGraph.tools[id], newGraph.tools[id])
+		if oldGraph.tools[id] || newGraph.tools[id] {
+			toolSchemas.add(id, before[id], oldGraph.tools[id], after[id], newGraph.tools[id])
+		}
 		if oldGraph.roots[id] == "" && newGraph.roots[id] == "" {
 			continue
 		}
@@ -200,6 +210,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	comparison.GateFreeReachability = gateFree
 	comparison.ApprovalDeclarations = approvals
 	comparison.ToolDeclarations = tools
+	comparison.ToolInputSchemas = toolSchemas
 	return comparison, nil
 }
 
@@ -228,6 +239,7 @@ func (a *analysis) authorityFacts() (map[AuthorityFunctionID]authorityFunctionFa
 			functionFacts := authorityFunctionFacts{
 				location: &AuthorityDeclarationLocation{Line: pos.Line, Column: pos.Column},
 				effects:  summaries[function],
+				owner:    owner,
 			}
 			if len(exposes) == 0 || exposes[function.Name] {
 				fnType := checkedFunctionType(owner, function)
