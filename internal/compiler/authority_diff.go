@@ -80,6 +80,7 @@ type AuthorityComparison struct {
 	SandboxPolicies          *SandboxPolicyComparison              `json:"sandboxPolicies,omitempty"`
 	FieldClassifications     *FieldClassificationComparison        `json:"fieldClassifications,omitempty"`
 	AgentAllowedDeclarations *AuthorityDeclarationMarkerComparison `json:"agentAllowedDeclarations,omitempty"`
+	RequiredApprovalPaths    *RequiredApprovalPathComparison       `json:"requiredApprovalPaths,omitempty"`
 }
 
 type authorityFunctionFacts struct {
@@ -176,6 +177,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	// closures. Inferred effects retain separate approval-host uncertainty.
 	reachable := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
 	gateFree := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
+	requiredApprovals := &RequiredApprovalPathComparison{Status: ComparisonUnchanged, Complete: true, Changes: []RequiredApprovalPathChange{}}
 	approvals := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
 	tools := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
 	redlines := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
@@ -186,6 +188,11 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	}
 	sandboxes := &SandboxPolicyComparison{Status: ComparisonUnchanged, Changes: []SandboxPolicyChange{}}
 	hasApprovals := len(oldGraph.approvals) != 0 || len(newGraph.approvals) != 0
+	approvalDependenciesMayChange := hasApprovals && !sameApprovalDependencies(oldGraph, newGraph)
+	var approvalWork approvalPathWork
+	if approvalDependenciesMayChange {
+		approvalWork = newApprovalPathWork(oldGraph, newGraph)
+	}
 	for _, id := range ordered {
 		inferred.add(base.verified, head.verified, id, before[id].effects, after[id].effects)
 		approvals.add(id, oldGraph.approvals[oldGraph.privileged[id]], newGraph.approvals[newGraph.privileged[id]])
@@ -206,6 +213,9 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 		reachable.addRoot(oldGraph, newGraph, id, oldPaths, newPaths)
 		if !hasApprovals {
 			continue
+		}
+		if approvalDependenciesMayChange {
+			requiredApprovals.addRoot(oldGraph, newGraph, id, oldPaths, newPaths, &approvalWork)
 		}
 		if len(oldGraph.approvals) != 0 {
 			oldPaths = oldGraph.paths(id, oldGraph.approvals)
@@ -233,6 +243,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	comparison.SandboxPolicies = sandboxes
 	comparison.FieldClassifications = compareFieldClassifications(base.verified, head.verified)
 	comparison.AgentAllowedDeclarations = allowed
+	comparison.RequiredApprovalPaths = requiredApprovals
 	return comparison, nil
 }
 
