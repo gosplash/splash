@@ -634,6 +634,7 @@ const (
 	valueExpr exprContext = iota
 	namespaceExpr
 	calleeExpr
+	patternExpr
 )
 
 func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type, context exprContext) types.Type {
@@ -672,7 +673,7 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 	case *ast.MemberExpr:
 		objType := tc.checkExprInContext(e.Object, env, typed, typeParamEnv, namespaceExpr)
 		if enum := enumNamespace(e.Object, objType, env, typed); enum != nil {
-			result = tc.checkEnumVariant(e, enum, typed, context == calleeExpr)
+			result = tc.checkEnumVariant(e, enum, typed, context)
 			break
 		}
 		result = tc.resolveMemberType(objType, e.Member, e.Optional, e.Pos())

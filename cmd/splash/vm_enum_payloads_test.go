@@ -73,7 +73,7 @@ func TestPayloadEnumSourceRejectsMalformedConstructionAndMatches(t *testing.T) {
 		{"nominal mismatch", "let item = Status.Packed(shipping.Pack { units: 1 })", "requires the exact declared payload type Pack"},
 		{"missing variant", "let item = match state { Status.Count(n) => n }", "nonexhaustive match, missing Status.Packed"},
 		{"duplicate variant", "let item = match state { Status.Count(n) => n, Status.Count(n) => n, Status.Packed(p) => p.units, Status.Empty => 0 }", "duplicate match pattern"},
-		{"bad unit pattern", "let item = match state { Status.Count(n) => n, Status.Packed(p) => p.units, Status.Empty(n) => n }", "does not bind a payload"},
+		{"bad unit pattern", "let item = match state { Status.Count(n) => n, Status.Packed(p) => p.units, Status.Empty(n) => n }", "cannot be called"},
 		{"missing binding", "let item = match state { Status.Count => 2, Status.Packed(p) => p.units, Status.Empty => 0 }", "pattern requires one binding"},
 		{"binder scope", "let item = match state { Status.Count(n) => n, Status.Packed(p) => p.units, Status.Empty => n }", "undefined: n"},
 		{"wrong enum pattern", "let item = match state { Other.Count(n) => n, Status.Packed(p) => p.units, Status.Empty => 0 }", "match pattern belongs to a different enum"},
@@ -113,5 +113,48 @@ func TestGoArtifactRejectsRenderedPayloadEnumConstructor(t *testing.T) {
 	out, err := captureStdout(t, func() error { return runEmit(entry) })
 	if err == nil || out != "" || !strings.Contains(err.Error(), "Go backend does not support payload enum constructors") {
 		t.Fatalf("Go emit returned %q, %v, want unsupported payload constructor", out, err)
+	}
+}
+
+func TestEnumMatchRejectsMalformedQualifiedCallPatterns(t *testing.T) {
+	for _, test := range []struct{ name, declarations, match, diagnostic string }{
+		{"unit variant with literal", "enum S { A B }", "match S.A { S.A(123) => 7, S.B => 0 }", `unit enum variant "A" is a value and cannot be called`},
+		{"unit variant without argument", "enum S { A(Int) B }", "match S.B { S.B() => 7, _ => 0 }", `unit enum variant "B" is a value and cannot be called`},
+		{"unit variant with extra arguments", "enum S { A B }", "match S.A { S.A(1, 2) => 7, S.B => 0 }", `unit enum variant "A" is a value and cannot be called`},
+		{"payload variant without argument", "enum S { A(Int) B }", "match S.B { S.A() => 7, S.B => 0 }", "requires exactly one payload argument"},
+		{"payload variant with extra arguments", "enum S { A(Int) B }", "match S.B { S.A(x, y) => 7, _ => 0 }", "requires exactly one payload argument"},
+		{"explicit generic arguments", "enum S { A(Int) B }", "match S.B { S.A<Int>(x) => 7, _ => 0 }", "and no type arguments"},
+		{"unknown variant without argument", "enum S { A(Int) B }", "match S.B { S.Missing() => 7, S.B => 0 }", `enum S has no variant "Missing"`},
+		{"unknown variant with literal", "enum S { A(Int) B }", "match S.B { S.Missing(1) => 7, _ => 0 }", `enum S has no variant "Missing"`},
+		{"different enum with literal", "enum S { A(Int) B } enum Other { A(Int) }", "match S.B { Other.A(1) => 7, _ => 0 }", "match pattern belongs to a different enum"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\n"+test.declarations+"\n"+
+				"fn main() { println("+test.match+") }\n")
+			out, diagnostics, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+			if err == nil || out != "" || !strings.Contains(diagnostics, test.diagnostic) {
+				t.Fatalf("check returned %v, stdout %q and stderr %q, want %q", err, out, diagnostics, test.diagnostic)
+			}
+		})
+	}
+}
+
+func TestLegacyEnumLiteralPayloadPatternRemainsVMInadmissible(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", `module app
+enum State { Count(Int) Empty }
+fn main() {
+    let state = State.Count(42)
+    println(match state { State.Count(42) => 42, State.Empty => 0 })
+}
+`)
+	effects, err := captureStdout(t, func() error { return runEffects(entry) })
+	if err != nil || !strings.Contains(effects, "unsupported expression") {
+		t.Fatalf("effects returned %q, %v, want incomplete legacy pattern", effects, err)
+	}
+	cmd := exec.Command(buildSplashCLI(t), "run", entry, "--backend", "vm")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err == nil || stdout.Len() != 0 || !strings.Contains(stderr.String(), "SPLASH_VM_UNSUPPORTED_SOURCE") {
+		t.Fatalf("run returned %v, stdout %q and stderr %q, want unsupported pattern before output", err, &stdout, &stderr)
 	}
 }

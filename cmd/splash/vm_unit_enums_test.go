@@ -119,7 +119,7 @@ func TestUnitEnumMatchRejectsInvalidArms(t *testing.T) {
 		{"duplicate", "state", "State.Ready => 1, State.Held => 2, State.Ready => 3", "duplicate match pattern"},
 		{"wrong nominal", "state", "alternate.State.Ready => 1, State.Held => 2", "match pattern belongs to a different enum"},
 		{"unknown variant", "state", "State.Unknown => 1, State.Held => 2", `enum State has no variant "Unknown"`},
-		{"payload constructor", "state", "Status.Other(1) => 1, State.Held => 2", `enum variant "Other" has a payload`},
+		{"payload constructor", "state", "Status.Other(1) => 1, State.Held => 2", "match pattern belongs to a different enum"},
 		{"dynamic pattern", "state", "state == state => 1, State.Held => 2", "match pattern must name a unit enum variant"},
 		{"incompatible result", "state", "State.Ready => 1, State.Held => true", "as match arm result of type Int"},
 		{"type as subject", "State", "State.Ready => 1, State.Held => 2", "enum type State is not a value"},
