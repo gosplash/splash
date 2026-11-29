@@ -102,3 +102,74 @@ fn main() {
 		t.Fatalf("VM returned %v, stdout %q, stderr %q, want nominal element rejection before dispatch", err, &stdout, &stderr)
 	}
 }
+
+func TestVMCompositeOrderBatch(t *testing.T) {
+	dir := t.TempDir()
+	writeSplashFile(t, dir, "sales.splash", `module sales
+expose Line, Order, print_order
+
+type Line { units: Int unit_cents: Int }
+type Order { id: String count: Int lines: List<Line> }
+type Totals { units: Int cents: Int }
+
+fn quote(lines: List<Line>, count: Int) -> Totals {
+    if count == 0 { return Totals { units: 0, cents: 0 } }
+    let line = lines[count - 1]
+    let rest = quote(lines, count - 1)
+    return Totals { units: rest.units + line.units, cents: rest.cents + line.units * line.unit_cents }
+}
+
+fn print_order(order: Order) {
+    let totals = quote(order.lines, order.count)
+    println(order.id)
+    println(totals.units)
+    println(totals.cents)
+}
+`)
+	entry := writeSplashFile(t, dir, "main.splash", `module app
+use sales
+type Batch { groups: List<List<sales.Order>> rechecks: List<sales.Order>? }
+
+fn no_rechecks() -> List<sales.Order> {
+    println("no rechecks")
+    return []
+}
+
+fn run_batch(batch: Batch) {
+    for group in batch.groups {
+        for order in group { sales.print_order(order) }
+    }
+    for order in (batch.rechecks ?? no_rechecks()) { sales.print_order(order) }
+}
+
+fn main() {
+    let first = sales.Order { id: "A", count: 2, lines: [
+        sales.Line { units: 2, unit_cents: 125 }, sales.Line { units: 3, unit_cents: 40 }
+    ] }
+    let second = sales.Order { id: "B", count: 1, lines: [sales.Line { units: 4, unit_cents: 70 }] }
+    run_batch(Batch { rechecks: [first], groups: [[first, second], []] })
+    run_batch(Batch { groups: [], rechecks: none })
+}
+`)
+	binary, emptyPath := buildSplashCLI(t), t.TempDir()
+	// A has five units for 2*125 + 3*40 cents. B has four units for 4*70.
+	const want = "A\n5\n370\nB\n4\n280\nA\n5\n370\nno rechecks\n"
+	// Orders cost 22 slots, batches cost 16, and quotes cost 24. The
+	// absent recheck's fallback needs one more slot for its empty list.
+	for _, test := range []struct{ slots, diagnostic string }{
+		{"63", ""},
+		{"62", "SPLASH_VM_AGGREGATE_SLOT_LIMIT: aggregate construction needs 1 slots with 0 remaining"},
+	} {
+		t.Run(test.slots, func(t *testing.T) {
+			command := exec.Command(binary, "run", entry, "--backend", "vm", "--max-aggregate-slots", test.slots)
+			command.Env = append(os.Environ(), "PATH="+emptyPath)
+			var stdout, stderr bytes.Buffer
+			command.Stdout, command.Stderr = &stdout, &stderr
+			err := command.Run()
+			if stdout.String() != want || test.diagnostic == "" && (err != nil || stderr.Len() != 0) ||
+				test.diagnostic != "" && (err == nil || !strings.Contains(stderr.String(), test.diagnostic)) {
+				t.Fatalf("VM returned %v, stdout %q and stderr %q, want stdout %q and diagnostic %q", err, &stdout, &stderr, want, test.diagnostic)
+			}
+		})
+	}
+}
