@@ -67,20 +67,21 @@ type PublicSignatureComparison struct {
 
 // AuthorityComparison describes differences in modeled source properties.
 type AuthorityComparison struct {
-	DeclaredAuthority        DeclaredAuthorityComparison           `json:"declaredAuthority"`
-	PublicSignatures         PublicSignatureComparison             `json:"publicSignatures"`
-	InferredEffects          *InferredEffectsComparison            `json:"inferredEffects,omitempty"`
-	PrivilegedReachability   *PrivilegedReachabilityComparison     `json:"privilegedReachability,omitempty"`
-	GateFreeReachability     *PrivilegedReachabilityComparison     `json:"gateFreeReachability,omitempty"`
-	ApprovalDeclarations     *AuthorityDeclarationMarkerComparison `json:"approvalDeclarations,omitempty"`
-	ToolDeclarations         *AuthorityDeclarationMarkerComparison `json:"toolDeclarations,omitempty"`
-	ToolInputSchemas         *ToolInputSchemaComparison            `json:"toolInputSchemas,omitempty"`
-	RedlineDeclarations      *AuthorityDeclarationMarkerComparison `json:"redlineDeclarations,omitempty"`
-	ModuleContainment        *ModuleContainmentComparison          `json:"moduleContainment,omitempty"`
-	SandboxPolicies          *SandboxPolicyComparison              `json:"sandboxPolicies,omitempty"`
-	FieldClassifications     *FieldClassificationComparison        `json:"fieldClassifications,omitempty"`
-	AgentAllowedDeclarations *AuthorityDeclarationMarkerComparison `json:"agentAllowedDeclarations,omitempty"`
-	RequiredApprovalPaths    *RequiredApprovalPathComparison       `json:"requiredApprovalPaths,omitempty"`
+	DeclaredAuthority            DeclaredAuthorityComparison             `json:"declaredAuthority"`
+	PublicSignatures             PublicSignatureComparison               `json:"publicSignatures"`
+	InferredEffects              *InferredEffectsComparison              `json:"inferredEffects,omitempty"`
+	PrivilegedReachability       *PrivilegedReachabilityComparison       `json:"privilegedReachability,omitempty"`
+	GateFreeReachability         *PrivilegedReachabilityComparison       `json:"gateFreeReachability,omitempty"`
+	ApprovalDeclarations         *AuthorityDeclarationMarkerComparison   `json:"approvalDeclarations,omitempty"`
+	ToolDeclarations             *AuthorityDeclarationMarkerComparison   `json:"toolDeclarations,omitempty"`
+	ToolInputSchemas             *ToolInputSchemaComparison              `json:"toolInputSchemas,omitempty"`
+	RedlineDeclarations          *AuthorityDeclarationMarkerComparison   `json:"redlineDeclarations,omitempty"`
+	ModuleContainment            *ModuleContainmentComparison            `json:"moduleContainment,omitempty"`
+	SandboxPolicies              *SandboxPolicyComparison                `json:"sandboxPolicies,omitempty"`
+	FieldClassifications         *FieldClassificationComparison          `json:"fieldClassifications,omitempty"`
+	AgentAllowedDeclarations     *AuthorityDeclarationMarkerComparison   `json:"agentAllowedDeclarations,omitempty"`
+	RequiredApprovalPaths        *RequiredApprovalPathComparison         `json:"requiredApprovalPaths,omitempty"`
+	ModeledOperationReachability *ModeledOperationReachabilityComparison `json:"modeledOperationReachability,omitempty"`
 }
 
 type authorityFunctionFacts struct {
@@ -178,6 +179,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	reachable := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
 	gateFree := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
 	requiredApprovals := &RequiredApprovalPathComparison{Status: ComparisonUnchanged, Complete: true, Changes: []RequiredApprovalPathChange{}}
+	operations := &ModeledOperationReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []ModeledOperationReachabilityChange{}}
 	approvals := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
 	tools := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
 	redlines := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
@@ -211,6 +213,9 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 		// Compare one root at a time and materialize witnesses only for changes.
 		oldPaths, newPaths := oldGraph.paths(id, nil), newGraph.paths(id, nil)
 		reachable.addRoot(oldGraph, newGraph, id, oldPaths, newPaths)
+		if len(oldGraph.operations) != 0 || len(newGraph.operations) != 0 {
+			operations.addRoot(base.verified, head.verified, oldGraph, newGraph, id, oldPaths, newPaths)
+		}
 		if !hasApprovals {
 			continue
 		}
@@ -244,6 +249,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	comparison.FieldClassifications = compareFieldClassifications(base.verified, head.verified)
 	comparison.AgentAllowedDeclarations = allowed
 	comparison.RequiredApprovalPaths = requiredApprovals
+	comparison.ModeledOperationReachability = operations
 	return comparison, nil
 }
 
