@@ -10,7 +10,8 @@ import (
 )
 
 func runAuthorityCommand(args []string, output io.Writer) (bool, error) {
-	if len(args) != 4 || args[0] != "diff" || args[1] == "" || args[2] == "" || args[3] != "--json" {
+	semantic := len(args) == 5 && args[4] == "--semantic"
+	if (!semantic && len(args) != 4) || args[0] != "diff" || args[1] == "" || args[2] == "" || args[3] != "--json" {
 		return false, errors.New("usage: splash authority diff <base.splash> <head.splash> --json")
 	}
 	base, baseReport := makeCheckReport(args[1])
@@ -22,8 +23,13 @@ func runAuthorityCommand(args []string, output io.Writer) (bool, error) {
 		Comparison    *compiler.AuthorityComparison `json:"comparison"`
 		Diagnostics   []checkDiagnostic             `json:"diagnostics"`
 	}{SchemaVersion: 1, Base: baseReport, Head: headReport, Diagnostics: []checkDiagnostic{}}
+	compare := compiler.CompareAuthority
+	if semantic {
+		report.SchemaVersion = 2
+		compare = compiler.CompareSemanticAuthority
+	}
 	if base != nil && head != nil {
-		result, err := compiler.CompareAuthority(base, head)
+		result, err := compare(base, head)
 		if err != nil {
 			report.Diagnostics = append(report.Diagnostics, inspectionFailure(err))
 		} else {

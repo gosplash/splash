@@ -64,12 +64,20 @@ type PublicSignatureComparison struct {
 type AuthorityComparison struct {
 	DeclaredAuthority DeclaredAuthorityComparison `json:"declaredAuthority"`
 	PublicSignatures  PublicSignatureComparison   `json:"publicSignatures"`
+	InferredEffects   *InferredEffectsComparison  `json:"inferredEffects,omitempty"`
 }
 
 type authorityFunctionFacts struct {
 	location *AuthorityDeclarationLocation
-	declared effects.EffectSet
+	effects  *effects.Summary
 	public   *authorityPublicFunction
+}
+
+func (f authorityFunctionFacts) declared() effects.EffectSet {
+	if f.location == nil {
+		return effects.None
+	}
+	return f.effects.Declared
 }
 
 type authorityPublicFunction struct {
@@ -89,6 +97,15 @@ func (f *authorityPublicFunction) displaySignature() *Signature {
 // CompareAuthority compares two captures verified by this compiler. The
 // comparison reports modeled declarations and signatures for human review.
 func CompareAuthority(base, head *VerifiedProgram) (AuthorityComparison, error) {
+	return compareAuthority(base, head, false)
+}
+
+// CompareSemanticAuthority includes the available modeled implementation evidence.
+func CompareSemanticAuthority(base, head *VerifiedProgram) (AuthorityComparison, error) {
+	return compareAuthority(base, head, true)
+}
+
+func compareAuthority(base, head *VerifiedProgram, includeEffects bool) (AuthorityComparison, error) {
 	if base == nil || base.verified == nil || head == nil || head.verified == nil {
 		return AuthorityComparison{}, ErrUnverifiedProgram
 	}
@@ -114,9 +131,15 @@ func CompareAuthority(base, head *VerifiedProgram) (AuthorityComparison, error) 
 		DeclaredAuthority: DeclaredAuthorityComparison{Status: ComparisonUnchanged, Changes: []DeclaredAuthorityChange{}},
 		PublicSignatures:  PublicSignatureComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PublicSignatureChange{}},
 	}
+	if includeEffects {
+		comparison.InferredEffects = &InferredEffectsComparison{
+			Status: ComparisonUnchanged, Complete: true, Changes: []InferredEffectChange{},
+		}
+	}
 	for _, id := range ordered {
 		old, next := before[id], after[id]
-		if old.location == nil || next.location == nil || old.declared != next.declared {
+		oldGrants, newGrants := old.declared(), next.declared()
+		if old.location == nil || next.location == nil || oldGrants != newGrants {
 			kind := "modified"
 			if old.location == nil {
 				kind = "added"
@@ -126,10 +149,13 @@ func CompareAuthority(base, head *VerifiedProgram) (AuthorityComparison, error) 
 			comparison.DeclaredAuthority.Status = ComparisonChanged
 			comparison.DeclaredAuthority.Changes = append(comparison.DeclaredAuthority.Changes, DeclaredAuthorityChange{
 				Function: id, Kind: kind, Before: old.location, After: next.location,
-				Added: (next.declared &^ old.declared).Labels(), Removed: (old.declared &^ next.declared).Labels(),
+				Added: (newGrants &^ oldGrants).Labels(), Removed: (oldGrants &^ newGrants).Labels(),
 			})
 		}
 		comparison.PublicSignatures.add(base.verified, head.verified, id, old.public, next.public)
+		if includeEffects {
+			comparison.InferredEffects.add(base.verified, head.verified, id, old.effects, next.effects)
+		}
 	}
 	return comparison, nil
 }
@@ -156,10 +182,9 @@ func (a *analysis) authorityFacts() (map[AuthorityFunctionID]authorityFunctionFa
 			if _, exists := result[id]; exists {
 				return nil, fmt.Errorf("ambiguous function declaration %q in %q", id.Name, id.Path)
 			}
-			summary := summaries[function]
 			functionFacts := authorityFunctionFacts{
 				location: &AuthorityDeclarationLocation{Line: pos.Line, Column: pos.Column},
-				declared: summary.Declared,
+				effects:  summaries[function],
 			}
 			if len(exposes) == 0 || exposes[function.Name] {
 				fnType := checkedFunctionType(owner, function)
