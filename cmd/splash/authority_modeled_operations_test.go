@@ -14,7 +14,7 @@ import (
 
 func TestAuthorityDiffComparesModeledOperationsByRoot(t *testing.T) {
 	binary := buildSplashCLI(t)
-	writeCapture := func(alias, quote, audit string) string {
+	writeCapture := func(alias, quote, audit, toolMarker string) string {
 		dir := t.TempDir()
 		writeSplashFile(t, dir, "supplier.splash", `module shared
 use std/ai
@@ -31,14 +31,15 @@ fn recommendation() needs AI -> Int { return 0 }
 use supplier as `+alias+`
 use reserve as backup
 agent fn quote() needs AI -> Int { return `+quote+`.recommendation() }
-tool fn audit() needs AI -> Int { return `+audit+`.recommendation() }
+`+toolMarker+`fn audit() needs AI -> Int { return `+audit+`.recommendation() }
 fn pending(cb: fn() -> Int) -> Int { return cb() }
 `)
 	}
-	base := writeCapture("primary", "backup", "primary")
-	head := writeCapture("primary", "primary", "primary")
-	alias := writeCapture("supplier_alias", "supplier_alias", "supplier_alias")
-	toolChanged := writeCapture("primary", "primary", "backup")
+	base := writeCapture("primary", "backup", "primary", "tool ")
+	head := writeCapture("primary", "primary", "primary", "tool ")
+	alias := writeCapture("supplier_alias", "supplier_alias", "supplier_alias", "tool ")
+	toolChanged := writeCapture("primary", "primary", "backup", "tool ")
+	toolRemoved := writeCapture("primary", "primary", "primary", "")
 	_, v1 := runTestAuthorityDiff(t, binary, base, head, 0)
 	if bytes.Contains(v1, []byte(`"modeledOperationReachability"`)) {
 		t.Fatalf("the original schema gained a modeled operation comparison: %s", v1)
@@ -49,7 +50,9 @@ fn pending(cb: fn() -> Int) -> Int { return cb() }
 	}{
 		{"addition", base, head, "quote", "added"},
 		{"removal", head, base, "quote", "removed"},
-		{"tool removal", head, toolChanged, "audit", "removed"},
+		{"tool route removal", head, toolChanged, "audit", "removed"},
+		{"tool root removal", head, toolRemoved, "audit", "removed"},
+		{"tool root addition", toolRemoved, head, "audit", "added"},
 		{"alias-only", head, alias, "", ""},
 		{"identical", head, head, "", ""},
 	} {
