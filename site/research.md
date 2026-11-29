@@ -1,15 +1,15 @@
 ---
 layout: default
 title: Research
-description: Splash research on compiler feedback, semantic context, and autonomous software engineering. Includes benchmark data, methods, and reproduction instructions.
+description: Splash research on compiler feedback, semantic verification, and the economics of autonomous software engineering. Includes reproducible results and methods.
 permalink: /research/
 ---
 
 # Splash research
 
-Splash studies how programming languages affect the cost of producing correct software with coding agents. **Time to Correct Software (TTCS)** measures elapsed authoring time to the first observed snapshot accepted by an independent grader. We track completion, context use, and regressions alongside elapsed time. [TTCS research protocol][protocol]
+Splash investigates how programming languages, compilers, and verification systems affect the economics of autonomous software engineering. **Time to Correct Software (TTCS)** measures elapsed authoring time to the first observed snapshot accepted by an independent grader. We track completion, context use, and regressions alongside elapsed time. [TTCS research protocol][protocol]
 
-[Hypotheses](#hypotheses) · [Execution benchmarks](#rust-and-go-execution-benchmarks) · [Compiler scaling](#compiler-scaling) · [Authoring pilot](#ttcs-pilot-001) · [Cross-module study](#proposed-cross-module-experiment)
+[Hypotheses](#hypotheses) · [Execution benchmarks](#rust-and-go-execution-benchmarks) · [Compiler scaling](#compiler-scaling) · [Semantic verification](#high-performance-semantic-verification) · [Authoring pilot](#ttcs-pilot-001) · [Cross-module study](#proposed-cross-module-experiment)
 
 [SHA-256 checksums for site downloads]({{ '/assets/research/SHA256SUMS.txt' | relative_url }})
 
@@ -18,6 +18,7 @@ Splash studies how programming languages affect the cost of producing correct so
 1. **Faster feedback can shorten repair loops.** Compare backend workflows using the same Splash source, model, and grading criteria. To isolate latency itself, hold visible checks constant and vary feedback delay.
 2. **Compiler-derived context can reduce discovery and rework.** Test whether signatures, dependencies, effects, and diagnostic witnesses help agents make correct changes with less source context.
 3. **Explicit authority contracts can improve review.** Test whether compiler evidence helps catch unintended authority changes that pass functional tests. Evaluate this separately from conventional authoring tasks.
+4. **Semantic verification can reduce the cost of software delivery.** Investigate whether compiler-derived authority comparisons, change impact, and provenance can reduce integration and verification costs without weakening required evidence.
 
 ## Rust and Go execution benchmarks
 
@@ -89,6 +90,85 @@ cd "$scratch/scaling"
 GOMAXPROCS=10 go test ./cmd/splash -run '^$' -bench '^BenchmarkScaling' \
   -benchmem -benchtime=100ms -count=5 > "$scratch/scaling-results.txt"
 ```
+
+## High-performance semantic verification
+
+As machines produce software faster, establishing the correctness and authority of those changes must become correspondingly inexpensive. Splash approaches this problem at the compiler level: it compares verified semantic representations of programs rather than asking a reviewer to reconstruct their consequences from textual diffs.
+
+One example is required-approval analysis: determining which specific approval declarations occur on every resolved call path from an agent or tool root to a reachable privileged declaration. Splash uses the Lengauer–Tarjan dominator algorithm, canonical declaration identities, shared computation across equivalent roots, and independently bounded explanatory evidence. This establishes changes in modeled approval requirements without enumerating every possible execution path.
+
+### Performance
+
+**40,000 changed approval relationships across 40 agent roots in 296.04 ms.** The prepared comparison retained every known change.
+
+<figure style="margin: 1.5rem 0;">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" width="100%" role="img" aria-labelledby="authority-chart-title authority-chart-description" style="display:block; font-family:var(--font-sans);">
+    <title id="authority-chart-title">Prepared required-approval comparison latency</title>
+    <desc id="authority-chart-description">Median latency rises from 6.21 milliseconds for 100 changed relationships to 211.09 milliseconds for 10,000. Exact values are in the table below.</desc>
+    <g font-size="13" fill="var(--text-muted)">
+      <line x1="64" y1="246" x2="576" y2="246" stroke="var(--border)" />
+      <text x="54" y="250" text-anchor="end">0</text>
+      <line x1="64" y1="204" x2="576" y2="204" stroke="var(--border)" />
+      <text x="54" y="208" text-anchor="end">50</text>
+      <line x1="64" y1="162" x2="576" y2="162" stroke="var(--border)" />
+      <text x="54" y="166" text-anchor="end">100</text>
+      <line x1="64" y1="120" x2="576" y2="120" stroke="var(--border)" />
+      <text x="54" y="124" text-anchor="end">150</text>
+      <line x1="64" y1="78" x2="576" y2="78" stroke="var(--border)" />
+      <text x="54" y="82" text-anchor="end">200</text>
+      <line x1="64" y1="36" x2="576" y2="36" stroke="var(--border)" />
+      <text x="54" y="40" text-anchor="end">250</text>
+      <text x="64" y="266" text-anchor="middle">0</text>
+      <text x="192" y="266" text-anchor="middle">2,500</text>
+      <text x="320" y="266" text-anchor="middle">5,000</text>
+      <text x="448" y="266" text-anchor="middle">7,500</text>
+      <text x="576" y="266" text-anchor="middle">10,000</text>
+      <text x="64" y="20">Latency (ms)</text>
+      <text x="320" y="288" text-anchor="middle">Changed approval relationships</text>
+    </g>
+    <polyline points="69.12,240.78 89.60,227.66 115.20,219.28 166.40,206.68 320.00,163.29 576.00,68.68" fill="none" stroke="var(--link)" stroke-width="2.5" stroke-linejoin="round" />
+    <circle cx="69.12" cy="240.78" r="4" fill="var(--link)"><title>100 relationships: 6.21 ms</title></circle>
+    <circle cx="89.60" cy="227.66" r="4" fill="var(--link)"><title>500 relationships: 21.83 ms</title></circle>
+    <circle cx="115.20" cy="219.28" r="4" fill="var(--link)"><title>1,000 relationships: 31.81 ms</title></circle>
+    <circle cx="166.40" cy="206.68" r="4" fill="var(--link)"><title>2,000 relationships: 46.81 ms</title></circle>
+    <circle cx="320.00" cy="163.29" r="4" fill="var(--link)"><title>5,000 relationships: 98.47 ms</title></circle>
+    <circle cx="576.00" cy="68.68" r="4" fill="var(--link)"><title>10,000 relationships: 211.09 ms</title></circle>
+  </svg>
+  <figcaption style="font-size:0.8rem; color:var(--text-muted); margin-top:0.5rem;">Prepared comparison medians on Apple M5. The separate 40-root workload is not part of this series.</figcaption>
+</figure>
+
+<div class="research-table" role="region" aria-label="Prepared semantic authority comparison timings" tabindex="0" markdown="1">
+
+| Changed approval relationships | Median comparison time |
+| ---: | ---: |
+| 100 | 6.21 ms |
+| 500 | 21.83 ms |
+| 1,000 | 31.81 ms |
+| 2,000 | 46.81 ms |
+| 5,000 | 98.47 ms |
+| 10,000 | 211.09 ms |
+
+</div>
+
+A separate 10,000-node fan-in fixture with a changed graph but no changed approval relationships completed in 129.44 ms. The 10,000-change comparison allocated 128.07 MB cumulatively. Complete CLI comparisons across five additional synthetic workloads, including source capture, verification, comparison, and JSON serialization, had medians between 48.28 and 83.98 ms.
+
+### Semantic precision
+
+Splash preserves individual declaration identities, known authority changes, comparison verdicts, and explicit analysis coverage. Explanatory evidence has a separate computation budget. When that budget is exhausted, the report identifies omitted witnesses without hiding established comparison rows. Independent conformance and compatibility tests accompany the performance measurements.
+
+### Implications for software delivery
+
+Semantic verification at these timescales could become a continuous part of autonomous software engineering, informing pull request review, concurrent change integration, regression verification, and release decisions. Instead of asking humans to reconstruct every security implication of a change, delivery systems could consume compiler-established evidence directly.
+
+This is part of Splash's broader investigation into **Time to Production (TTProd)**: the time between human intent and trustworthy software in production. Compiler-directed change verification and protected release integration remain research and engineering directions. No comparative TTProd advantage has been established.
+
+### Reproducibility and limitations
+
+Prepared comparison measurements use five candidate samples per fixture on an Apple M5 with Darwin arm64, Go 1.26.3, and `GOMAXPROCS=10`. The measured candidate is `1bfbf355a6c5f6039d0f24f3c691b6fecb7a4ebb`, merged through [PR #57](https://github.com/gosplash/splash/pull/57) at `d4c347acb89c5ddbd2bf3aaef90aca3269882fa6`. Prepared timings exclude source capture, parsing, verification, and JSON encoding. CLI results use nine interleaved fresh-process samples per cell after priming. Allocation totals are cumulative bytes, not peak memory.
+
+The fixtures are synthetic. Costs may grow when roots cannot share computation; the measurements do not establish general complexity bounds, runtime authorization, or production delivery performance. The technical case study includes the optimization history, baseline sampling limits, and detailed comparisons.
+
+[Technical methodology and reproduction commands](https://github.com/gosplash/splash/blob/d4c347acb89c5ddbd2bf3aaef90aca3269882fa6/docs/design/authority-comparison-scaling.md) · [Raw measurements](https://github.com/gosplash/splash/blob/d4c347acb89c5ddbd2bf3aaef90aca3269882fa6/benchmarks/compiler/results/approval-path-scaling-apple-m5.json) · [Independent dominator conformance tests](https://github.com/gosplash/splash/blob/d4c347acb89c5ddbd2bf3aaef90aca3269882fa6/internal/callgraph/dominators_test.go)
 
 ## TTCS Pilot 001
 
