@@ -683,12 +683,18 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 			result = nt
 			owner := tc.recordOwners[nt.Declaration]
 			for _, field := range nt.Declaration.Fields {
-				// Use checked declaration identity for plain record fields.
+				// Use checked declaration identity for plain and optional record fields.
 				// Generic type applications do not have instantiated field types yet.
 				fieldType := owner.Types[field.Type]
-				record, isRecord := fieldType.(*types.NamedType)
+				payloadType, payloadExpr := fieldType, field.Type
+				if optional, ok := fieldType.(*types.OptionalType); ok {
+					if expr, ok := field.Type.(*ast.OptionalTypeExpr); ok {
+						payloadType, payloadExpr = optional.Inner, expr.Inner
+					}
+				}
+				record, isRecord := payloadType.(*types.NamedType)
 				_, isList := fieldType.(*types.ListType)
-				annotation, isNamed := field.Type.(*ast.NamedTypeExpr)
+				annotation, isNamed := payloadExpr.(*ast.NamedTypeExpr)
 				if isList || isRecord && record.Declaration != nil && len(record.Declaration.TypeParams) == 0 &&
 					isNamed && len(annotation.TypeArgs) == 0 {
 					if recordFieldTypes == nil {
@@ -711,9 +717,9 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 		for _, f := range e.Fields {
 			actual := tc.checkExpr(f.Value, env, typed, typeParamEnv)
 			expected := recordFieldTypes[f.Name]
-			if _, isList := expected.(*types.ListType); isList {
-				contextualizeLiteral(typed, f.Value, actual, expected)
-			} else if expected != nil && actual != nil && actual != types.Unknown && !actual.IsAssignableTo(expected) {
+			actual = contextualizeLiteral(typed, f.Value, actual, expected)
+			if _, isList := expected.(*types.ListType); !isList &&
+				expected != nil && actual != nil && actual != types.Unknown && !actual.IsAssignableTo(expected) {
 				tc.typeMismatch(f.Value.Pos(), expected, actual, "cannot use %s as record field of type %s")
 			}
 		}

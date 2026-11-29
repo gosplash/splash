@@ -25,8 +25,14 @@ const (
 // MaxListElements bounds the number of values copied into one immutable list.
 const MaxListElements = 4096
 
-// The high bit distinguishes lists from scalar and nominal record kinds.
-const listTag Kind = 1 << 31
+const (
+	optionalRecordTag Kind = 1 << 30
+	listTag           Kind = 1 << 31
+)
+
+func isRecordKind(kind Kind) bool {
+	return kind >= RecordBase && kind < optionalRecordTag
+}
 
 func (kind Kind) String() string {
 	if element := ListElement(kind); element != 0 {
@@ -45,7 +51,7 @@ func (kind Kind) String() string {
 	case Bool:
 		return "Bool"
 	default:
-		if kind >= RecordBase && kind < listTag {
+		if isRecordKind(kind) {
 			return fmt.Sprintf("record %d", kind-RecordBase)
 		}
 		return fmt.Sprintf("invalid kind %d", kind)
@@ -65,7 +71,7 @@ type Record struct {
 }
 
 func RecordFor(records []Record, kind Kind) (Record, bool) {
-	if kind < RecordBase || kind >= listTag || uint64(kind-RecordBase) >= uint64(len(records)) {
+	if !isRecordKind(kind) || uint64(kind-RecordBase) >= uint64(len(records)) {
 		return Record{}, false
 	}
 	return records[kind-RecordBase], true
@@ -86,7 +92,7 @@ func IsPrimitiveValue(kind Kind) bool {
 // ListKind encodes a scalar or nominal record element kind, or returns zero.
 // Validate verifies that a nominal element exists in the owning program.
 func ListKind(element Kind) Kind {
-	if !IsPrimitiveValue(element) && (element < RecordBase || element >= listTag) {
+	if !IsPrimitiveValue(element) && !isRecordKind(element) {
 		return 0
 	}
 	return listTag | element
@@ -98,13 +104,14 @@ func ListElement(kind Kind) Kind {
 		return 0
 	}
 	element := kind &^ listTag
-	if !IsPrimitiveValue(element) && element < RecordBase {
+	if !IsPrimitiveValue(element) && !isRecordKind(element) {
 		return 0
 	}
 	return element
 }
 
-// OptionalKind returns the optional kind for a scalar payload, or zero.
+// OptionalKind returns the optional kind for a scalar or nominal record payload,
+// or zero. Validate checks that a nominal payload exists in the program.
 func OptionalKind(payload Kind) Kind {
 	switch payload {
 	case String:
@@ -114,11 +121,14 @@ func OptionalKind(payload Kind) Kind {
 	case Bool:
 		return BoolOptional
 	default:
+		if isRecordKind(payload) {
+			return optionalRecordTag | payload
+		}
 		return 0
 	}
 }
 
-// OptionalPayload returns the scalar kind of an optional, or zero.
+// OptionalPayload returns the scalar or nominal record kind of an optional, or zero.
 func OptionalPayload(kind Kind) Kind {
 	switch kind {
 	case StringOptional:
@@ -128,21 +138,26 @@ func OptionalPayload(kind Kind) Kind {
 	case BoolOptional:
 		return Bool
 	default:
+		if payload := kind &^ optionalRecordTag; kind&optionalRecordTag != 0 && isRecordKind(payload) {
+			return payload
+		}
 		return 0
 	}
 }
 
 func IsValue(records []Record, kind Kind) bool {
-	if element := ListElement(kind); element != 0 {
-		_, record := RecordFor(records, element)
-		return record || IsPrimitiveValue(element)
+	if payload := OptionalPayload(kind); payload != 0 {
+		kind = payload
+	} else if element := ListElement(kind); element != 0 {
+		kind = element
 	}
 	_, record := RecordFor(records, kind)
-	return record || IsPrimitiveValue(kind) || OptionalPayload(kind) != 0
+	return record || IsPrimitiveValue(kind)
 }
 
 // ValidateRecordSchemas checks field kinds and rejects required field cycles.
-// A list may be empty, so its element kind introduces no required edge.
+// Lists and nominal optionals can hold no records, so their kinds introduce no
+// required edges.
 func ValidateRecordSchemas(records []Record) error {
 	const (
 		visiting = 1
@@ -168,7 +183,8 @@ func ValidateRecordSchemas(records []Record) error {
 			field := top.nextField
 			top.nextField++
 			kind := fields[field]
-			if IsPrimitiveValue(kind) || ListElement(kind) != 0 && IsValue(records, kind) {
+			if IsPrimitiveValue(kind) ||
+				(ListElement(kind) != 0 || OptionalPayload(kind) >= RecordBase) && IsValue(records, kind) {
 				continue
 			}
 			if _, ok := RecordFor(records, kind); !ok {
@@ -409,16 +425,16 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 		return nil
 	case None, Some:
 		payload := OptionalPayload(inst.Type)
-		if payload == 0 || inst.Index != 0 {
-			return invalid(inst.Source, "optional construction requires a scalar optional result")
+		if payload == 0 || !IsValue(program.Records, inst.Type) || inst.Index != 0 {
+			return invalid(inst.Source, "optional construction requires a known optional result type")
 		}
 		if inst.Op == None {
 			return expect(inst.Type)
 		}
 		return expect(inst.Type, payload)
 	case IsPresent, Unwrap:
-		if len(operands) != 1 || OptionalPayload(operands[0]) == 0 || inst.Index != 0 {
-			return invalid(inst.Source, "optional operation requires one scalar optional operand")
+		if len(operands) != 1 || OptionalPayload(operands[0]) == 0 || !IsValue(program.Records, operands[0]) || inst.Index != 0 {
+			return invalid(inst.Source, "optional operation requires one known optional operand")
 		}
 		if inst.Op == IsPresent {
 			return expect(Bool, operands[0])

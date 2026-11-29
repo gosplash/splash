@@ -644,6 +644,48 @@ fn sample() -> Shipment { return Shipment { stock: `
 	t.Fatalf("expected a mismatched nominal field type error, got %v", diags)
 }
 
+func TestUseDecl_ChecksOptionalRecordInitializerAgainstOwningModule(t *testing.T) {
+	files := map[string]string{
+		"east.splash": "module east\ntype Stock { quantity: Int }\n",
+		"west.splash": "module west\ntype Stock { quantity: Int }\n",
+		"shipping.splash": "module shipping\nuse east as warehouse\n" +
+			"type Shipment { stock: warehouse.Stock? }\n",
+	}
+	const source = `
+module app
+use east as east_stock
+use west as west_stock
+use shipping
+fn east() -> east_stock.Stock? { return none }
+fn west() -> west_stock.Stock? { return none }
+fn sample() -> Shipment { return Shipment { stock: `
+	for _, test := range []struct {
+		value string
+		valid bool
+	}{
+		{"none", true},
+		{"east()", true},
+		{"east_stock.Stock { quantity: 4 }", true},
+		{"west()", false},
+		{"west_stock.Stock { quantity: 4 }", false},
+	} {
+		t.Run(test.value, func(t *testing.T) {
+			diags := checkWithImports(source+test.value+" } }\n", files)
+			if test.valid && !hasError(diags) {
+				return
+			}
+			if !test.valid {
+				for _, diag := range diags {
+					if diag.Severity == diagnostic.Error && diag.Code == diagnostic.TypeMismatch && strings.Contains(diag.Message, "record field") {
+						return
+					}
+				}
+			}
+			t.Fatalf("expected optional nominal field validation, valid = %t, got %v", test.valid, diags)
+		})
+	}
+}
+
 func TestAgentKeywordFunctionTypechecks(t *testing.T) {
 	src := `
 module app

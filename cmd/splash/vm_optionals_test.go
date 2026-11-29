@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"errors"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -81,10 +83,13 @@ func TestVMOptionalAdmission(t *testing.T) {
 		{"mismatched fallback", "fn main() { let value: Int? = 0 println(value ?? false) }", "coalescing fallback must have the payload type"},
 		{"optional fallback", "fn main() { let value: Int? = 0 println(value ?? value) }", "coalescing fallback must have the payload type"},
 		{"optional member", "type Row { value: Int }\nfn main() { let row = Row { value: 0 } println(row?.value ?? 0) }", "optional member access"},
+		{"optional nominal member", "type Row { value: Int }\nfn main() { let row: Row? = none println(row?.value ?? 0) }", "optional member access"},
 		{"optional equality", "fn main() { let value: Int? = 0 println(value == value) }", "binary operators on optionals"},
 		{"optional printing", "fn main() { let value: Int? = none println(value) }", "printing optional values"},
 		{"optional condition", "fn main() { let value: Bool? = false if value {} }", "requires Bool"},
-		{"nominal payload", "type Row { value: Int }\nfn find() -> Row? { return none }\nfn main() {}", "supported subset"},
+		{"optional list payload", "fn find() -> List<Int>? { return none }\nfn main() {}", "supported subset"},
+		{"list of nominal optionals", "type Row { value: Int }\nfn main() { let rows: List<Row?> = [] }", "supported subset"},
+		{"different nominal fallback", "type Row { value: Int }\ntype Other { value: Int }\nfn main() { let row: Row? = none println((row ?? Other {value: 1}).value) }", "coalescing fallback must have the payload type"},
 		{"optional field", "type Row { value: Int? }\nfn main() {}", "supported record field types"},
 		{"optional initializer", "type Row { value: Int }\nfn main() { let value: Int? = 0 let row = Row { value: value } }", "optional record field values"},
 		{"unsupported scalar", "fn find() -> Float? { return none }\nfn main() {}", "supported subset"},
@@ -123,6 +128,81 @@ fn main() {
 	var runtimeError *vm.Error
 	if !errors.As(err, &runtimeError) || runtimeError.Code != vm.DivisionByZero || out.Len() != 0 {
 		t.Fatalf("RunVM = %v with output %q, want division by zero", err, out.String())
+	}
+}
+
+func TestVMOptionalRecordPayloads(t *testing.T) {
+	path := writeSplashFile(t, t.TempDir(), "main.splash", `
+module main
+type Row { value: Int }
+fn row(value: Int) -> Row {
+    println(value)
+    return Row { value: value }
+}
+fn absent() -> Row? { return none }
+fn relay(value: Row?) -> Row? { return value }
+fn fault() -> Row { return Row { value: 1 / 0 } }
+fn main() {
+    let present: Row? = row(3)
+    println((relay(present) ?? fault()).value)
+    println((relay(none) ?? row(5)).value)
+    println((absent() ?? row(7)).value)
+    println((relay(row(8)) ?? fault()).value)
+}
+`)
+	program, err := analyzeProgram(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	exact := uint64(8)
+	if err := requireVerified(t, program).RunVM(&out, vm.Limits{Instructions: 5000, Frames: 16, AggregateSlots: &exact}); err != nil {
+		t.Fatal(err)
+	}
+	const want = "3\n3\n5\n5\n7\n7\n8\n8\n"
+	if got := out.String(); got != want {
+		t.Fatalf("output = %q, want %q", got, want)
+	}
+}
+
+func TestVMOptionalRecordFieldsPermitFiniteRecursiveValues(t *testing.T) {
+	dir := t.TempDir()
+	writeSplashFile(t, dir, "tree.splash", `module tree
+type Node {
+    value: Int
+    next: Node?
+}
+type Parent { child: Child }
+type Child {
+    value: Int
+    parent: Parent?
+}
+`)
+	entry := writeSplashFile(t, dir, "main.splash", `module main
+use tree as nodes
+fn trace(value: Int) -> Int { println(value) return value }
+fn leaf(value: Int) -> nodes.Node? {
+    return nodes.Node { value: trace(value), next: none }
+}
+fn fault() -> nodes.Node { return nodes.Node { value: 1 / 0, next: none } }
+fn main() {
+    let missing: Int? = none
+    let root = nodes.Node { next: leaf(7), value: trace(10) + (missing ?? 0) }
+    let next = root.next ?? fault()
+    println(next.value)
+    println((next.next ?? root).value)
+    let child = nodes.Child { value: 21, parent: none }
+    let owner = nodes.Parent { child: child }
+    let descendant = nodes.Child { parent: owner, value: 33 }
+    println((descendant.parent ?? owner).child.value)
+    println((child.parent ?? owner).child.value)
+}
+`)
+	command := exec.Command(buildSplashCLI(t), "run", entry, "--backend", "vm", "--max-aggregate-slots", "14")
+	command.Env = append(os.Environ(), "PATH="+t.TempDir())
+	output, err := command.CombinedOutput()
+	if want := "7\n10\n7\n10\n21\n21\n"; err != nil || string(output) != want {
+		t.Fatalf("VM returned %q, %v, want %q", output, err, want)
 	}
 }
 

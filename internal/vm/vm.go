@@ -84,6 +84,8 @@ type Runtime struct {
 	maxInstructions   uint64
 	maxFrames         int
 	maxAggregateSlots uint64
+	// The address identifies this runtime's absent nominal optionals.
+	absentRecord aggregateValue
 }
 
 func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, error) {
@@ -156,8 +158,18 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 		if (argument.Kind == ir.String || payload == ir.String && argument.present) && !utf8.ValidString(argument.Text) {
 			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "string argument must be valid UTF-8"}
 		}
-		if (argument.aggregate != nil || argument.Kind >= ir.RecordBase) &&
-			(argument.aggregate == nil || argument.aggregate.owner != runtime || argument.aggregate.kind != argument.Kind) {
+		if payload >= ir.RecordBase && !argument.present {
+			if argument.aggregate != &runtime.absentRecord {
+				return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "absent record argument requires a value of this runtime"}
+			}
+			continue
+		}
+		aggregateKind := argument.Kind
+		if payload != 0 {
+			aggregateKind = payload
+		}
+		if (argument.aggregate != nil || aggregateKind >= ir.RecordBase) &&
+			(argument.aggregate == nil || argument.aggregate.owner != runtime || argument.aggregate.kind != aggregateKind) {
 			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "record or list argument requires a value of this runtime and type"}
 		}
 	}
@@ -186,7 +198,11 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 		case bytecode.Const:
 			current.stack = append(current.stack, Value{Kind: instruction.Kind, Int: instruction.Int, Bool: instruction.Bool, Text: instruction.Text})
 		case bytecode.None:
-			current.stack = append(current.stack, Value{Kind: instruction.Kind, optionalKind: instruction.Kind})
+			value := Value{Kind: instruction.Kind, optionalKind: instruction.Kind}
+			if ir.OptionalPayload(instruction.Kind) >= ir.RecordBase {
+				value.aggregate = &runtime.absentRecord
+			}
+			current.stack = append(current.stack, value)
 		case bytecode.Some:
 			value := current.pop()
 			value.Kind, value.optionalKind, value.present = instruction.Kind, instruction.Kind, true
