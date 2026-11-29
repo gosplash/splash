@@ -163,36 +163,30 @@ func (view sourceAuthorityGraph) requiredApprovalSets(root AuthorityFunctionID, 
 func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthorityGraph, root AuthorityFunctionID, oldPaths, newPaths callgraph.PathTree, work *approvalPathWork) {
 	entry := approvalSuccessorPair{base: work.baseEntries[base.roots[root]], head: work.headEntries[head.roots[root]]}
 	reusable := entry.base != "" && entry.head != ""
+	start := len(report.Changes)
 	if span, found := work.changesBySuccessorPair[entry]; reusable && found {
 		for _, row := range report.Changes[span.start:span.end] {
 			row.Root = root
-			if row.Bypass != nil {
-				witness := *row.Bypass
-				witness.Witness = slices.Clone(witness.Witness)
-				witness.Witness[0] = root
-				row.Bypass = &witness
-			}
+			row.BypassStatus = ""
+			row.Bypass = nil
 			report.Changes = append(report.Changes, row)
 		}
-		return
-	}
-
-	sets := approvalSets{index: work.index, nodes: make(map[approvalSetNode]*approvalSetNode)}
-	before := base.requiredApprovalSets(root, oldPaths, &sets)
-	after := head.requiredApprovalSets(root, newPaths, &sets)
-
-	start := len(report.Changes)
-	for target, old := range before {
-		report.addTarget(root, target, &sets, old, after[target])
-		delete(after, target)
-	}
-	for target, next := range after {
-		report.addTarget(root, target, &sets, nil, next)
+	} else {
+		sets := approvalSets{index: work.index, nodes: make(map[approvalSetNode]*approvalSetNode)}
+		before := base.requiredApprovalSets(root, oldPaths, &sets)
+		after := head.requiredApprovalSets(root, newPaths, &sets)
+		for target, old := range before {
+			report.addTarget(root, target, &sets, old, after[target])
+			delete(after, target)
+		}
+		for target, next := range after {
+			report.addTarget(root, target, &sets, nil, next)
+		}
+		if reusable {
+			work.changesBySuccessorPair[entry] = approvalChangeSpan{start: start, end: len(report.Changes)}
+		}
 	}
 	changes := report.Changes[start:]
-	if reusable {
-		work.changesBySuccessorPair[entry] = approvalChangeSpan{start: start, end: len(report.Changes)}
-	}
 	if len(changes) == 0 {
 		return
 	}

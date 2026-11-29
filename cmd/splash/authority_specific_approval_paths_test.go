@@ -258,7 +258,7 @@ func TestAuthorityDiffBoundsBypassWorkAcrossRoots(t *testing.T) {
 	}
 }
 
-func TestAuthorityDiffSharesWitnessesForEquivalentEntries(t *testing.T) {
+func TestAuthorityDiffPreservesWitnessBudgetForEquivalentEntries(t *testing.T) {
 	binary := buildSplashCLI(t)
 	const roots = 40
 	writeCapture := func(bypass bool) string {
@@ -286,13 +286,32 @@ func TestAuthorityDiffSharesWitnessesForEquivalentEntries(t *testing.T) {
 	if !paths.Complete || len(paths.Changes) != roots {
 		t.Fatalf("expected a complete comparison with %d removals", roots)
 	}
+	var exhausted int
 	for i, row := range paths.Changes {
 		if row.Root.Name != fmt.Sprintf("root_%02d", i) || row.Target.Name != "reserve" ||
-			row.Approval.Name != "gate" || row.Kind != "removed" || row.BypassStatus != "available" ||
-			row.Bypass == nil || row.Bypass.Witness[0] != row.Root ||
-			row.Bypass.WitnessLength != 1403 || !row.Bypass.WitnessTruncated {
-			t.Fatalf("incorrect root-relative evidence at row %d: %+v", i, row)
+			row.Approval.Name != "gate" || row.Kind != "removed" {
+			t.Fatalf("incorrect relationship at row %d: %+v", i, row)
 		}
+		switch row.BypassStatus {
+		case "available":
+			if exhausted != 0 || row.Bypass == nil || row.Bypass.Witness[0] != row.Root ||
+				row.Bypass.WitnessLength != 1403 || !row.Bypass.WitnessTruncated {
+				t.Fatalf("incorrect root-relative evidence at row %d: %+v", i, row)
+			}
+		case "work_limit":
+			if row.Bypass != nil {
+				t.Fatalf("omitted evidence at row %d has a witness: %+v", i, row)
+			}
+			exhausted++
+		default:
+			t.Fatalf("unexpected evidence status at row %d: %+v", i, row)
+		}
+	}
+	if exhausted == 0 || exhausted == roots {
+		t.Fatalf("expected evidence before and after the shared search limit, got %d omitted witnesses", exhausted)
+	}
+	if _, repeated := runTestAuthorityPaths(t, binary, base, head); !bytes.Equal(raw, repeated) {
+		t.Fatal("root-relative evidence varied between runs")
 	}
 }
 
