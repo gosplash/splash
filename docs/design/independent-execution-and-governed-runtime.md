@@ -42,6 +42,8 @@ Bare `none` without an optional context, optional member access, optional equali
 
 Go lowers optionals to pointers and evaluates both arguments to its coalescing helper eagerly. Differential parity covers forms accepted by both backends where eager fallback evaluation adds no observable effects, failures, or divergence. The VM tests use independent expected results for lazy evaluation and scalar injection.
 
+The VM admits Boolean `&&` and `||` through existing branches. It evaluates the left operand once and evaluates the right operand only when needed. Both operands require checked Boolean types and must pass source verification and backend admission. Nested branches preserve earlier operands through initialized locals.
+
 ### Verified static policy and callable exports
 
 Admit source-only policy one construct at a time. The first slice admits one explicit `@sandbox(allow: [...], deny: [...])` annotation on an otherwise supported ordinary function without declared effects. Either list may be present on its own. The source verifier already checks the declared effects and required coverage of the captured call closure. Admission still checks each source form before lowering. This slice requires no policy opcode or runtime permission grant. A sandbox list does not create a capability, and the VM execution subset exposes only its existing output hook.
