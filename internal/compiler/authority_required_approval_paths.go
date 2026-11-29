@@ -191,7 +191,12 @@ func (work *approvalBypassWork) addGateBypasses(changes []RequiredApprovalPathCh
 		switch {
 		case rootKey == "" || target == "" || rootKey == gate || target == gate || (paths != nil && !reachable):
 			row.BypassStatus = approvalBypassNoPath
-		case reachable && (!declared || rootKey == target):
+		case rootKey == target:
+			row.BypassStatus = approvalBypassAvailable
+			row.Bypass = &ApprovalBypassWitness{
+				ApprovalDeclared: declared, Witness: []AuthorityFunctionID{root}, WitnessLength: 1,
+			}
+		case reachable && !declared:
 			row.setBypass(view, paths, target, declared)
 		default:
 			row.BypassStatus = approvalBypassWorkLimitReached
