@@ -74,7 +74,7 @@ type authorityFunctionFacts struct {
 }
 
 func (f authorityFunctionFacts) declared() effects.EffectSet {
-	if f.effects == nil {
+	if f.location == nil {
 		return effects.None
 	}
 	return f.effects.Declared
@@ -182,13 +182,9 @@ func (a *analysis) authorityFacts() (map[AuthorityFunctionID]authorityFunctionFa
 			if _, exists := result[id]; exists {
 				return nil, fmt.Errorf("ambiguous function declaration %q in %q", id.Name, id.Path)
 			}
-			summary := summaries[function]
-			if summary == nil {
-				return nil, fmt.Errorf("missing effect summary for %q in %q", id.Name, id.Path)
-			}
 			functionFacts := authorityFunctionFacts{
 				location: &AuthorityDeclarationLocation{Line: pos.Line, Column: pos.Column},
-				effects:  summary,
+				effects:  summaries[function],
 			}
 			if len(exposes) == 0 || exposes[function.Name] {
 				fnType := checkedFunctionType(owner, function)
