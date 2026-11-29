@@ -458,7 +458,7 @@ Each row records `addedKnown` and `removedKnown` evidence, with witnesses from t
 
 `comparison.privilegedReachability` compares resolved source membership from each agent or tool root to declarations with a non-`Agent` grant or an `approve` marker. Root declarations can reach themselves. Changes distinguish added and removed root-target pairs, ordered by root and target identity. Each change shows the root and a suffix of a shortest path in the corresponding capture, with its full length and explicit truncation. Verification requires source call coverage in this scope. Approval host behavior remains part of the separate inferred-effect coverage. A different path between retained endpoints leaves the membership unchanged. Behavioral equivalence requires separate evidence.
 
-`comparison.approvalDeclarations` records `before` and `after` approval markers by declaration identity. It includes approval additions and removals even when call membership or declared grants stay unchanged.
+`comparison.approvalDeclarations` records `before` and `after` approval markers by declaration identity. It includes approval additions and removals even when call membership or declared grants stay unchanged. `comparison.redlineDeclarations` reports redline marker changes by the same identity, including protected declarations that neither capture currently reaches from an agent root.
 
 `comparison.toolDeclarations` records `before` and `after` tool markers by declaration identity. A tool can be added or removed with the same public signature and declared grants. Schema admission, provider representation and invocation eligibility require separate evidence.
 
