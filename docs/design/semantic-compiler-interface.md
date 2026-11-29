@@ -460,6 +460,8 @@ Each row records `addedKnown` and `removedKnown` evidence, with witnesses from t
 
 `comparison.approvalDeclarations` records `before` and `after` approval markers by declaration identity. It includes approval additions and removals even when call membership or declared grants stay unchanged. `comparison.redlineDeclarations` reports redline marker changes by the same identity, including protected declarations that neither capture currently reaches from an agent root.
 
+`comparison.moduleContainment` compares module policies by capture-relative path and declared module name. It uses the verifier's checked values `none`, `read_only`, and `approved_only`. The report uses `unrestricted` for a side without a containment declaration under that identity. This includes a module that was added or removed. Function approvals, permissions, and source reachability remain separate from the module policy.
+
 `comparison.toolDeclarations` records `before` and `after` tool markers by declaration identity. A tool can be added or removed with the same public signature and declared grants. Schema admission, provider representation and invocation eligibility require separate evidence.
 
 `comparison.toolInputSchemas` compares provider-neutral input constraints for each tool declaration using the checked signature and the same schema builder as `splash tools`. It reports added, removed, or modified schemas with the available `before` and `after` shapes. Required properties and enum values are compared as sets, including enum values nested in list items. Descriptions are excluded from the input constraints.
