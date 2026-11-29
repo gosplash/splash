@@ -481,7 +481,9 @@ If the builder cannot project a declaration on either side, the report lists its
 
 `comparison.requiredApprovalPaths` compares individual approval declarations that occur on every resolved source call path for each agent or tool root and reachable privileged declaration. It includes approved roots and targets. The property can change even if every path still crosses some approval. Each row adds or removes a canonical root, target and approval relationship.
 
-For a still-reachable pair, `bypass` shows a bounded shortest path in the capture without that requirement. With `approvalDeclared: true` the path avoids that declaration. With `approvalDeclared: false` the path can visit the same function, which no longer declares that approval. Runtime request authorization needs separate evidence.
+Each row's `bypassStatus` describes the evidence from the capture without that requirement. With `available`, `bypass` shows the root and a suffix of a shortest path, with its full length and explicit truncation. With `approvalDeclared: true` the path avoids that declaration. With `approvalDeclared: false` the path can visit the same function with its approval marker absent.
+
+`no_path` means the other capture has no eligible path. This can happen when a target loses its last grant but the same declared approval still dominates it. `work_limit` means the search budget was exhausted before evidence could be determined. Searches share a report-wide budget of 100,000 node and outgoing-edge visits. Search groups follow canonical root, change kind and approval order. Within a group, sorted callees determine the order of traversal. The budget governs explanatory paths. The exact changes and their `status` and `complete` fields describe the verified source comparison. Runtime request authorization needs separate evidence.
 
 ### Further authority snapshot work
 

@@ -190,6 +190,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	hasApprovals := len(oldGraph.approvals) != 0 || len(newGraph.approvals) != 0
 	approvalDependenciesMayChange := hasApprovals && !sameApprovalDependencies(oldGraph, newGraph)
 	var approvalIndex approvalSetIndex
+	bypassWork := approvalBypassWork{remaining: approvalBypassWorkLimit}
 	if approvalDependenciesMayChange {
 		approvalIndex = newApprovalSetIndex(oldGraph, newGraph)
 	}
@@ -215,7 +216,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 			continue
 		}
 		if approvalDependenciesMayChange {
-			requiredApprovals.addRoot(oldGraph, newGraph, id, oldPaths, newPaths, approvalIndex)
+			requiredApprovals.addRoot(oldGraph, newGraph, id, oldPaths, newPaths, approvalIndex, &bypassWork)
 		}
 		if len(oldGraph.approvals) != 0 {
 			oldPaths = oldGraph.paths(id, oldGraph.approvals)

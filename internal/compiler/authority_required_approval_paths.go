@@ -17,11 +17,12 @@ type RequiredApprovalPathComparison struct {
 }
 
 type RequiredApprovalPathChange struct {
-	Root     AuthorityFunctionID    `json:"root"`
-	Target   AuthorityFunctionID    `json:"target"`
-	Approval AuthorityFunctionID    `json:"approval"`
-	Kind     string                 `json:"kind"`
-	Bypass   *ApprovalBypassWitness `json:"bypass,omitempty"`
+	Root         AuthorityFunctionID    `json:"root"`
+	Target       AuthorityFunctionID    `json:"target"`
+	Approval     AuthorityFunctionID    `json:"approval"`
+	Kind         string                 `json:"kind"`
+	BypassStatus string                 `json:"bypassStatus"`
+	Bypass       *ApprovalBypassWitness `json:"bypass,omitempty"`
 }
 
 type ApprovalBypassWitness struct {
@@ -29,6 +30,19 @@ type ApprovalBypassWitness struct {
 	Witness          []AuthorityFunctionID `json:"witness"`
 	WitnessLength    int                   `json:"witnessLength"`
 	WitnessTruncated bool                  `json:"witnessTruncated"`
+}
+
+const approvalBypassWorkLimit = 100_000
+
+const (
+	approvalBypassAvailable        = "available"
+	approvalBypassNoPath           = "no_path"
+	approvalBypassWorkLimitReached = "work_limit"
+)
+
+type approvalBypassWork struct {
+	remaining          int
+	baseKeys, headKeys map[AuthorityFunctionID]string
 }
 
 // Equal canonical topology and root, privilege and approval membership imply
@@ -94,7 +108,7 @@ func (view sourceAuthorityGraph) requiredApprovalSets(root AuthorityFunctionID, 
 	return targets
 }
 
-func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthorityGraph, root AuthorityFunctionID, oldPaths, newPaths callgraph.PathTree, index approvalSetIndex) {
+func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthorityGraph, root AuthorityFunctionID, oldPaths, newPaths callgraph.PathTree, index approvalSetIndex, work *approvalBypassWork) {
 	sets := approvalSets{index: index, nodes: make(map[approvalSetNode]*approvalSetNode)}
 	before := base.requiredApprovalSets(root, oldPaths, &sets)
 	after := head.requiredApprovalSets(root, newPaths, &sets)
@@ -112,7 +126,7 @@ func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthority
 		return
 	}
 	report.Status = ComparisonChanged
-	addApprovalBypassWitnesses(changes, root, base, head, oldPaths, newPaths)
+	work.addWitnesses(changes, root, base, head, oldPaths, newPaths)
 	slices.SortFunc(changes, func(a, b RequiredApprovalPathChange) int {
 		return cmp.Or(compareAuthorityFunctionIDs(a.Target, b.Target), compareAuthorityFunctionIDs(a.Approval, b.Approval))
 	})
@@ -128,59 +142,93 @@ func (report *RequiredApprovalPathComparison) addTarget(root, target AuthorityFu
 	})
 }
 
-func addApprovalBypassWitnesses(changes []RequiredApprovalPathChange, root AuthorityFunctionID, base, head sourceAuthorityGraph, oldPaths, newPaths callgraph.PathTree) {
-	// Group by capture and gate to reuse at most one extra path tree at a time.
+func (work *approvalBypassWork) addWitnesses(changes []RequiredApprovalPathChange, root AuthorityFunctionID, base, head sourceAuthorityGraph, oldPaths, newPaths callgraph.PathTree) {
+	// Assign the search budget in stable order and share one search per capture and gate.
 	slices.SortFunc(changes, func(a, b RequiredApprovalPathChange) int {
-		return cmp.Or(cmp.Compare(a.Kind, b.Kind), compareAuthorityFunctionIDs(a.Approval, b.Approval))
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind),
+			compareAuthorityFunctionIDs(a.Approval, b.Approval), compareAuthorityFunctionIDs(a.Target, b.Target))
 	})
-	baseKeys, headKeys := reachableFunctionKeys(base, oldPaths), reachableFunctionKeys(head, newPaths)
+	if work.baseKeys == nil {
+		work.baseKeys, work.headKeys = approvalWitnessKeys(base), approvalWitnessKeys(head)
+	}
 	for first := 0; first < len(changes); {
 		last := first + 1
 		kind, approval := changes[first].Kind, changes[first].Approval
 		for last < len(changes) && changes[last].Kind == kind && changes[last].Approval == approval {
 			last++
 		}
-		other, paths, keys := base, oldPaths, baseKeys
+		other, paths, keys := base, oldPaths, work.baseKeys
 		if kind == "removed" {
-			other, paths, keys = head, newPaths, headKeys
+			other, paths, keys = head, newPaths, work.headKeys
 		}
-		addGateBypasses(changes[first:last], root, approval, other, paths, keys)
+		work.addGateBypasses(changes[first:last], root, approval, other, paths, keys)
 		first = last
 	}
 }
 
-func reachableFunctionKeys(view sourceAuthorityGraph, paths callgraph.PathTree) map[AuthorityFunctionID]string {
-	keys := make(map[AuthorityFunctionID]string, len(paths))
-	for key := range paths {
-		keys[view.ids[key]] = key
+func approvalWitnessKeys(view sourceAuthorityGraph) map[AuthorityFunctionID]string {
+	keys := make(map[AuthorityFunctionID]string, len(view.ids))
+	for key, id := range view.ids {
+		keys[id] = key
 	}
 	return keys
 }
 
-func addGateBypasses(changes []RequiredApprovalPathChange, root, approval AuthorityFunctionID, view sourceAuthorityGraph, paths callgraph.PathTree, targets map[AuthorityFunctionID]string) {
+func (work *approvalBypassWork) addGateBypasses(changes []RequiredApprovalPathChange, root, approval AuthorityFunctionID, view sourceAuthorityGraph, paths callgraph.PathTree, keys map[AuthorityFunctionID]string) {
+	rootKey := view.roots[root]
 	gate := view.privileged[approval]
 	declared := view.approvals[gate]
-	computed := !declared
+	if !declared {
+		gate = ""
+	}
+	var targets map[string]struct{}
 	for i := range changes {
-		target := targets[changes[i].Target]
-		if !computed {
-			// A witness is useful only for a pair still reachable in this capture.
-			if _, reachable := paths[target]; !reachable {
-				continue
+		row := &changes[i]
+		target := keys[row.Target]
+		_, reachable := paths[target]
+		// A capture with no privileged declarations has no cached paths.
+		// Its ordinary source reachability can still yield a witness.
+		switch {
+		case rootKey == "" || target == "" || rootKey == gate || target == gate || (paths != nil && !reachable):
+			row.BypassStatus = approvalBypassNoPath
+		case reachable && (!declared || rootKey == target):
+			row.setBypass(view, paths, target, declared)
+		default:
+			row.BypassStatus = approvalBypassWorkLimitReached
+			if work.remaining > 0 {
+				if targets == nil {
+					targets = make(map[string]struct{})
+				}
+				targets[target] = struct{}{}
 			}
-			paths = view.paths(root, map[string]bool{gate: true})
-			computed = true
 		}
-		keys, length := paths.PathExcerpt(target, diagnostic.WitnessLimit)
-		if length == 0 {
+	}
+	if len(targets) == 0 {
+		return
+	}
+	found, complete := view.graph.BoundedPathsAvoiding(rootKey, gate, targets, &work.remaining)
+	for i := range changes {
+		row := &changes[i]
+		target := keys[row.Target]
+		if _, requested := targets[target]; !requested {
 			continue
 		}
-		witness := make([]AuthorityFunctionID, len(keys))
-		for index, key := range keys {
-			witness[index] = view.ids[key]
+		if _, reached := found[target]; reached {
+			row.setBypass(view, found, target, declared)
+		} else if complete {
+			row.BypassStatus = approvalBypassNoPath
 		}
-		changes[i].Bypass = &ApprovalBypassWitness{
-			ApprovalDeclared: declared, Witness: witness, WitnessLength: length, WitnessTruncated: len(keys) < length,
-		}
+	}
+}
+
+func (row *RequiredApprovalPathChange) setBypass(view sourceAuthorityGraph, paths callgraph.PathTree, target string, declared bool) {
+	keys, length := paths.PathExcerpt(target, diagnostic.WitnessLimit)
+	witness := make([]AuthorityFunctionID, len(keys))
+	for index, key := range keys {
+		witness[index] = view.ids[key]
+	}
+	row.BypassStatus = approvalBypassAvailable
+	row.Bypass = &ApprovalBypassWitness{
+		ApprovalDeclared: declared, Witness: witness, WitnessLength: length, WitnessTruncated: len(keys) < length,
 	}
 }

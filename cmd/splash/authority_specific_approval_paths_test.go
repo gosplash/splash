@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"gosplash.dev/splash/internal/compiler"
@@ -36,9 +37,9 @@ agent fn restock() needs DB.write { inventory_operator() shipping_reviewer() }
 	const operator = `{"path":"main.splash","module":"warehouse","name":"inventory_operator"}`
 	const reviewer = `{"path":"main.splash","module":"warehouse","name":"shipping_reviewer"}`
 	expected := `{"status":"changed","complete":true,"changes":[` +
-		`{"root":` + root + `,"target":` + target + `,"approval":` + operator + `,"kind":"removed",` +
+		`{"root":` + root + `,"target":` + target + `,"approval":` + operator + `,"kind":"removed","bypassStatus":"available",` +
 		`"bypass":{"approvalDeclared":true,"witness":[` + root + "," + reviewer + "," + target + `],"witnessLength":3,"witnessTruncated":false}},` +
-		`{"root":` + root + `,"target":` + target + `,"approval":` + reviewer + `,"kind":"added",` +
+		`{"root":` + root + `,"target":` + target + `,"approval":` + reviewer + `,"kind":"added","bypassStatus":"available",` +
 		`"bypass":{"approvalDeclared":true,"witness":[` + root + "," + operator + "," + target + `],"witnessLength":3,"witnessTruncated":false}}]}`
 	if string(wire.Comparison["requiredApprovalPaths"]) != expected {
 		t.Fatalf("incorrect gate-specific report: %s", raw)
@@ -135,6 +136,125 @@ agent fn restock() needs DB.write { confirm() reserve() }
 	if row.Kind != "removed" || row.Target.Name != "confirm" || row.Approval != row.Target ||
 		row.Bypass == nil || row.Bypass.ApprovalDeclared || row.Bypass.WitnessLength != 2 || row.Bypass.Witness[1] != row.Target {
 		t.Fatalf("reachable target lost its bypass evidence: %s", raw)
+	}
+}
+
+type testRequiredApprovalChanges struct {
+	Status   string
+	Complete bool
+	Changes  []struct {
+		Root, Target, Approval compiler.AuthorityFunctionID
+		Kind, BypassStatus     string
+		Bypass                 *compiler.ApprovalBypassWitness
+	}
+}
+
+func readRequiredApprovalChanges(t *testing.T, raw []byte) *testRequiredApprovalChanges {
+	t.Helper()
+	var report struct {
+		Comparison struct {
+			RequiredApprovalPaths *testRequiredApprovalChanges
+		}
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Comparison.RequiredApprovalPaths == nil {
+		t.Fatalf("missing required approval paths: %s", raw)
+	}
+	return report.Comparison.RequiredApprovalPaths
+}
+
+func TestAuthorityDiffKeepsBypassWhenCaptureHasNoPrivilegedDeclarations(t *testing.T) {
+	binary := buildSplashCLI(t)
+	writeCapture := func(marker string) string {
+		return writeSplashFile(t, t.TempDir(), "main.splash", "module warehouse\n"+
+			marker+"fn confirm() {}\nagent fn restock() { confirm() }\n")
+	}
+	_, raw := runTestAuthorityPaths(t, binary, writeCapture("approve "), writeCapture(""))
+	changes := readRequiredApprovalChanges(t, raw).Changes
+	if len(changes) != 1 {
+		t.Fatalf("expected the removed marker relationship: %s", raw)
+	}
+	row := changes[0]
+	if row.BypassStatus != "available" || row.Bypass == nil || row.Bypass.ApprovalDeclared ||
+		row.Bypass.WitnessLength != 2 || row.Bypass.Witness[1].Name != "confirm" {
+		t.Fatalf("expected reachable unmarked declaration: %s", raw)
+	}
+}
+
+func TestAuthorityDiffReportsNoBypassForStillDominatedTargetLosingGrant(t *testing.T) {
+	binary := buildSplashCLI(t)
+	writeCapture := func(grant string) string {
+		return writeSplashFile(t, t.TempDir(), "main.splash", fmt.Sprintf(`module warehouse
+fn reserve() %s {}
+approve fn confirm() needs DB.write { reserve() }
+agent fn restock() needs DB.write { confirm() }
+`, grant))
+	}
+	_, raw := runTestAuthorityPaths(t, binary, writeCapture("needs DB.write"), writeCapture(""))
+	changes := readRequiredApprovalChanges(t, raw).Changes
+	if len(changes) != 1 {
+		t.Fatalf("expected the removed relationship to reserve: %s", raw)
+	}
+	row := changes[0]
+	if row.Kind != "removed" || row.Target.Name != "reserve" || row.Approval.Name != "confirm" ||
+		row.BypassStatus != "no_path" || row.Bypass != nil {
+		t.Fatalf("expected no path around the retained approval: %s", raw)
+	}
+}
+
+func TestAuthorityDiffBoundsBypassWorkAcrossRoots(t *testing.T) {
+	binary := buildSplashCLI(t)
+	const gates = 144
+	writeCapture := func(bypass bool) string {
+		var source, rootCalls, bypassCalls strings.Builder
+		source.WriteString("module warehouse\n")
+		for i := range gates {
+			fmt.Fprintf(&source, "fn target_%03d() needs DB.write {}\napprove fn gate_%03d() needs DB.write { target_%03d() }\n", i, i, i)
+			fmt.Fprintf(&rootCalls, "gate_%03d() ", i)
+			if bypass {
+				fmt.Fprintf(&bypassCalls, "target_%03d() ", i)
+			}
+		}
+		fmt.Fprintf(&source, "approve fn zz_bypass() needs DB.write { %s }\n", bypassCalls.String())
+		for i := range 2 {
+			fmt.Fprintf(&source, "agent fn root_%d() needs DB.write { %s zz_bypass() }\n", i, rootCalls.String())
+		}
+		return writeSplashFile(t, t.TempDir(), "main.splash", source.String())
+	}
+	base, head := writeCapture(false), writeCapture(true)
+	_, raw := runTestAuthorityPaths(t, binary, base, head)
+	paths := readRequiredApprovalChanges(t, raw)
+	if paths.Status != "changed" || !paths.Complete || len(paths.Changes) != 2*gates {
+		t.Fatalf("expected %d exact required approval removals", 2*gates)
+	}
+	var exhausted int
+	for i, row := range paths.Changes {
+		if row.Root.Name != fmt.Sprintf("root_%d", i/gates) || row.Target.Name != fmt.Sprintf("target_%03d", i%gates) ||
+			row.Approval.Name != fmt.Sprintf("gate_%03d", i%gates) || row.Kind != "removed" {
+			t.Fatalf("unexpected semantic change at row %d: %+v", i, row)
+		}
+		switch row.BypassStatus {
+		case "available":
+			if exhausted != 0 || row.Bypass == nil || len(row.Bypass.Witness) != 3 ||
+				row.Bypass.Witness[1].Name != "zz_bypass" || row.Bypass.Witness[2] != row.Target {
+				t.Fatalf("unexpected witness at row %d: %+v", i, row)
+			}
+		case "work_limit":
+			if i < gates || row.Bypass != nil {
+				t.Fatalf("unexpected budget exhaustion at row %d: %+v", i, row)
+			}
+			exhausted++
+		default:
+			t.Fatalf("unexpected status at row %d: %+v", i, row)
+		}
+	}
+	if exhausted == 0 {
+		t.Fatal("second root did not share the work budget")
+	}
+	if _, repeated := runTestAuthorityPaths(t, binary, base, head); !bytes.Equal(raw, repeated) {
+		t.Fatal("evidence report varied between runs")
 	}
 }
 
