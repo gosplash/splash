@@ -455,10 +455,6 @@ func parseEffectListArg(expr ast.Expr) (effects.EffectSet, []diagnostic.Diagnost
 	return set, diags
 }
 
-// checkSandbox enforces @sandbox allow/deny constraints on annotated functions.
-// For each @sandbox function, it checks that every transitively reachable function's
-// effects satisfy the allow/deny lists. Agent is excluded from constraint checking
-// since it is a structural meta-effect, not a runtime capability.
 // SandboxPolicy holds the effect constraints on a sandboxed declaration.
 type SandboxPolicy struct {
 	Allow    effects.EffectSet
@@ -499,6 +495,8 @@ func FunctionSandbox(fn *ast.FunctionDecl) (*SandboxPolicy, []diagnostic.Diagnos
 	return &SandboxPolicy{Allow: allowSet, Deny: denySet, HasAllow: hasAllow}, diags
 }
 
+// checkSandbox enforces allow and deny constraints over each annotated function's
+// reachable declarations. The check considers capability effects and excludes Agent.
 func (c *Checker) checkSandbox(file *ast.File, g *callgraph.Graph, sandboxEffects func() effects.EffectSet) []diagnostic.Diagnostic {
 	var diags []diagnostic.Diagnostic
 
