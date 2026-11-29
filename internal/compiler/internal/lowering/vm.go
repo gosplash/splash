@@ -68,7 +68,11 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 				records[d] = ir.RecordBase + ir.Kind(len(program.Records))
 				program.Records = append(program.Records, record)
 			case *ast.FunctionDecl:
-				if len(d.TypeParams) != 0 || len(d.Effects) != 0 || len(d.Annotations) != 0 || d.IsAsync || d.Body == nil {
+				// Source verification has already checked sandbox constraints on
+				// this capture. Admission still excludes declared effects and
+				// operations that would require runtime authorization.
+				staticSandbox := len(d.Annotations) == 1 && d.Annotations[0].Kind == ast.AnnotSandbox && len(d.Annotations[0].Args) != 0
+				if len(d.TypeParams) != 0 || len(d.Effects) != 0 || (len(d.Annotations) != 0 && !staticSandbox) || d.IsAsync || d.Body == nil {
 					return ir.Program{}, unsupported(d.Pos(), "VM supports ordinary, non-generic functions with bodies")
 				}
 				targets[d] = len(declarations)
