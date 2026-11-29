@@ -78,6 +78,40 @@ fn reserve() needs DB.write {}
 	}
 }
 
+func TestAuthorityDiffExcludesApprovedTarget(t *testing.T) {
+	binary := buildSplashCLI(t)
+	writeCapture := func(prefix string) string {
+		return writeSplashFile(t, t.TempDir(), "main.splash", `module warehouse
+`+prefix+`fn reserve() needs DB.write {}
+agent fn restock() needs DB.write { reserve() }
+`)
+	}
+	base, head := writeCapture(""), writeCapture("approve ")
+	report, raw := runTestAuthorityPaths(t, binary, base, head)
+	if report.Comparison.PrivilegedReachability.Status != "unchanged" {
+		t.Fatalf("ordinary target membership changed: %s", raw)
+	}
+	root := compiler.AuthorityFunctionID{Path: "main.splash", Module: "warehouse", Name: "restock"}
+	target := compiler.AuthorityFunctionID{Path: "main.splash", Module: "warehouse", Name: "reserve"}
+	want := []testAuthorityPath{{Root: root, Target: target, Kind: "removed", WitnessLength: 2, Witness: []compiler.AuthorityFunctionID{root, target}}}
+	got := report.Comparison.GateFreeReachability
+	if got == nil || !got.Complete || got.Status != "changed" || !reflect.DeepEqual(got.Changes, want) {
+		t.Fatalf("approved target was counted as gate-free: %s", raw)
+	}
+
+	_, raw = runTestAuthorityPaths(t, binary, head, head)
+	var identical struct {
+		Comparison map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &identical); err != nil {
+		t.Fatal(err)
+	}
+	const golden = `{"status":"unchanged","complete":true,"changes":[]}`
+	if string(identical.Comparison["gateFreeReachability"]) != golden {
+		t.Fatalf("empty gate-free wire format changed: %s", raw)
+	}
+}
+
 func TestAuthorityDiffFindsGateFreePathWhenGatedPathIsShorter(t *testing.T) {
 	binary := buildSplashCLI(t)
 	writeCapture := func(body string) string {
