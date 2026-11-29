@@ -1,6 +1,8 @@
 package compiler
 
 import (
+	"slices"
+
 	"gosplash.dev/splash/internal/ast"
 	"gosplash.dev/splash/internal/callgraph"
 	"gosplash.dev/splash/internal/diagnostic"
@@ -40,21 +42,21 @@ type sourceAuthorityGraph struct {
 	ids        map[string]AuthorityFunctionID
 	roots      map[AuthorityFunctionID]string
 	privileged map[AuthorityFunctionID]string
-	approvals  map[AuthorityFunctionID]bool
+	approvals  map[string]bool
 }
 
 func (a *analysis) authorityGraph(facts map[AuthorityFunctionID]authorityFunctionFacts) sourceAuthorityGraph {
 	view := sourceAuthorityGraph{
 		graph: a.graph, ids: make(map[string]AuthorityFunctionID, len(facts)),
 		roots: make(map[AuthorityFunctionID]string), privileged: make(map[AuthorityFunctionID]string),
-		approvals: make(map[AuthorityFunctionID]bool),
+		approvals: make(map[string]bool),
 	}
 	for id, fact := range facts {
 		key := a.graph.FunctionKey(fact.effects.Function)
 		view.ids[key] = id
 		approval := a.graph.Node(key).HasAnnotation(ast.AnnotApprove)
 		if approval {
-			view.approvals[id] = true
+			view.approvals[key] = true
 		}
 		if approval || fact.declared()&^effects.Agent != effects.None {
 			view.privileged[id] = key
@@ -87,10 +89,22 @@ func (view sourceAuthorityGraph) appendUnmatched(changes []PrivilegedReachabilit
 	return changes
 }
 
-func (view sourceAuthorityGraph) paths(root AuthorityFunctionID) callgraph.PathTree {
+func (comparison *PrivilegedReachabilityComparison) addRoot(base, head sourceAuthorityGraph, root AuthorityFunctionID, oldPaths, newPaths callgraph.PathTree) {
+	start := len(comparison.Changes)
+	comparison.Changes = base.appendUnmatched(comparison.Changes, head, root, oldPaths, newPaths, "removed")
+	comparison.Changes = head.appendUnmatched(comparison.Changes, base, root, newPaths, oldPaths, "added")
+	slices.SortFunc(comparison.Changes[start:], func(a, b PrivilegedReachabilityChange) int {
+		return compareAuthorityFunctionIDs(a.Target, b.Target)
+	})
+	if len(comparison.Changes) > start {
+		comparison.Status = ComparisonChanged
+	}
+}
+
+func (view sourceAuthorityGraph) paths(root AuthorityFunctionID, excluded map[string]bool) callgraph.PathTree {
 	key := view.roots[root]
 	if key == "" || len(view.privileged) == 0 {
 		return nil
 	}
-	return view.graph.ShortestPaths([]string{key})
+	return view.graph.ShortestPathsAvoiding([]string{key}, excluded)
 }

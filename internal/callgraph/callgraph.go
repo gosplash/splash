@@ -197,10 +197,19 @@ type PathTree map[string]pathLink
 
 // ShortestPaths builds a breadth-first tree rooted at the supplied functions.
 func (g *Graph) ShortestPaths(roots []string) PathTree {
+	return g.ShortestPathsAvoiding(roots, nil)
+}
+
+// ShortestPathsAvoiding builds the same tree without visiting excluded nodes.
+func (g *Graph) ShortestPathsAvoiding(roots []string, excluded map[string]bool) PathTree {
 	tree := make(PathTree)
-	queue := append([]string(nil), roots...)
+	queue := make([]string, 0, len(roots))
 	for _, root := range roots {
+		if excluded[root] {
+			continue
+		}
 		tree[root] = pathLink{root: root, length: 1}
+		queue = append(queue, root)
 	}
 	for head := 0; head < len(queue); head++ {
 		cur := queue[head]
@@ -210,7 +219,7 @@ func (g *Graph) ShortestPaths(roots []string) PathTree {
 		}
 		link := tree[cur]
 		for _, callee := range node.Callees() {
-			if _, seen := tree[callee]; !seen {
+			if _, seen := tree[callee]; !seen && !excluded[callee] {
 				tree[callee] = pathLink{parent: cur, root: link.root, length: link.length + 1}
 				queue = append(queue, callee)
 			}

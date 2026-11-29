@@ -38,6 +38,11 @@ type testAuthorityPathsReport struct {
 			Complete bool
 			Changes  []testAuthorityPath
 		}
+		GateFreeReachability *struct {
+			Status   string
+			Complete bool
+			Changes  []testAuthorityPath
+		}
 		ApprovalDeclarations *struct {
 			Status  string
 			Changes []testAuthorityGate
