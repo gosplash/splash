@@ -1,8 +1,6 @@
 package compiler
 
 import (
-	"slices"
-
 	"gosplash.dev/splash/internal/ast"
 	"gosplash.dev/splash/internal/callgraph"
 	"gosplash.dev/splash/internal/diagnostic"
@@ -68,41 +66,6 @@ func (a *analysis) authorityGraph(facts map[AuthorityFunctionID]authorityFunctio
 	return view
 }
 
-func compareSourceAuthority(base, head sourceAuthorityGraph, ordered []AuthorityFunctionID) (*PrivilegedReachabilityComparison, *ApprovalDeclarationsComparison) {
-	// Verification requires source coverage for all agent roots and their
-	// resolved closures. Approval host behavior is a separate evidence scope.
-	reachable := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
-	approvals := &ApprovalDeclarationsComparison{Status: ComparisonUnchanged, Changes: []ApprovalDeclarationChange{}}
-	for _, id := range ordered {
-		before, after := base.approvals[id], head.approvals[id]
-		if before != after {
-			approvals.Status = ComparisonChanged
-			approvals.Changes = append(approvals.Changes, ApprovalDeclarationChange{Function: id, Before: before, After: after})
-		}
-	}
-	if len(base.privileged) == 0 && len(head.privileged) == 0 {
-		return reachable, approvals
-	}
-	for _, root := range ordered {
-		if base.roots[root] == "" && head.roots[root] == "" {
-			continue
-		}
-		// Keep one pair of path trees at a time. Construct path excerpts only
-		// for changes, so the full root by target relation is never retained.
-		before, after := base.paths(root), head.paths(root)
-		start := len(reachable.Changes)
-		reachable.Changes = base.appendUnmatched(reachable.Changes, head, root, before, after, "removed")
-		reachable.Changes = head.appendUnmatched(reachable.Changes, base, root, after, before, "added")
-		slices.SortFunc(reachable.Changes[start:], func(a, b PrivilegedReachabilityChange) int {
-			return compareAuthorityFunctionIDs(a.Target, b.Target)
-		})
-	}
-	if len(reachable.Changes) != 0 {
-		reachable.Status = ComparisonChanged
-	}
-	return reachable, approvals
-}
-
 func (view sourceAuthorityGraph) appendUnmatched(changes []PrivilegedReachabilityChange, other sourceAuthorityGraph, root AuthorityFunctionID, paths, otherPaths callgraph.PathTree, kind string) []PrivilegedReachabilityChange {
 	for key := range paths {
 		target := view.ids[key]
@@ -112,7 +75,11 @@ func (view sourceAuthorityGraph) appendUnmatched(changes []PrivilegedReachabilit
 		if _, found := otherPaths[other.privileged[target]]; found {
 			continue
 		}
-		witness, length := view.excerpt(paths, key)
+		keys, length := paths.PathExcerpt(key, diagnostic.WitnessLimit)
+		witness := make([]AuthorityFunctionID, len(keys))
+		for i, key := range keys {
+			witness[i] = view.ids[key]
+		}
 		changes = append(changes, PrivilegedReachabilityChange{
 			Root: root, Target: target, Kind: kind, Witness: witness, WitnessLength: length, WitnessTruncated: len(witness) < length,
 		})
@@ -126,13 +93,4 @@ func (view sourceAuthorityGraph) paths(root AuthorityFunctionID) callgraph.PathT
 		return nil
 	}
 	return view.graph.ShortestPaths([]string{key})
-}
-
-func (view sourceAuthorityGraph) excerpt(tree callgraph.PathTree, target string) ([]AuthorityFunctionID, int) {
-	keys, length := tree.PathExcerpt(target, diagnostic.WitnessLimit)
-	path := make([]AuthorityFunctionID, len(keys))
-	for i, key := range keys {
-		path[i] = view.ids[key]
-	}
-	return path, length
 }

@@ -125,6 +125,17 @@ agent fn restock() { confirm() }
 		c.PrivilegedReachability.Changes[0].Kind != "removed" {
 		t.Fatalf("expected the now ordinary callee to leave privileged reachability: %s", raw)
 	}
+	var wire struct {
+		Comparison map[string]json.RawMessage
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	const gateGolden = `{"status":"changed","changes":[{"function":{"path":"main.splash","module":"warehouse","name":"confirm"},"before":true,"after":false}]}`
+	const pathGolden = `{"status":"changed","complete":true,"changes":[{"root":{"path":"main.splash","module":"warehouse","name":"restock"},"target":{"path":"main.splash","module":"warehouse","name":"confirm"},"kind":"removed","witness":[{"path":"main.splash","module":"warehouse","name":"restock"},{"path":"main.splash","module":"warehouse","name":"confirm"}],"witnessLength":2,"witnessTruncated":false}]}`
+	if string(wire.Comparison["approvalDeclarations"]) != gateGolden || string(wire.Comparison["privilegedReachability"]) != pathGolden {
+		t.Fatalf("semantic authority wire format changed: %s", raw)
+	}
 }
 
 func TestAuthorityDiffBoundsPrivilegedReachabilityWitness(t *testing.T) {
@@ -155,4 +166,31 @@ func TestAuthorityDiffBoundsPrivilegedReachabilityWitness(t *testing.T) {
 		return
 	}
 	t.Fatalf("missing reachable commit declaration: %s", raw)
+}
+
+func TestSemanticAuthorityDiffWithholdsReachabilityForIndeterminateCapture(t *testing.T) {
+	binary := buildSplashCLI(t)
+	base := writeSplashFile(t, t.TempDir(), "main.splash", "module warehouse\nagent fn restock() -> Int { return 1 }\n")
+	head := writeSplashFile(t, t.TempDir(), "main.splash", "module warehouse\nagent fn restock(f: fn() -> Int) -> Int { return f() }\n")
+	raw, err := exec.Command(binary, "authority", "diff", base, head, "--json", "--semantic").Output()
+	var report testAuthorityPathsReport
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || json.Unmarshal(raw, &report) != nil ||
+		report.SchemaVersion != 2 || report.Base.Verdict != "verified" || report.Head.Verdict != "indeterminate" || report.Comparison != nil {
+		t.Fatalf("indeterminate input yielded semantic evidence: %v, %s", err, raw)
+	}
+}
+
+func TestAuthorityDiffIgnoresReroutesWithTheSamePrivilegedMembership(t *testing.T) {
+	binary := buildSplashCLI(t)
+	const prefix = `module warehouse
+fn commit() needs DB.write {}
+fn report() needs DB.write { commit() }
+agent fn restock() needs DB.write `
+	base := writeSplashFile(t, t.TempDir(), "main.splash", prefix+"{ report() commit() }\n")
+	head := writeSplashFile(t, t.TempDir(), "main.splash", prefix+"{ report() }\n")
+	report, raw := runTestAuthorityPaths(t, binary, base, head)
+	reach := report.Comparison.PrivilegedReachability
+	if reach == nil || reach.Status != "unchanged" || !reach.Complete || len(reach.Changes) != 0 {
+		t.Fatalf("shorter path changed membership: %s", raw)
+	}
 }
