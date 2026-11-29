@@ -115,7 +115,7 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 	for id, owned := range declarations {
 		fn := owned.decl
 		builder := functionBuilder{
-			module: owned.module, targets: targets, records: records, functions: program.Functions,
+			module: owned.module, targets: targets, records: records, recordSchemas: program.Records, functions: program.Functions,
 			fn: &program.Functions[id], slots: make(map[typechecker.LocalBinding]int),
 		}
 		for i := range fn.Params {
@@ -143,7 +143,7 @@ func recordFor(module *typechecker.TypedFile, decl *ast.TypeDecl, records map[*a
 	seen := make(map[string]bool, len(decl.Fields))
 	for _, field := range decl.Fields {
 		kind := annotationKind(module, field.Type, records)
-		fieldKind := ir.IsPrimitiveValue(kind) || kind >= ir.RecordBase && ir.ListElement(kind) == 0
+		fieldKind := ir.IsPrimitiveValue(kind) || kind >= ir.RecordBase
 		if !fieldKind || field.Default != nil || len(field.Annotations) != 0 {
 			return ir.Record{}, unsupported(field.Pos(), "VM requires supported record field types without defaults or annotations")
 		}
@@ -223,14 +223,15 @@ func valueKind(typ types.Type, records map[*ast.TypeDecl]ir.Kind) ir.Kind {
 }
 
 type functionBuilder struct {
-	module    *typechecker.TypedFile
-	records   map[*ast.TypeDecl]ir.Kind
-	targets   map[*ast.FunctionDecl]int
-	functions []ir.Function
-	fn        *ir.Function
-	slots     map[typechecker.LocalBinding]int
-	current   int
-	nextValue int
+	module        *typechecker.TypedFile
+	records       map[*ast.TypeDecl]ir.Kind
+	recordSchemas []ir.Record
+	targets       map[*ast.FunctionDecl]int
+	functions     []ir.Function
+	fn            *ir.Function
+	slots         map[typechecker.LocalBinding]int
+	current       int
+	nextValue     int
 }
 
 func (b *functionBuilder) addBlock() int {
@@ -661,15 +662,21 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 		if ir.OptionalPayload(value.kind) != 0 {
 			return -1, unsupported(field.Pos, "VM does not support optional record field values")
 		}
-		if ir.ListElement(value.kind) != 0 {
-			return -1, unsupported(field.Pos, "VM does not support list record field values")
-		}
 		values[field.Name] = value
 	}
-	for _, field := range declaration.Fields {
+	schema, _ := ir.RecordFor(b.recordSchemas, op.Type)
+	for index, field := range declaration.Fields {
 		value, ok := values[field.Name]
 		if !ok {
 			return -1, unsupported(expr.Pos(), fmt.Sprintf("missing initializer for record field %q", field.Name))
+		}
+		expected := schema.Fields[index]
+		if (ir.ListElement(expected) != 0 || ir.ListElement(value.kind) != 0) && value.kind != expected {
+			declared := field.Type.String()
+			if annotation, ok := field.Type.(*ast.NamedTypeExpr); ok && len(annotation.TypeArgs) == 1 {
+				declared += "<" + annotation.TypeArgs[0].String() + ">"
+			}
+			return -1, unsupported(value.source, fmt.Sprintf("record field %q requires %s", field.Name, declared))
 		}
 		op.Args = append(op.Args, b.use(value))
 	}

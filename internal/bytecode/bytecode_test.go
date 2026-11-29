@@ -150,6 +150,36 @@ func TestValidateChecksRecordOperands(t *testing.T) {
 	}
 }
 
+func TestValidateRecordListFieldKinds(t *testing.T) {
+	container, element, distinct := ir.RecordBase, ir.RecordBase+1, ir.RecordBase+2
+	list := ir.ListKind(element)
+	for _, test := range []struct {
+		name               string
+		declared, supplied ir.Kind
+		want               string
+	}{
+		{"valid nominal list field", list, list, ""},
+		{"self reference through list", ir.ListKind(container), ir.ListKind(container), ""},
+		{"missing nominal element", ir.ListKind(ir.RecordBase + 3), list, "invalid value type"},
+		{"different same-shaped nominal list", list, ir.ListKind(distinct), "incorrect operand types"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			program := Program{
+				Entry:   -1,
+				Records: []ir.Record{{Fields: []ir.Kind{test.declared}}, {Fields: []ir.Kind{ir.Int}}, {Fields: []ir.Kind{ir.Int}}},
+				Functions: []Function{{Result: ir.Int, Code: []Instruction{
+					{Op: MakeList, Kind: test.supplied}, {Op: MakeRecord, Kind: container},
+					{Op: GetField, Kind: container}, {Op: ListLength, Kind: test.declared}, {Op: Return},
+				}}},
+			}
+			err := Validate(program)
+			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Fatalf("Validate returned %v; want %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestValidateNestedRecordSchemas(t *testing.T) {
 	parent, child := ir.RecordBase, ir.RecordBase+1
 	for _, test := range []struct {

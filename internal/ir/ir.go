@@ -142,7 +142,7 @@ func IsValue(records []Record, kind Kind) bool {
 }
 
 // ValidateRecordSchemas checks field kinds and rejects required field cycles.
-// Nested record values are finite, and repeated field types may share a schema.
+// A list may be empty, so its element kind introduces no required edge.
 func ValidateRecordSchemas(records []Record) error {
 	const (
 		visiting = 1
@@ -168,7 +168,7 @@ func ValidateRecordSchemas(records []Record) error {
 			field := top.nextField
 			top.nextField++
 			kind := fields[field]
-			if IsPrimitiveValue(kind) {
+			if IsPrimitiveValue(kind) || ListElement(kind) != 0 && IsValue(records, kind) {
 				continue
 			}
 			if _, ok := RecordFor(records, kind); !ok {
