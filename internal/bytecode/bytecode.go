@@ -167,12 +167,8 @@ func Validate(program Program) error {
 			return &ValidationError{Source: entry.Source, Detail: "entry function must take no parameters and return Void"}
 		}
 	}
-	for index, record := range program.Records {
-		for field, kind := range record.Fields {
-			if !ir.IsPrimitiveValue(kind) {
-				return &ValidationError{Detail: fmt.Sprintf("record %d field %d requires a primitive value type", index, field)}
-			}
-		}
+	if err := ir.ValidateRecordSchemas(program.Records); err != nil {
+		return &ValidationError{Detail: err.Error()}
 	}
 	for _, fn := range program.Functions {
 		if err := validateFunctionEncoding(fn, program); err != nil {

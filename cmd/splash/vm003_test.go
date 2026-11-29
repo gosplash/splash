@@ -247,7 +247,6 @@ func TestVM003RejectsUnsupportedRecordFieldsBeforeOutput(t *testing.T) {
 		{name: "optional", field: "value: Int?"},
 		{name: "default", field: "value: Int = 4"},
 		{name: "annotated", field: "@sensitive value: Int"},
-		{name: "nested", field: "value: Inner"},
 		{name: "unexpected type arguments", field: "value: Int<Bool>"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

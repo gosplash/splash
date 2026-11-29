@@ -658,9 +658,22 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 		}
 	case *ast.StructLiteral:
 		result = types.Unknown
+		var recordFieldTypes map[string]types.Type
 		if nt, ok := tc.resolveTypeName(e.TypeName, e.Pos(), true).(*types.NamedType); ok && nt.Declaration != nil {
 			result = nt
+			owner := tc.recordOwners[nt.Declaration]
 			for _, field := range nt.Declaration.Fields {
+				// Use checked declaration identity for plain record fields.
+				// Generic type applications do not have instantiated field types yet.
+				fieldType, isRecord := owner.Types[field.Type].(*types.NamedType)
+				annotation, isNamed := field.Type.(*ast.NamedTypeExpr)
+				if isRecord && fieldType.Declaration != nil && len(fieldType.Declaration.TypeParams) == 0 &&
+					isNamed && len(annotation.TypeArgs) == 0 {
+					if recordFieldTypes == nil {
+						recordFieldTypes = make(map[string]types.Type)
+					}
+					recordFieldTypes[field.Name] = fieldType
+				}
 				if field.Default != nil && !literalDefault(field.Default) {
 					supplied := slices.ContainsFunc(e.Fields, func(value ast.StructField) bool {
 						return value.Name == field.Name
@@ -674,7 +687,10 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 			tc.markEffectGap(e.Pos(), "record constructor was not resolved")
 		}
 		for _, f := range e.Fields {
-			tc.checkExpr(f.Value, env, typed, typeParamEnv)
+			actual := tc.checkExpr(f.Value, env, typed, typeParamEnv)
+			if expected := recordFieldTypes[f.Name]; expected != nil && actual != nil && actual != types.Unknown && !actual.IsAssignableTo(expected) {
+				tc.typeMismatch(f.Value.Pos(), expected, actual, "cannot use %s as record field of type %s")
+			}
 		}
 	default:
 		tc.markEffectGap(expr.Pos(), "unsupported expression")
