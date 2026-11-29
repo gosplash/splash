@@ -50,7 +50,9 @@ type approvalSuccessorPair struct {
 }
 
 type approvalChangeSpan struct {
-	start, end int
+	start, end       int
+	evidenceCost     int
+	evidenceComplete bool
 }
 
 type approvalPathWork struct {
@@ -164,11 +166,20 @@ func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthority
 	entry := approvalSuccessorPair{base: work.baseEntries[base.roots[root]], head: work.headEntries[head.roots[root]]}
 	reusable := entry.base != "" && entry.head != ""
 	start := len(report.Changes)
-	if span, found := work.changesBySuccessorPair[entry]; reusable && found {
+	span, found := work.changesBySuccessorPair[entry]
+	reuseEvidence := found && span.evidenceComplete && span.evidenceCost <= work.bypass.remaining
+	if found {
 		for _, row := range report.Changes[span.start:span.end] {
 			row.Root = root
-			row.BypassStatus = ""
-			row.Bypass = nil
+			if !reuseEvidence {
+				row.BypassStatus = ""
+				row.Bypass = nil
+			} else if row.Bypass != nil {
+				witness := *row.Bypass
+				witness.Witness = slices.Clone(witness.Witness)
+				witness.Witness[0] = root
+				row.Bypass = &witness
+			}
 			report.Changes = append(report.Changes, row)
 		}
 	} else {
@@ -182,19 +193,31 @@ func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthority
 		for target, next := range after {
 			report.addTarget(root, target, &sets, nil, next)
 		}
-		if reusable {
-			work.changesBySuccessorPair[entry] = approvalChangeSpan{start: start, end: len(report.Changes)}
-		}
 	}
 	changes := report.Changes[start:]
-	if len(changes) == 0 {
+	if reuseEvidence {
+		// The rooted searches differ only in the first node. Charge the same
+		// work as a fresh search to preserve partial evidence at the limit.
+		work.bypass.remaining -= span.evidenceCost
 		return
 	}
-	report.Status = ComparisonChanged
-	work.bypass.addWitnesses(changes, root, base, head, oldPaths, newPaths)
-	slices.SortFunc(changes, func(a, b RequiredApprovalPathChange) int {
-		return cmp.Or(compareAuthorityFunctionIDs(a.Target, b.Target), compareAuthorityFunctionIDs(a.Approval, b.Approval))
-	})
+	remaining := work.bypass.remaining
+	if len(changes) != 0 {
+		report.Status = ComparisonChanged
+		work.bypass.addWitnesses(changes, root, base, head, oldPaths, newPaths)
+		slices.SortFunc(changes, func(a, b RequiredApprovalPathChange) int {
+			return cmp.Or(compareAuthorityFunctionIDs(a.Target, b.Target), compareAuthorityFunctionIDs(a.Approval, b.Approval))
+		})
+	}
+	if reusable && !found {
+		work.changesBySuccessorPair[entry] = approvalChangeSpan{
+			start: start, end: len(report.Changes),
+			evidenceCost: remaining - work.bypass.remaining,
+			evidenceComplete: !slices.ContainsFunc(changes, func(row RequiredApprovalPathChange) bool {
+				return row.BypassStatus == approvalBypassWorkLimitReached
+			}),
+		}
+	}
 }
 
 func (report *RequiredApprovalPathComparison) addTarget(root, target AuthorityFunctionID, sets *approvalSets, before, after *approvalSetNode) {
