@@ -40,6 +40,41 @@ func TestValidateListOperations(t *testing.T) {
 	}
 }
 
+func TestValidateRecordListFieldKinds(t *testing.T) {
+	container, element, distinct := RecordBase, RecordBase+1, RecordBase+2
+	list := ListKind(element)
+	for _, test := range []struct {
+		name               string
+		declared, supplied Kind
+		want               string
+	}{
+		{"valid nominal list field", list, list, ""},
+		{"self reference through list", ListKind(container), ListKind(container), ""},
+		{"malformed optional element", listTag | IntOptional, list, "invalid value type"},
+		{"missing nominal element", ListKind(RecordBase + 3), list, "invalid value type"},
+		{"different same-shaped nominal list", list, ListKind(distinct), "declared field types"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			program := Program{
+				Records: []Record{{Fields: []Kind{test.declared}}, {Fields: []Kind{Int}}, {Fields: []Kind{Int}}},
+				Functions: []Function{{Result: Void, Blocks: []Block{{
+					Ops: []Instruction{
+						{Op: MakeList, Type: test.supplied, Dest: 0},
+						{Op: MakeRecord, Type: container, Dest: 1, Args: []int{0}},
+						{Op: GetField, Type: test.declared, Dest: 2, Args: []int{1}},
+						{Op: ListLength, Type: Int, Dest: 3, Args: []int{2}},
+					},
+					End: Terminator{Op: Return, Value: -1},
+				}}}},
+			}
+			err := Validate(program)
+			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Fatalf("Validate returned %v; want %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestValidateNestedRecordSchemas(t *testing.T) {
 	first, second, third := RecordBase, RecordBase+1, RecordBase+2
 	for _, test := range []struct {

@@ -59,6 +59,48 @@ func TestImmutableListsRequireExactRuntimeAndType(t *testing.T) {
 	requireError(t, err, InvalidInvocation, 0, 0, token.Position{})
 }
 
+func TestRecordListFieldsShareImmutableHandles(t *testing.T) {
+	list, record := ir.ListKind(ir.Int), ir.RecordBase
+	program := bytecode.Program{
+		Entry:   -1,
+		Records: []ir.Record{{Fields: []ir.Kind{list, list}}},
+		Functions: []bytecode.Function{
+			{Result: list, Code: []bytecode.Instruction{
+				{Op: bytecode.Const, Kind: ir.Int, Int: 7}, {Op: bytecode.Const, Kind: ir.Int, Int: 9},
+				{Op: bytecode.MakeList, Kind: list, Index: 2}, {Op: bytecode.Return},
+			}},
+			{Params: []ir.Kind{list}, Locals: []ir.Kind{list}, Result: record, Code: []bytecode.Instruction{
+				{Op: bytecode.Load}, {Op: bytecode.Load}, {Op: bytecode.MakeRecord, Kind: record}, {Op: bytecode.Return},
+			}},
+			{Params: []ir.Kind{record}, Locals: []ir.Kind{record}, Result: list, Code: []bytecode.Instruction{
+				{Op: bytecode.Load}, {Op: bytecode.GetField, Kind: record, Index: 0}, {Op: bytecode.Return},
+			}},
+			{Params: []ir.Kind{record}, Locals: []ir.Kind{record}, Result: list, Code: []bytecode.Instruction{
+				{Op: bytecode.Load}, {Op: bytecode.GetField, Kind: record, Index: 1}, {Op: bytecode.Return},
+			}},
+		},
+	}
+	slots := uint64(3)
+	limits := Limits{Instructions: 10, Frames: 1, AggregateSlots: &slots}
+	runtime, err := New(program, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := runtime.Invoke(0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	container, err := runtime.Invoke(1, []Value{items})
+	if err != nil {
+		t.Fatalf("record construction should spend only its three slots: %v", err)
+	}
+	for _, getter := range []int{2, 3} {
+		if projected, err := runtime.Invoke(getter, []Value{container}); err != nil || projected != items {
+			t.Fatalf("field projection returned %v, %v; want the original immutable list handle", projected, err)
+		}
+	}
+}
+
 func BenchmarkImmutableListValues(b *testing.B) {
 	for _, size := range []int{1, 32, 512, ir.MaxListElements} {
 		b.Run(fmt.Sprint(size), func(b *testing.B) {
