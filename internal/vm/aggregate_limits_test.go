@@ -67,7 +67,7 @@ func TestAggregateSlotBudgetIsCumulativeAcrossFrames(t *testing.T) {
 	}
 }
 
-func TestEmptyAggregateChargesOneSlotAndRuntimeCopiesBudget(t *testing.T) {
+func TestEmptyAggregateChargesOneSlotAndRuntimeSnapshotsBudget(t *testing.T) {
 	recordKind, listKind := ir.RecordBase, ir.ListKind(ir.Bool)
 	recordSite := token.Position{File: "invoice.splash", Line: 3, Column: 10}
 	listSite := token.Position{File: "items.splash", Line: 3, Column: 10}
@@ -79,6 +79,14 @@ func TestEmptyAggregateChargesOneSlotAndRuntimeCopiesBudget(t *testing.T) {
 			{Result: listKind, Code: []bytecode.Instruction{{Op: bytecode.MakeList, Kind: listKind, Source: listSite}, {Op: bytecode.Return}}},
 		},
 	}
+	defaultRuntime, err := New(program, nil, Limits{Instructions: 2, Frames: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaultRuntime.maxAggregateSlots != 1_000_000 {
+		t.Fatalf("default aggregate budget is %d slots, want 1000000", defaultRuntime.maxAggregateSlots)
+	}
+
 	slots := uint64(1)
 	limits := Limits{Instructions: 2, Frames: 1, AggregateSlots: &slots}
 	allowed, err := New(program, nil, limits)
@@ -100,4 +108,46 @@ func TestEmptyAggregateChargesOneSlotAndRuntimeCopiesBudget(t *testing.T) {
 	slots = 1_000_000
 	_, err = denied.Invoke(0, nil)
 	requireError(t, err, AggregateSlotLimit, 1, 1, recordSite)
+}
+
+func TestAggregateSlotBudgetRetainsChargesForSharedNestedRecords(t *testing.T) {
+	leafKind, pairKind := ir.RecordBase, ir.RecordBase+1
+	pairSite := token.Position{File: "pairs.splash", Line: 5, Column: 12}
+	program := bytecode.Program{
+		Entry: -1,
+		Records: []ir.Record{
+			{Fields: []ir.Kind{ir.Int}},
+			{Fields: []ir.Kind{leafKind, leafKind}},
+		},
+		Functions: []bytecode.Function{
+			{Result: pairKind, Locals: []ir.Kind{leafKind}, Code: []bytecode.Instruction{
+				{Op: bytecode.Call, Index: 1}, {Op: bytecode.Store, Index: 0},
+				{Op: bytecode.Load, Index: 0}, {Op: bytecode.Load, Index: 0},
+				{Op: bytecode.MakeRecord, Kind: pairKind, Source: pairSite}, {Op: bytecode.Return},
+			}},
+			{Result: leafKind, Code: []bytecode.Instruction{
+				{Op: bytecode.Const, Kind: ir.Int, Int: 42},
+				{Op: bytecode.MakeRecord, Kind: leafKind}, {Op: bytecode.Return},
+			}},
+		},
+	}
+
+	// The returned leaf costs two slots. The pair stores two handles and costs three more.
+	budget := uint64(5)
+	limits := Limits{Instructions: 10, Frames: 2, AggregateSlots: &budget}
+	allowed, err := New(program, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := allowed.Invoke(0, nil); err != nil || result.Kind != pairKind {
+		t.Fatalf("five slots should allow the shared pair: got %v, %v", result, err)
+	}
+
+	budget = 4
+	denied, err := New(program, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = denied.Invoke(0, nil)
+	requireError(t, err, AggregateSlotLimit, 8, 1, pairSite)
 }
