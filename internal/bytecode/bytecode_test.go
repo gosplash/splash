@@ -180,6 +180,54 @@ func TestValidateRecordListFieldKinds(t *testing.T) {
 	}
 }
 
+func TestValidateRecordOptionalFieldKinds(t *testing.T) {
+	container, child, distinct := ir.RecordBase, ir.RecordBase+1, ir.RecordBase+2
+	optional := ir.OptionalKind(child)
+	for _, test := range []struct {
+		name               string
+		declared, supplied ir.Kind
+		want               string
+	}{
+		{"valid nominal optional", optional, optional, ""},
+		{"self reference through absence", ir.OptionalKind(container), ir.OptionalKind(container), ""},
+		{"unknown schema payload", ir.OptionalKind(distinct + 1), optional, "invalid value type"},
+		{"wrong supplied payload", optional, ir.OptionalKind(distinct), "incorrect operand types"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			program := Program{
+				Entry:   -1,
+				Records: []ir.Record{{Fields: []ir.Kind{test.declared}}, {Fields: []ir.Kind{ir.Int}}, {Fields: []ir.Kind{ir.Int}}},
+				Functions: []Function{{Result: ir.Bool, Code: []Instruction{
+					{Op: None, Kind: test.supplied}, {Op: MakeRecord, Kind: container},
+					{Op: GetField, Kind: container}, {Op: IsPresent, Kind: test.declared}, {Op: Return},
+				}}},
+			}
+			err := Validate(program)
+			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Fatalf("Validate returned %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestValidateRejectsUnreachableOptionalsWithInvalidPayloads(t *testing.T) {
+	pos := token.Position{File: "optional.splash", Line: 2}
+	for _, op := range []Op{None, Some, IsPresent, Unwrap} {
+		for _, kind := range []ir.Kind{
+			ir.OptionalKind(ir.RecordBase + 1),
+			ir.OptionalKind(ir.RecordBase) | ir.ListKind(ir.RecordBase),
+		} {
+			program := Program{Records: []ir.Record{{Fields: []ir.Kind{ir.Int}}}, Functions: []Function{
+				{Result: ir.Void, Code: []Instruction{{Op: Return}, {Op: op, Kind: kind, Source: pos}}},
+			}}
+			var invalid *ValidationError
+			if err := Validate(program); !errors.As(err, &invalid) || invalid.Source != pos {
+				t.Fatalf("want optional error for opcode %d and kind %s at %s, got %v", op, kind, pos, err)
+			}
+		}
+	}
+}
+
 func TestValidateNestedRecordSchemas(t *testing.T) {
 	parent, child := ir.RecordBase, ir.RecordBase+1
 	for _, test := range []struct {

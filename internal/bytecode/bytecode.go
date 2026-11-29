@@ -226,7 +226,7 @@ func validateFunctionEncoding(fn Function, program Program) error {
 			}
 			continue
 		case None, Some, IsPresent, Unwrap:
-			if ir.OptionalPayload(instruction.Kind) == 0 || instruction.Index != 0 {
+			if ir.OptionalPayload(instruction.Kind) == 0 || !ir.IsValue(program.Records, instruction.Kind) || instruction.Index != 0 {
 				return &ValidationError{Source: instruction.Source, Detail: "invalid optional instruction operands"}
 			}
 			continue

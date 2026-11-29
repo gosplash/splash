@@ -208,7 +208,7 @@ func valueKind(typ types.Type, records map[*ast.TypeDecl]ir.Kind) ir.Kind {
 		return ir.Bool
 	}
 	if optional, ok := typ.(*types.OptionalType); ok {
-		return ir.OptionalKind(valueKind(optional.Inner, nil))
+		return ir.OptionalKind(valueKind(optional.Inner, records))
 	}
 	if list, ok := typ.(*types.ListType); ok {
 		switch list.Element.(type) {
@@ -405,7 +405,7 @@ func (b *functionBuilder) iterate(stmt *ast.ForStmt) error {
 	return nil
 }
 
-// valueAs admits scalar-to-optional injection only at a typed boundary.
+// valueAs admits payload-to-optional injection only at a typed boundary.
 // A zero expected kind leaves the expression's checked type unchanged.
 func (b *functionBuilder) valueAs(expr ast.Expr, expected ir.Kind) (int, error) {
 	kind := valueKind(b.module.Types[expr], b.records)
@@ -552,7 +552,7 @@ func (b *functionBuilder) capture(expr ast.Expr, expected ir.Kind) (operand, err
 	value, err := b.valueAs(expr, expected)
 	kind := valueKind(b.module.Types[expr], b.records)
 	if ir.OptionalPayload(expected) != 0 {
-		kind = expected // valueAs injects a scalar when needed.
+		kind = expected // valueAs injects the payload when needed.
 	}
 	return operand{value: value, block: b.current, kind: kind, source: expr.Pos()}, err
 }
@@ -649,22 +649,32 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 	if len(expr.Fields) != len(declaration.Fields) {
 		return -1, unsupported(expr.Pos(), "VM requires one initializer for each record field")
 	}
+	schema, _ := ir.RecordFor(b.recordSchemas, op.Type)
+	var optionalFields map[string]ir.Kind
+	for index, kind := range schema.Fields {
+		if ir.OptionalPayload(kind) != 0 {
+			if optionalFields == nil {
+				optionalFields = make(map[string]ir.Kind)
+			}
+			optionalFields[declaration.Fields[index].Name] = kind
+		}
+	}
 	values := make(map[string]operand, len(expr.Fields))
 	// Capture temporaries in source order before packing fields by slot.
 	for _, field := range expr.Fields {
 		if _, exists := values[field.Name]; exists {
 			return -1, unsupported(field.Pos, "duplicate record field initializer")
 		}
-		value, err := b.capture(field.Value, 0)
+		expected := optionalFields[field.Name]
+		value, err := b.capture(field.Value, expected)
 		if err != nil {
 			return -1, err
 		}
-		if ir.OptionalPayload(value.kind) != 0 {
+		if expected == 0 && ir.OptionalPayload(value.kind) != 0 {
 			return -1, unsupported(field.Pos, "VM does not support optional record field values")
 		}
 		values[field.Name] = value
 	}
-	schema, _ := ir.RecordFor(b.recordSchemas, op.Type)
 	for index, field := range declaration.Fields {
 		value, ok := values[field.Name]
 		if !ok {
