@@ -45,6 +45,58 @@ type approvalBypassWork struct {
 	baseKeys, headKeys map[AuthorityFunctionID]string
 }
 
+type approvalSuccessorPair struct {
+	base, head string
+}
+
+type approvalChangeSpan struct {
+	start, end int
+}
+
+type approvalPathWork struct {
+	index                    approvalSetIndex
+	bypass                   approvalBypassWork
+	baseEntries, headEntries map[string]string
+	changesBySuccessorPair   map[approvalSuccessorPair]approvalChangeSpan
+}
+
+func newApprovalPathWork(base, head sourceAuthorityGraph) approvalPathWork {
+	return approvalPathWork{
+		index:                  newApprovalSetIndex(base, head),
+		bypass:                 approvalBypassWork{remaining: approvalBypassWorkLimit},
+		baseEntries:            independentApprovalRootSuccessors(base),
+		headEntries:            independentApprovalRootSuccessors(head),
+		changesBySuccessorPair: make(map[approvalSuccessorPair]approvalChangeSpan),
+	}
+}
+
+// A plain root with one successor and no incoming call can appear only as the
+// first node of its own paths. Roots with the same successor therefore have
+// identical required approval relationships below the first node.
+func independentApprovalRootSuccessors(view sourceAuthorityGraph) map[string]string {
+	if len(view.roots) < 2 {
+		return nil
+	}
+	entries := make(map[string]string)
+	for _, root := range view.roots {
+		if !view.approvals[root] {
+			callees := view.graph.Node(root).Callees()
+			if len(callees) == 1 {
+				entries[root] = callees[0]
+			}
+		}
+	}
+	if len(entries) < 2 {
+		return nil
+	}
+	for _, node := range view.graph.Nodes() {
+		for _, callee := range node.Callees() {
+			delete(entries, callee)
+		}
+	}
+	return entries
+}
+
 // Equal canonical topology and root, privilege and approval membership imply
 // equal approval dependencies. This proof is independent of the source text.
 func sameApprovalDependencies(base, head sourceAuthorityGraph) bool {
@@ -108,8 +160,24 @@ func (view sourceAuthorityGraph) requiredApprovalSets(root AuthorityFunctionID, 
 	return targets
 }
 
-func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthorityGraph, root AuthorityFunctionID, oldPaths, newPaths callgraph.PathTree, index approvalSetIndex, work *approvalBypassWork) {
-	sets := approvalSets{index: index, nodes: make(map[approvalSetNode]*approvalSetNode)}
+func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthorityGraph, root AuthorityFunctionID, oldPaths, newPaths callgraph.PathTree, work *approvalPathWork) {
+	entry := approvalSuccessorPair{base: work.baseEntries[base.roots[root]], head: work.headEntries[head.roots[root]]}
+	reusable := entry.base != "" && entry.head != ""
+	if span, found := work.changesBySuccessorPair[entry]; reusable && found {
+		for _, row := range report.Changes[span.start:span.end] {
+			row.Root = root
+			if row.Bypass != nil {
+				witness := *row.Bypass
+				witness.Witness = slices.Clone(witness.Witness)
+				witness.Witness[0] = root
+				row.Bypass = &witness
+			}
+			report.Changes = append(report.Changes, row)
+		}
+		return
+	}
+
+	sets := approvalSets{index: work.index, nodes: make(map[approvalSetNode]*approvalSetNode)}
 	before := base.requiredApprovalSets(root, oldPaths, &sets)
 	after := head.requiredApprovalSets(root, newPaths, &sets)
 
@@ -122,11 +190,14 @@ func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthority
 		report.addTarget(root, target, &sets, nil, next)
 	}
 	changes := report.Changes[start:]
+	if reusable {
+		work.changesBySuccessorPair[entry] = approvalChangeSpan{start: start, end: len(report.Changes)}
+	}
 	if len(changes) == 0 {
 		return
 	}
 	report.Status = ComparisonChanged
-	work.addWitnesses(changes, root, base, head, oldPaths, newPaths)
+	work.bypass.addWitnesses(changes, root, base, head, oldPaths, newPaths)
 	slices.SortFunc(changes, func(a, b RequiredApprovalPathChange) int {
 		return cmp.Or(compareAuthorityFunctionIDs(a.Target, b.Target), compareAuthorityFunctionIDs(a.Approval, b.Approval))
 	})

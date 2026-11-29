@@ -258,6 +258,67 @@ func TestAuthorityDiffBoundsBypassWorkAcrossRoots(t *testing.T) {
 	}
 }
 
+func TestAuthorityDiffSharesWitnessesForEquivalentEntries(t *testing.T) {
+	binary := buildSplashCLI(t)
+	const roots = 40
+	writeCapture := func(bypass bool) string {
+		var source strings.Builder
+		source.WriteString("module warehouse\nfn reserve() needs DB.write {}\n")
+		source.WriteString("approve fn gate() needs DB.write { reserve() }\n")
+		source.WriteString("fn entry() needs DB.write { gate() chain_0() }\n")
+		for i := range 1400 {
+			body := ""
+			if i < 1399 {
+				body = fmt.Sprintf("chain_%d()", i+1)
+			} else if bypass {
+				body = "reserve()"
+			}
+			fmt.Fprintf(&source, "fn chain_%d() needs DB.write { %s }\n", i, body)
+		}
+		for i := range roots {
+			fmt.Fprintf(&source, "agent fn root_%02d() needs DB.write { entry() }\n", i)
+		}
+		return writeSplashFile(t, t.TempDir(), "main.splash", source.String())
+	}
+	base, head := writeCapture(false), writeCapture(true)
+	_, raw := runTestAuthorityPaths(t, binary, base, head)
+	paths := readRequiredApprovalChanges(t, raw)
+	if !paths.Complete || len(paths.Changes) != roots {
+		t.Fatalf("expected a complete comparison with %d removals", roots)
+	}
+	for i, row := range paths.Changes {
+		if row.Root.Name != fmt.Sprintf("root_%02d", i) || row.Target.Name != "reserve" ||
+			row.Approval.Name != "gate" || row.Kind != "removed" || row.BypassStatus != "available" ||
+			row.Bypass == nil || row.Bypass.Witness[0] != row.Root ||
+			row.Bypass.WitnessLength != 1403 || !row.Bypass.WitnessTruncated {
+			t.Fatalf("incorrect root-relative evidence at row %d: %+v", i, row)
+		}
+	}
+}
+
+func TestAuthorityDiffDistinguishesEntryThatCanBeCalled(t *testing.T) {
+	binary := buildSplashCLI(t)
+	writeCapture := func(body string) string {
+		return writeSplashFile(t, t.TempDir(), "main.splash", fmt.Sprintf(`module warehouse
+fn reserve() needs DB.write {}
+approve fn gate() needs DB.write { reserve() %s }
+fn entry() needs DB.write { gate() }
+agent fn root_a() needs DB.write { entry() }
+agent fn root_b() needs DB.write { entry() }
+`, body))
+	}
+	_, raw := runTestAuthorityPaths(t, binary, writeCapture("root_a()"), writeCapture(""))
+	paths := readRequiredApprovalChanges(t, raw)
+	if !paths.Complete || len(paths.Changes) != 1 {
+		t.Fatalf("expected only root_b's removed requirement for calls to root_a: %s", raw)
+	}
+	row := paths.Changes[0]
+	if row.Root.Name != "root_b" || row.Target.Name != "root_a" || row.Approval.Name != "gate" ||
+		row.Kind != "removed" || row.BypassStatus != "no_path" || row.Bypass != nil {
+		t.Fatalf("root_a is its own entry and root_b's former target: %+v", row)
+	}
+}
+
 func TestAuthorityDiffIncludesApprovedRootOnRecursivePaths(t *testing.T) {
 	binary := buildSplashCLI(t)
 	writeCapture := func(marker string) string {
