@@ -53,6 +53,7 @@ type sourceAuthorityGraph struct {
 	tools        map[AuthorityFunctionID]bool
 	redlines     map[AuthorityFunctionID]bool
 	agentAllowed map[AuthorityFunctionID]bool
+	operations   map[string]map[string]effects.Operation
 }
 
 func (a *analysis) authorityGraph(facts map[AuthorityFunctionID]authorityFunctionFacts) sourceAuthorityGraph {
@@ -85,6 +86,9 @@ func (a *analysis) authorityGraph(facts map[AuthorityFunctionID]authorityFunctio
 	}
 	for _, key := range a.graph.AgentRoots() {
 		view.roots[view.ids[key]] = key
+	}
+	if len(view.roots) != 0 {
+		view.operations = a.modeledOperationSites()
 	}
 	return view
 }
@@ -124,7 +128,7 @@ func (comparison *PrivilegedReachabilityComparison) addRoot(base, head sourceAut
 
 func (view sourceAuthorityGraph) paths(root AuthorityFunctionID, excluded map[string]bool) callgraph.PathTree {
 	key := view.roots[root]
-	if key == "" || len(view.privileged) == 0 {
+	if key == "" || len(view.privileged) == 0 && len(view.operations) == 0 {
 		return nil
 	}
 	return view.graph.ShortestPathsAvoiding([]string{key}, excluded)
