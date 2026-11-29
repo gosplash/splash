@@ -32,6 +32,16 @@ Admit immutable nested nominal records first. Type identities must survive recur
 
 Lower iteration, short-circuit expressions, and exhaustive matching into explicit control flow after their accepted source and type semantics are pinned. Represent typed application failures as values or explicit failure edges. Keep arithmetic faults, malformed executable state, denial, and resource exhaustion distinguishable. An operation that fails authorization never gets permission to dispatch. An application may handle a typed denial or select a permitted alternative under the invocation's existing grants.
 
+#### VM-005 scalar optionals
+
+The VM admits `Int?`, `Bool?`, and `String?` in local bindings, parameters, and results. A scalar of the exact payload type becomes present at a typed optional boundary. A direct `none` literal takes its type from the checked boundary and represents absence. Optional values can cross calls and retain their kind and presence. A present zero, false, or empty string remains present.
+
+`left ?? fallback` evaluates the typed optional left operand once. When present, it yields the payload. When absent, it evaluates the fallback once. The fallback must have the exact scalar payload type. The VM lowers both paths to typed control flow and validates the resulting IR and bytecode independently. Source verification still checks both operands even when a particular run skips the fallback.
+
+Bare `none` without an optional context, optional member access, optional equality, direct optional printing, optional record fields, and nested or non-scalar payloads remain outside this slice. Nominal payloads are a follow-up that must preserve declaration identity and runtime ownership through wrapping and invocation.
+
+Go lowers optionals to pointers and evaluates both arguments to its coalescing helper eagerly. Differential parity covers forms accepted by both backends where eager fallback evaluation adds no observable effects, failures, or divergence. The VM tests use independent expected results for lazy evaluation and scalar injection.
+
 ### Verified static policy and callable exports
 
 Admit source-only policy one construct at a time. The first slice admits one explicit `@sandbox(allow: [...], deny: [...])` annotation on an otherwise supported ordinary function without declared effects. Either list may be present on its own. The source verifier already checks the declared effects and required coverage of the captured call closure. Admission still checks each source form before lowering. This slice requires no policy opcode or runtime permission grant. A sandbox list does not create a capability, and the VM execution subset exposes only its existing output hook.

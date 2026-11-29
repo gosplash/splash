@@ -176,7 +176,11 @@ func signatureFor(module *typechecker.TypedFile, fn *ast.FunctionDecl, records m
 }
 
 func annotationKind(module *typechecker.TypedFile, expr ast.TypeExpr, records map[*ast.TypeDecl]ir.Kind) ir.Kind {
-	named, ok := expr.(*ast.NamedTypeExpr)
+	payload := expr
+	if optional, ok := expr.(*ast.OptionalTypeExpr); ok {
+		payload = optional.Inner
+	}
+	named, ok := payload.(*ast.NamedTypeExpr)
 	if !ok || len(named.TypeArgs) != 0 {
 		return 0
 	}
@@ -193,6 +197,9 @@ func valueKind(typ types.Type, records map[*ast.TypeDecl]ir.Kind) ir.Kind {
 		return ir.Int
 	case types.Bool:
 		return ir.Bool
+	}
+	if optional, ok := typ.(*types.OptionalType); ok {
+		return ir.OptionalKind(valueKind(optional.Inner, nil))
 	}
 	if named, ok := typ.(*types.NamedType); ok {
 		return records[named.Declaration]
@@ -249,13 +256,20 @@ func (b *functionBuilder) statement(stmt ast.Stmt) error {
 	case *ast.BlockStmt:
 		return b.lowerBlock(s)
 	case *ast.LetStmt:
-		value, err := b.value(s.Value)
+		kind := valueKind(b.module.Types[s.Value], b.records)
+		if s.Type != nil {
+			declared := annotationKind(b.module, s.Type, b.records)
+			if declared == 0 {
+				return unsupported(s.Type.Pos(), "VM requires a resolved local type in the supported subset")
+			}
+			if ir.OptionalPayload(declared) == 0 && declared != kind {
+				return unsupported(s.Pos(), "local binding requires the exact declared type")
+			}
+			kind = declared
+		}
+		value, err := b.valueAs(s.Value, kind)
 		if err != nil {
 			return err
-		}
-		kind := valueKind(b.module.Types[s.Value], b.records)
-		if s.Type != nil && annotationKind(b.module, s.Type, b.records) != kind {
-			return unsupported(s.Pos(), "local binding requires the exact declared type")
 		}
 		slot := len(b.fn.Locals)
 		b.fn.Locals = append(b.fn.Locals, kind)
@@ -265,7 +279,7 @@ func (b *functionBuilder) statement(stmt ast.Stmt) error {
 		value := -1
 		if s.Value != nil {
 			var err error
-			value, err = b.value(s.Value)
+			value, err = b.valueAs(s.Value, b.fn.Result)
 			if err != nil {
 				return err
 			}
@@ -287,7 +301,7 @@ func (b *functionBuilder) statement(stmt ast.Stmt) error {
 }
 
 func (b *functionBuilder) conditional(stmt *ast.IfStmt) error {
-	test, err := b.value(stmt.Cond)
+	test, err := b.valueAs(stmt.Cond, ir.Bool)
 	if err != nil {
 		return err
 	}
@@ -318,18 +332,43 @@ func (b *functionBuilder) conditional(stmt *ast.IfStmt) error {
 	return nil
 }
 
-func (b *functionBuilder) value(expr ast.Expr) (int, error) {
+// valueAs admits scalar-to-optional injection only at a typed boundary.
+// A zero expected kind leaves the expression's checked type unchanged.
+func (b *functionBuilder) valueAs(expr ast.Expr, expected ir.Kind) (int, error) {
 	kind := valueKind(b.module.Types[expr], b.records)
-	if kind == ir.Void || kind == 0 {
+	if kind == ir.Void {
 		return -1, unsupported(expr.Pos(), "VM requires a resolved value type in the supported subset")
 	}
-	return b.expression(expr)
+	payload := ir.OptionalPayload(expected)
+	if expected != 0 && kind != expected && (payload == 0 || kind != payload) &&
+		(payload != 0 || ir.OptionalPayload(kind) != 0) {
+		return -1, unsupported(expr.Pos(), fmt.Sprintf("optional value boundary requires %s", expected))
+	}
+	value, err := b.expression(expr)
+	if err == nil && payload != 0 && kind == payload {
+		value = b.emit(ir.Instruction{Op: ir.Some, Type: expected, Args: []int{value}, Source: expr.Pos()})
+	}
+	return value, err
 }
 
 func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 	op := ir.Instruction{Type: valueKind(b.module.Types[expr], b.records), Source: expr.Pos()}
+	switch expr := expr.(type) {
+	case *ast.NoneLiteral:
+		if ir.OptionalPayload(op.Type) == 0 {
+			return -1, unsupported(expr.Pos(), "none requires a supported optional type")
+		}
+		op.Op = ir.None
+		return b.emit(op), nil
+	case *ast.NullCoalesceExpr:
+		return b.coalesce(expr, op.Type)
+	case *ast.MemberExpr:
+		if expr.Optional {
+			return -1, unsupported(expr.Pos(), "VM does not support optional member access")
+		}
+	}
 	if op.Type == 0 {
-		return -1, unsupported(expr.Pos(), "expression has no supported resolved type")
+		return -1, unsupported(expr.Pos(), "VM requires a resolved value type in the supported subset")
 	}
 	switch e := expr.(type) {
 	case *ast.IntLiteral:
@@ -350,7 +389,11 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		if !ok {
 			return -1, unsupported(e.Pos(), "unary operation is outside the VM subset")
 		}
-		arg, err := b.value(e.Operand)
+		expected := ir.Int
+		if op.Op == ir.Not {
+			expected = ir.Bool
+		}
+		arg, err := b.valueAs(e.Operand, expected)
 		if err != nil {
 			return -1, err
 		}
@@ -361,27 +404,31 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		if !ok {
 			return -1, unsupported(e.Pos(), "binary operation is outside the VM subset")
 		}
-		left, err := b.value(e.Left)
+		if ir.OptionalPayload(valueKind(b.module.Types[e.Left], b.records)) != 0 ||
+			ir.OptionalPayload(valueKind(b.module.Types[e.Right], b.records)) != 0 {
+			return -1, unsupported(e.Pos(), "VM does not support binary operators on optionals other than coalescing")
+		}
+		left, err := b.capture(e.Left, 0)
 		if err != nil {
 			return -1, err
 		}
-		right, err := b.value(e.Right)
+		right, err := b.valueAs(e.Right, 0)
 		if err != nil {
 			return -1, err
 		}
-		op.Args = []int{left, right}
+		op.Args = []int{b.use(left), right}
 	case *ast.StructLiteral:
 		return b.constructRecord(e, op)
 	case *ast.MemberExpr:
 		named, ok := b.module.Types[e.Object].(*types.NamedType)
-		if e.Optional || !ok || b.records[named.Declaration] == 0 {
+		if !ok || b.records[named.Declaration] == 0 {
 			return -1, unsupported(e.Pos(), "VM requires a resolved record field projection")
 		}
 		field := slices.IndexFunc(named.Declaration.Fields, func(field ast.FieldDecl) bool { return field.Name == e.Member })
 		if field < 0 {
 			return -1, unsupported(e.Pos(), "VM requires a declared record field")
 		}
-		object, err := b.value(e.Object)
+		object, err := b.valueAs(e.Object, 0)
 		if err != nil {
 			return -1, err
 		}
@@ -394,6 +441,76 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 	return b.emit(op), nil
 }
 
+type operand struct {
+	value, block int
+	kind         ir.Kind
+	source       token.Position
+}
+
+func (b *functionBuilder) capture(expr ast.Expr, expected ir.Kind) (operand, error) {
+	value, err := b.valueAs(expr, expected)
+	kind := valueKind(b.module.Types[expr], b.records)
+	if ir.OptionalPayload(expected) != 0 {
+		kind = expected // valueAs injects a scalar when needed.
+	}
+	return operand{value: value, block: b.current, kind: kind, source: expr.Pos()}, err
+}
+
+// Temporaries are block-local. If a later operand introduced control flow,
+// carry the earlier value through an initialized local.
+func (b *functionBuilder) use(arg operand) int {
+	if arg.block == b.current {
+		return arg.value
+	}
+	slot := len(b.fn.Locals)
+	b.fn.Locals = append(b.fn.Locals, arg.kind)
+	block := &b.fn.Blocks[arg.block]
+	block.Ops = append(block.Ops, ir.Instruction{
+		Op: ir.Store, Type: ir.Void, Dest: -1, Index: slot, Args: []int{arg.value}, Source: arg.source,
+	})
+	return b.emit(ir.Instruction{Op: ir.Load, Type: arg.kind, Index: slot, Source: arg.source})
+}
+
+func (b *functionBuilder) coalesce(expr *ast.NullCoalesceExpr, result ir.Kind) (int, error) {
+	leftKind := valueKind(b.module.Types[expr.Left], b.records)
+	payload := ir.OptionalPayload(leftKind)
+	if payload == 0 || payload != result {
+		if member, ok := expr.Left.(*ast.MemberExpr); ok && member.Optional {
+			return -1, unsupported(member.Pos(), "VM does not support optional member access")
+		}
+		return -1, unsupported(expr.Left.Pos(), "coalescing requires a typed optional left operand")
+	}
+	if valueKind(b.module.Types[expr.Right], b.records) != payload {
+		return -1, unsupported(expr.Right.Pos(), "coalescing fallback must have the payload type")
+	}
+	left, err := b.capture(expr.Left, leftKind)
+	if err != nil {
+		return -1, err
+	}
+	source := expr.Pos()
+	present := b.emit(ir.Instruction{Op: ir.IsPresent, Type: ir.Bool, Args: []int{left.value}, Source: source})
+	some, none := b.addBlock(), b.addBlock()
+	b.terminate(ir.Terminator{Op: ir.Branch, Value: present, Target: some, Else: none, Source: source})
+
+	slot := len(b.fn.Locals)
+	b.fn.Locals = append(b.fn.Locals, payload)
+	b.current = some
+	unwrapped := b.emit(ir.Instruction{Op: ir.Unwrap, Type: payload, Args: []int{b.use(left)}, Source: source})
+	b.emit(ir.Instruction{Op: ir.Store, Type: ir.Void, Index: slot, Args: []int{unwrapped}, Source: source})
+
+	b.current = none
+	fallback, err := b.valueAs(expr.Right, payload)
+	if err != nil {
+		return -1, err
+	}
+	b.emit(ir.Instruction{Op: ir.Store, Type: ir.Void, Index: slot, Args: []int{fallback}, Source: source})
+	join := b.addBlock()
+	b.terminate(ir.Terminator{Op: ir.Jump, Target: join, Source: source})
+	b.fn.Blocks[some].End = ir.Terminator{Op: ir.Jump, Target: join, Source: source}
+	b.current = join
+	return b.emit(ir.Instruction{Op: ir.Load, Type: payload, Index: slot, Source: source}), nil
+}
+
 func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruction) (int, error) {
 	named, ok := b.module.Types[expr].(*types.NamedType)
 	if !ok || b.records[named.Declaration] == 0 {
@@ -403,15 +520,18 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 	if len(expr.Fields) != len(declaration.Fields) {
 		return -1, unsupported(expr.Pos(), "VM requires one initializer for each record field")
 	}
-	values := make(map[string]int, len(expr.Fields))
+	values := make(map[string]operand, len(expr.Fields))
 	// Capture temporaries in source order before packing fields by slot.
 	for _, field := range expr.Fields {
 		if _, exists := values[field.Name]; exists {
 			return -1, unsupported(field.Pos, "duplicate record field initializer")
 		}
-		value, err := b.value(field.Value)
+		value, err := b.capture(field.Value, 0)
 		if err != nil {
 			return -1, err
+		}
+		if ir.OptionalPayload(value.kind) != 0 {
+			return -1, unsupported(field.Pos, "VM does not support optional record field values")
 		}
 		values[field.Name] = value
 	}
@@ -420,7 +540,7 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 		if !ok {
 			return -1, unsupported(expr.Pos(), fmt.Sprintf("missing initializer for record field %q", field.Name))
 		}
-		op.Args = append(op.Args, value)
+		op.Args = append(op.Args, b.use(value))
 	}
 	op.Op = ir.MakeRecord
 	return b.emit(op), nil
@@ -438,24 +558,37 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 	if len(call.TypeArgs) != 0 {
 		return -1, unsupported(call.Pos(), "VM does not support explicit type arguments")
 	}
+	var params []ir.Kind
 	if b.module.PrintlnCalls[call] {
 		if len(call.Args) != 1 || op.Type != ir.Void {
 			return -1, unsupported(call.Pos(), "VM requires builtin println with one argument")
 		}
 		op.Op = ir.Print
+		if ir.OptionalPayload(valueKind(b.module.Types[call.Args[0]], b.records)) != 0 {
+			return -1, unsupported(call.Args[0].Pos(), "VM does not support printing optional values")
+		}
 	} else {
 		id, ok := b.targets[b.module.FunctionReferences[call.Callee]]
 		if !ok || op.Type != b.functions[id].Result {
 			return -1, unsupported(call.Pos(), "VM requires a resolved call to an admitted named function")
 		}
 		op.Op, op.Index = ir.Call, id
+		params = b.functions[id].Params
 	}
-	for _, arg := range call.Args {
-		value, err := b.value(arg)
+	args := make([]operand, 0, len(call.Args))
+	for i, arg := range call.Args {
+		var expected ir.Kind
+		if i < len(params) {
+			expected = params[i]
+		}
+		value, err := b.capture(arg, expected)
 		if err != nil {
 			return -1, err
 		}
-		op.Args = append(op.Args, value)
+		args = append(args, value)
+	}
+	for _, arg := range args {
+		op.Args = append(op.Args, b.use(arg))
 	}
 	return b.emit(op), nil
 }

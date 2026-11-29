@@ -37,10 +37,15 @@ const (
 	Jump
 	JumpIfFalse
 	Return
+	None
+	Some
+	IsPresent
+	Unwrap
 )
 
 // Instruction uses Index for a local, function, branch target, or field slot.
-// Const specifies a primitive kind. Record operations specify a record kind.
+// Const specifies a primitive kind. Record and optional operations specify
+// the record or optional kind they operate on.
 type Instruction struct {
 	Op     Op
 	Index  int
@@ -107,9 +112,9 @@ func lowerFunction(fn ir.Function) Function {
 			case ir.Const:
 				instruction.Kind, instruction.Int = operation.Type, operation.Int
 				instruction.Bool, instruction.Text = operation.Bool, operation.Text
-			case ir.MakeRecord:
+			case ir.MakeRecord, ir.None, ir.Some:
 				instruction.Kind = operation.Type
-			case ir.GetField:
+			case ir.GetField, ir.IsPresent, ir.Unwrap:
 				instruction.Kind = out.Locals[temps[operation.Args[0]]]
 				instruction.Index = operation.Index
 			}
@@ -152,6 +157,7 @@ func instructionOp(op ir.Op) Op {
 		ir.Div: Div, ir.Mod: Mod, ir.Eq: Eq, ir.Ne: Ne, ir.Lt: Lt, ir.Le: Le, ir.Gt: Gt,
 		ir.Ge: Ge, ir.Neg: Neg, ir.Not: Not, ir.Call: Call, ir.Print: Print,
 		ir.MakeRecord: MakeRecord, ir.GetField: GetField,
+		ir.None: None, ir.Some: Some, ir.IsPresent: IsPresent, ir.Unwrap: Unwrap,
 	}[op]
 }
 
@@ -211,6 +217,11 @@ func validateFunctionEncoding(fn Function, program Program) error {
 				instruction.Op == MakeRecord && instruction.Index != 0 ||
 				instruction.Op == GetField && instruction.Index >= len(record.Fields) {
 				return &ValidationError{Source: instruction.Source, Detail: "invalid record instruction operands"}
+			}
+			continue
+		case None, Some, IsPresent, Unwrap:
+			if ir.OptionalPayload(instruction.Kind) == 0 || instruction.Index != 0 {
+				return &ValidationError{Source: instruction.Source, Detail: "invalid optional instruction operands"}
 			}
 			continue
 		case Load, Store:
@@ -323,6 +334,22 @@ func (s *flowState) apply(fn Function, program Program, instruction Instruction)
 	switch instruction.Op {
 	case Const:
 		s.stack = append(s.stack, instruction.Kind)
+	case None:
+		s.stack = append(s.stack, instruction.Kind)
+	case Some:
+		if !s.pop(ir.OptionalPayload(instruction.Kind)) {
+			return badStack
+		}
+		s.stack = append(s.stack, instruction.Kind)
+	case IsPresent, Unwrap:
+		if !s.pop(instruction.Kind) {
+			return badStack
+		}
+		result := ir.Bool
+		if instruction.Op == Unwrap {
+			result = ir.OptionalPayload(instruction.Kind)
+		}
+		s.stack = append(s.stack, result)
 	case Load:
 		if !s.initialized[instruction.Index] {
 			return &ValidationError{Source: instruction.Source, Detail: "read of an uninitialized local"}
