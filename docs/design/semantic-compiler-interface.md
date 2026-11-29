@@ -112,6 +112,7 @@ Diagnostic records have `code`, `phase`, `severity`, and a human-readable `messa
 | `PARSE_ERROR` | `parse` | Parser diagnostic, including imported files. |
 | `TYPE_ERROR` | `type` | Other front-end type or binding diagnostic. |
 | `TYPE_MISMATCH` | `type` | Assignment or return mismatch with `expectedType` and `actualType` display names. |
+| `INVALID_ENUM_EXPRESSION` | `type` | Invalid unit enum value, qualification, constructor, or match. |
 | `DECLARED_EFFECT_MISSING` | `effect` | Missing atomic `effects` and the resolved call to the declaration requiring them. |
 | `INFERRED_EFFECT_EXCEEDS_AUTHORITY` | `effect` | The modeled effect and an ordered `witness` from resolved calls to its operation. |
 | `POLICY_VIOLATION` | `policy` | A violation of the current source safety checks. |

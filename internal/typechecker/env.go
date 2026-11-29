@@ -15,6 +15,7 @@ type LocalBinding struct {
 type binding struct {
 	typ       types.Type
 	function  *ast.FunctionDecl
+	enum      *ast.EnumDecl
 	imported  ast.Node
 	ambiguous bool
 	println   bool

@@ -12,6 +12,12 @@ func (e *Emitter) emitExprStr(expr ast.Expr) string {
 	if expr == nil {
 		return "nil"
 	}
+	if e.unitEnumForms[expr] {
+		if e.unsupported == nil {
+			e.unsupported = unsupportedUnitEnum(expr)
+		}
+		return "nil"
+	}
 	if fn := e.functionReferences[expr]; fn != nil {
 		return e.functionName(fn)
 	}
@@ -58,6 +64,14 @@ func (e *Emitter) emitExprStr(expr ast.Expr) string {
 		return `(func() any { panic("match: not supported in v0.1 codegen") })()`
 	}
 	return "nil"
+}
+
+func unsupportedUnitEnum(expr ast.Expr) error {
+	form := "unit enum constructors"
+	if _, match := expr.(*ast.MatchExpr); match {
+		form = "match expressions"
+	}
+	return fmt.Errorf("%s: SPLASH_GO_UNSUPPORTED_SOURCE: Go backend does not support %s", expr.Pos(), form)
 }
 
 var binaryOpMap = map[token.Kind]string{

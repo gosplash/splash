@@ -44,6 +44,8 @@ const (
 	MakeList
 	ListAt
 	ListLength
+	EnumConst
+	EnumEqual
 )
 
 // Instruction uses Index for a local, function, branch target, or field slot.
@@ -69,6 +71,7 @@ type Function struct {
 
 type Program struct {
 	Records    []ir.Record
+	Enums      []ir.Enum
 	Composites ir.CompositeTypes
 	Functions  []Function
 	Entry      int // -1 for a program only used through direct invocation.
@@ -92,8 +95,9 @@ func Lower(input ir.Program) (Program, error) {
 		return Program{}, err
 	}
 	result := Program{
-		Entry: input.Entry, Records: ir.CloneRecords(input.Records), Composites: slices.Clone(input.Composites),
-		Functions: make([]Function, len(input.Functions)),
+		Entry: input.Entry, Records: ir.CloneRecords(input.Records), Enums: slices.Clone(input.Enums),
+		Composites: slices.Clone(input.Composites),
+		Functions:  make([]Function, len(input.Functions)),
 	}
 	for index, fn := range input.Functions {
 		result.Functions[index] = lowerFunction(fn)
@@ -119,11 +123,13 @@ func lowerFunction(fn ir.Function) Function {
 			case ir.Const:
 				instruction.Kind, instruction.Int = operation.Type, operation.Int
 				instruction.Bool, instruction.Text = operation.Bool, operation.Text
+			case ir.EnumConst:
+				instruction.Kind, instruction.Index = operation.Type, operation.Index
 			case ir.MakeRecord, ir.None, ir.Some:
 				instruction.Kind = operation.Type
 			case ir.MakeList:
 				instruction.Kind, instruction.Index = operation.Type, len(operation.Args)
-			case ir.GetField, ir.IsPresent, ir.Unwrap, ir.ListAt, ir.ListLength:
+			case ir.GetField, ir.IsPresent, ir.Unwrap, ir.ListAt, ir.ListLength, ir.EnumEqual:
 				instruction.Kind = out.Locals[temps[operation.Args[0]]]
 				instruction.Index = operation.Index
 			}
@@ -168,6 +174,7 @@ func instructionOp(op ir.Op) Op {
 		ir.MakeRecord: MakeRecord, ir.GetField: GetField,
 		ir.None: None, ir.Some: Some, ir.IsPresent: IsPresent, ir.Unwrap: Unwrap,
 		ir.MakeList: MakeList, ir.ListAt: ListAt, ir.ListLength: ListLength,
+		ir.EnumConst: EnumConst, ir.EnumEqual: EnumEqual,
 	}[op]
 }
 
@@ -183,7 +190,7 @@ func Validate(program Program) error {
 			return &ValidationError{Source: entry.Source, Detail: "entry function must take no parameters and return Void"}
 		}
 	}
-	if err := program.Composites.ValidateSchemas(program.Records); err != nil {
+	if err := program.Composites.ValidateSchemas(program.Records, program.Enums); err != nil {
 		return &ValidationError{Detail: err.Error()}
 	}
 	for _, fn := range program.Functions {
@@ -202,11 +209,11 @@ func Validate(program Program) error {
 func validateFunctionEncoding(fn Function, program Program) error {
 	if len(fn.Code) == 0 || len(fn.Params) > len(fn.Locals) ||
 		!slices.Equal(fn.Params, fn.Locals[:len(fn.Params)]) ||
-		fn.Result != ir.Void && !program.Composites.IsValue(program.Records, fn.Result) {
+		fn.Result != ir.Void && !program.Composites.IsValue(program.Records, program.Enums, fn.Result) {
 		return &ValidationError{Source: fn.Source, Detail: "invalid function signature or missing code"}
 	}
 	for _, local := range fn.Locals {
-		if !program.Composites.IsValue(program.Records, local) {
+		if !program.Composites.IsValue(program.Records, program.Enums, local) {
 			return &ValidationError{Source: fn.Source, Detail: "invalid local type"}
 		}
 	}
@@ -221,6 +228,14 @@ func validateFunctionEncoding(fn Function, program Program) error {
 				return &ValidationError{Source: instruction.Source, Detail: "string constant must be valid UTF-8"}
 			}
 			continue
+		case EnumConst, EnumEqual:
+			enum, ok := ir.EnumFor(program.Enums, instruction.Kind)
+			if !ok || instruction.Int != 0 || instruction.Bool || instruction.Text != "" ||
+				instruction.Op == EnumConst && !enum.HasVariant(instruction.Index) ||
+				instruction.Op == EnumEqual && instruction.Index != 0 {
+				return &ValidationError{Source: instruction.Source, Detail: "invalid enum instruction operands"}
+			}
+			continue
 		case MakeRecord, GetField:
 			record, ok := ir.RecordFor(program.Records, instruction.Kind)
 			if !ok || instruction.Index < 0 ||
@@ -231,12 +246,12 @@ func validateFunctionEncoding(fn Function, program Program) error {
 			continue
 		case None, Some, IsPresent, Unwrap:
 			if program.Composites.OptionalPayload(instruction.Kind) == 0 ||
-				!program.Composites.IsValue(program.Records, instruction.Kind) || instruction.Index != 0 {
+				!program.Composites.IsValue(program.Records, program.Enums, instruction.Kind) || instruction.Index != 0 {
 				return &ValidationError{Source: instruction.Source, Detail: "invalid optional instruction operands"}
 			}
 			continue
 		case MakeList, ListAt, ListLength:
-			if program.Composites.ListElement(instruction.Kind) == 0 || !program.Composites.IsValue(program.Records, instruction.Kind) ||
+			if program.Composites.ListElement(instruction.Kind) == 0 || !program.Composites.IsValue(program.Records, program.Enums, instruction.Kind) ||
 				instruction.Index < 0 || instruction.Index > ir.MaxListElements ||
 				instruction.Op != MakeList && instruction.Index != 0 {
 				return &ValidationError{Source: instruction.Source, Detail: "invalid list instruction operands"}
@@ -350,8 +365,13 @@ func validateFlow(fn Function, program Program) error {
 func (s *flowState) apply(fn Function, program Program, instruction Instruction) error {
 	badStack := &ValidationError{Source: instruction.Source, Detail: "incorrect operand types or stack underflow"}
 	switch instruction.Op {
-	case Const:
+	case Const, EnumConst:
 		s.stack = append(s.stack, instruction.Kind)
+	case EnumEqual:
+		if !s.popPair(instruction.Kind) {
+			return badStack
+		}
+		s.stack = append(s.stack, ir.Bool)
 	case None:
 		s.stack = append(s.stack, instruction.Kind)
 	case Some:

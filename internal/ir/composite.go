@@ -50,14 +50,14 @@ func (types CompositeTypes) OptionalPayload(kind Kind) Kind {
 }
 
 // IsValue checks kind references against a validated composite type table.
-func (types CompositeTypes) IsValue(records []Record, kind Kind) bool {
+func (types CompositeTypes) IsValue(records []Record, enums []Enum, kind Kind) bool {
 	if _, ok := types.lookup(kind); ok {
 		return true
 	}
-	return isCompactValue(records, kind)
+	return isCompactValue(records, enums, kind)
 }
 
-func (types CompositeTypes) validate(records []Record) error {
+func (types CompositeTypes) validate(records []Record, enums []Enum) error {
 	if uint64(len(types)) > uint64(optionalRecordTag) {
 		return fmt.Errorf("too many composite types")
 	}
@@ -67,7 +67,7 @@ func (types CompositeTypes) validate(records []Record) error {
 		// prefix so a descriptor cannot depend on itself or a later entry.
 		prefix := types[:index]
 		if (composite.Form != CompositeList && composite.Form != CompositeOptional) ||
-			prefix.ListElement(composite.Payload) == 0 || !prefix.IsValue(records, composite.Payload) {
+			prefix.ListElement(composite.Payload) == 0 || !prefix.IsValue(records, enums, composite.Payload) {
 			return fmt.Errorf("invalid composite type %d", index)
 		}
 		if _, duplicate := seen[composite]; duplicate {

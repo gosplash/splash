@@ -269,7 +269,7 @@ func PathTo(parents map[string]string, target string) []string {
 
 // Build walks a parsed AST for callers that do not have a type checker result.
 func Build(file *ast.File) *Graph {
-	return build([]*ast.File{file}, func(call *ast.CallExpr, _ *Graph) (string, bool) {
+	return build([]*ast.File{file}, nil, func(call *ast.CallExpr, _ *Graph) (string, bool) {
 		if ident, ok := call.Callee.(*ast.Ident); ok {
 			return ident.Name, false
 		}
@@ -279,15 +279,15 @@ func Build(file *ast.File) *Graph {
 
 // BuildResolved builds nodes from the owning files and uses only the call
 // targets established by the type checker. Indirect calls produce no named edge.
-func BuildResolved(files []*ast.File, references map[ast.Expr]*ast.FunctionDecl, unresolved map[*ast.CallExpr]bool) *Graph {
-	return build(files, func(call *ast.CallExpr, g *Graph) (string, bool) {
+func BuildResolved(files []*ast.File, references map[ast.Expr]*ast.FunctionDecl, unresolved map[*ast.CallExpr]bool, matches map[*ast.MatchExpr]*ast.EnumDecl) *Graph {
+	return build(files, matches, func(call *ast.CallExpr, g *Graph) (string, bool) {
 		missing := unresolved[call]
 		g.hasUnresolved = g.hasUnresolved || missing
 		return g.FunctionKey(references[call.Callee]), missing
 	})
 }
 
-func build(files []*ast.File, resolve func(*ast.CallExpr, *Graph) (string, bool)) *Graph {
+func build(files []*ast.File, matches map[*ast.MatchExpr]*ast.EnumDecl, resolve func(*ast.CallExpr, *Graph) (string, bool)) *Graph {
 	g := &Graph{
 		nodes:        make(map[string]*Node),
 		functionKeys: make(map[*ast.FunctionDecl]string),
@@ -329,12 +329,15 @@ func build(files []*ast.File, resolve func(*ast.CallExpr, *Graph) (string, bool)
 		}
 	}
 
-	target := func(call *ast.CallExpr) (string, bool) { return resolve(call, g) }
+	targets := callTargets{
+		resolve: func(call *ast.CallExpr) (string, bool) { return resolve(call, g) },
+		matches: matches,
+	}
 	for _, file := range files {
 		for _, decl := range file.Declarations {
 			fn, ok := decl.(*ast.FunctionDecl)
 			if ok && fn.Body != nil {
-				collectCalls(fn.Body, g.nodes[g.FunctionKey(fn)], target)
+				collectCalls(fn.Body, g.nodes[g.FunctionKey(fn)], targets)
 			}
 		}
 	}
@@ -342,58 +345,63 @@ func build(files []*ast.File, resolve func(*ast.CallExpr, *Graph) (string, bool)
 	return g
 }
 
+type callTargets struct {
+	resolve func(*ast.CallExpr) (string, bool)
+	matches map[*ast.MatchExpr]*ast.EnumDecl
+}
+
 // collectCalls walks a block statement and records all direct CallExpr targets.
-func collectCalls(block *ast.BlockStmt, node *Node, target func(*ast.CallExpr) (string, bool)) {
+func collectCalls(block *ast.BlockStmt, node *Node, targets callTargets) {
 	if block == nil {
 		return
 	}
 	for _, stmt := range block.Stmts {
-		walkStmt(stmt, node, target)
+		walkStmt(stmt, node, targets)
 	}
 }
 
-func walkStmt(stmt ast.Stmt, node *Node, target func(*ast.CallExpr) (string, bool)) {
+func walkStmt(stmt ast.Stmt, node *Node, targets callTargets) {
 	if stmt == nil {
 		return
 	}
 	switch s := stmt.(type) {
 	case *ast.ReturnStmt:
-		walkExprContext(s.Value, node, target, true)
+		walkExprContext(s.Value, node, targets, true)
 	case *ast.LetStmt:
-		walkExprContext(s.Value, node, target, true)
+		walkExprContext(s.Value, node, targets, true)
 	case *ast.ExprStmt:
-		walkExprContext(s.Expr, node, target, true)
+		walkExprContext(s.Expr, node, targets, true)
 	case *ast.AssignStmt:
-		walkExpr(s.Target, node, target)
-		walkExpr(s.Value, node, target)
+		walkExpr(s.Target, node, targets)
+		walkExpr(s.Value, node, targets)
 	case *ast.IfStmt:
-		walkExpr(s.Cond, node, target)
-		collectCalls(s.Then, node, target)
+		walkExpr(s.Cond, node, targets)
+		collectCalls(s.Then, node, targets)
 		if s.Else != nil {
-			walkStmt(s.Else, node, target)
+			walkStmt(s.Else, node, targets)
 		}
 	case *ast.GuardStmt:
-		walkExpr(s.Cond, node, target)
-		collectCalls(s.Else, node, target)
+		walkExpr(s.Cond, node, targets)
+		collectCalls(s.Else, node, targets)
 	case *ast.ForStmt:
-		walkExpr(s.Iter, node, target)
-		collectCalls(s.Body, node, target)
+		walkExpr(s.Iter, node, targets)
+		collectCalls(s.Body, node, targets)
 	case *ast.BlockStmt:
-		collectCalls(s, node, target)
+		collectCalls(s, node, targets)
 	}
 }
 
-func walkExpr(expr ast.Expr, node *Node, target func(*ast.CallExpr) (string, bool)) {
-	walkExprContext(expr, node, target, false)
+func walkExpr(expr ast.Expr, node *Node, targets callTargets) {
+	walkExprContext(expr, node, targets, false)
 }
 
-func walkExprContext(expr ast.Expr, node *Node, target func(*ast.CallExpr) (string, bool), wholeStatementValue bool) {
+func walkExprContext(expr ast.Expr, node *Node, targets callTargets, wholeStatementValue bool) {
 	if expr == nil {
 		return
 	}
 	switch e := expr.(type) {
 	case *ast.CallExpr:
-		key, unresolved := target(e)
+		key, unresolved := targets.resolve(e)
 		if key != "" {
 			node.callees[key] = true
 			if !wholeStatementValue {
@@ -403,30 +411,39 @@ func walkExprContext(expr ast.Expr, node *Node, target func(*ast.CallExpr) (stri
 		if unresolved {
 			node.UnresolvedCalls = append(node.UnresolvedCalls, e.Pos())
 		}
-		walkExpr(e.Callee, node, target)
+		walkExpr(e.Callee, node, targets)
 		for _, arg := range e.Args {
-			walkExpr(arg, node, target)
+			walkExpr(arg, node, targets)
 		}
 	case *ast.BinaryExpr:
-		walkExpr(e.Left, node, target)
-		walkExpr(e.Right, node, target)
+		walkExpr(e.Left, node, targets)
+		walkExpr(e.Right, node, targets)
 	case *ast.UnaryExpr:
-		walkExpr(e.Operand, node, target)
+		walkExpr(e.Operand, node, targets)
 	case *ast.MemberExpr:
-		walkExpr(e.Object, node, target)
+		walkExpr(e.Object, node, targets)
 	case *ast.IndexExpr:
-		walkExpr(e.Object, node, target)
-		walkExpr(e.Index, node, target)
+		walkExpr(e.Object, node, targets)
+		walkExpr(e.Index, node, targets)
 	case *ast.NullCoalesceExpr:
-		walkExpr(e.Left, node, target)
-		walkExpr(e.Right, node, target)
+		walkExpr(e.Left, node, targets)
+		walkExpr(e.Right, node, targets)
+	case *ast.MatchExpr:
+		if targets.matches[e] == nil {
+			return
+		}
+		walkExpr(e.Subject, node, targets)
+		for _, arm := range e.Arms {
+			walkExpr(arm.Pattern, node, targets)
+			walkExpr(arm.Body, node, targets)
+		}
 	case *ast.ListLiteral:
 		for _, el := range e.Elements {
-			walkExpr(el, node, target)
+			walkExpr(el, node, targets)
 		}
 	case *ast.StructLiteral:
 		for _, f := range e.Fields {
-			walkExpr(f.Value, node, target)
+			walkExpr(f.Value, node, targets)
 		}
 	}
 }

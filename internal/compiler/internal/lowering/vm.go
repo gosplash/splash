@@ -3,6 +3,7 @@ package lowering
 
 import (
 	"fmt"
+	"math"
 	"slices"
 
 	"gosplash.dev/splash/internal/ast"
@@ -68,6 +69,17 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 			case *ast.TypeDecl:
 				kinds.records[d] = ir.RecordBase + ir.Kind(len(recordDeclarations))
 				recordDeclarations = append(recordDeclarations, ownedRecord{module: module, decl: d})
+			case *ast.EnumDecl:
+				kind := ir.EnumKind(len(program.Enums))
+				if kind == 0 || len(d.Variants) == 0 || uint64(len(d.Variants)) > math.MaxUint32 ||
+					len(d.Annotations) != 0 || slices.ContainsFunc(d.Variants, func(variant ast.EnumVariant) bool { return variant.Payload != nil }) {
+					return ir.Program{}, unsupported(d.Pos(), "VM requires an unannotated enum with unit variants")
+				}
+				if kinds.enums == nil {
+					kinds.enums = make(map[*ast.EnumDecl]ir.Kind)
+				}
+				kinds.enums[d] = kind
+				program.Enums = append(program.Enums, ir.Enum{VariantCount: uint32(len(d.Variants))})
 			case *ast.FunctionDecl:
 				// Source verification has already checked sandbox constraints on
 				// this capture. Admission still excludes declared effects and
@@ -178,6 +190,7 @@ func signatureFor(module *typechecker.TypedFile, fn *ast.FunctionDecl, kinds *va
 
 type valueKinds struct {
 	records    map[*ast.TypeDecl]ir.Kind
+	enums      map[*ast.EnumDecl]ir.Kind
 	composites ir.CompositeTypes
 	interned   map[ir.CompositeType]ir.Kind
 }
@@ -229,6 +242,8 @@ func (kinds *valueKinds) value(typ types.Type) ir.Kind {
 		return ir.ListKind(element)
 	case *types.NamedType:
 		return kinds.records[typ.Declaration]
+	case *types.EnumType:
+		return kinds.enums[typ.Declaration]
 	default:
 		return 0
 	}
@@ -441,6 +456,9 @@ func (b *functionBuilder) valueAs(expr ast.Expr, expected ir.Kind) (int, error) 
 		return -1, unsupported(expr.Pos(), "VM requires a resolved value type in the supported subset")
 	}
 	payload := b.kinds.composites.OptionalPayload(expected)
+	if expected != 0 && kind != expected && (ir.IsEnumKind(expected) || ir.IsEnumKind(kind)) {
+		return -1, unsupported(expr.Pos(), "enum value boundary requires the exact declared enum")
+	}
 	if expected != 0 && kind != expected && (payload == 0 || kind != payload) &&
 		(b.kinds.composites.ListElement(expected) != 0 || b.kinds.composites.ListElement(kind) != 0) {
 		return -1, unsupported(expr.Pos(), fmt.Sprintf("list value boundary requires %s", expected))
@@ -467,9 +485,18 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		return b.emit(op), nil
 	case *ast.NullCoalesceExpr:
 		return b.coalesce(expr, op.Type)
+	case *ast.MatchExpr:
+		return b.matchEnum(expr, op.Type)
 	case *ast.MemberExpr:
 		if expr.Optional {
 			return -1, unsupported(expr.Pos(), "VM does not support optional member access")
+		}
+		if variant, ok := b.module.EnumVariants[expr]; ok {
+			if op.Type == 0 || op.Type != b.kinds.enums[variant.Declaration] {
+				return -1, unsupported(expr.Pos(), "VM requires a checked unit enum variant")
+			}
+			op.Op, op.Index = ir.EnumConst, variant.Index
+			return b.emit(op), nil
 		}
 	}
 	if op.Type == 0 {
@@ -514,6 +541,9 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		}
 		leftKind := b.kinds.value(b.module.Types[e.Left])
 		rightKind := b.kinds.value(b.module.Types[e.Right])
+		if ir.IsEnumKind(leftKind) || ir.IsEnumKind(rightKind) {
+			return -1, unsupported(e.Pos(), "VM enum variants are compared through match")
+		}
 		if b.kinds.composites.OptionalPayload(leftKind) != 0 || b.kinds.composites.OptionalPayload(rightKind) != 0 {
 			return -1, unsupported(e.Pos(), "VM does not support binary operators on optionals other than coalescing")
 		}
@@ -765,6 +795,9 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 		}
 		op.Op = ir.Print
 		argumentKind := b.kinds.value(b.module.Types[call.Args[0]])
+		if ir.IsEnumKind(argumentKind) {
+			return -1, unsupported(call.Args[0].Pos(), "VM does not support printing enum values")
+		}
 		if b.kinds.composites.OptionalPayload(argumentKind) != 0 {
 			return -1, unsupported(call.Args[0].Pos(), "VM does not support printing optional values")
 		}
@@ -779,17 +812,17 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 		op.Op, op.Index = ir.Call, id
 		params = b.functions[id].Params
 		if len(call.Args) != len(params) {
-			listType := func(kind ir.Kind) bool {
+			listOrEnum := func(kind ir.Kind) bool {
 				if payload := b.kinds.composites.OptionalPayload(kind); payload != 0 {
 					kind = payload
 				}
-				return b.kinds.composites.ListElement(kind) != 0
+				return ir.IsEnumKind(kind) || b.kinds.composites.ListElement(kind) != 0
 			}
-			hasListParam := slices.ContainsFunc(params, listType)
-			hasListArg := slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
-				return listType(b.kinds.value(b.module.Types[arg]))
+			hasListOrEnumParam := slices.ContainsFunc(params, listOrEnum)
+			hasListOrEnumArg := slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
+				return listOrEnum(b.kinds.value(b.module.Types[arg]))
 			})
-			if hasListParam || hasListArg {
+			if ir.IsEnumKind(op.Type) || hasListOrEnumParam || hasListOrEnumArg {
 				return -1, unsupported(call.Pos(), "VM call argument count must match the checked signature")
 			}
 		}
