@@ -78,6 +78,7 @@ type AuthorityComparison struct {
 	RedlineDeclarations    *AuthorityDeclarationMarkerComparison `json:"redlineDeclarations,omitempty"`
 	ModuleContainment      *ModuleContainmentComparison          `json:"moduleContainment,omitempty"`
 	SandboxPolicies        *SandboxPolicyComparison              `json:"sandboxPolicies,omitempty"`
+	FieldClassifications   *FieldClassificationComparison        `json:"fieldClassifications,omitempty"`
 }
 
 type authorityFunctionFacts struct {
@@ -227,6 +228,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	comparison.RedlineDeclarations = redlines
 	comparison.ModuleContainment = containment
 	comparison.SandboxPolicies = sandboxes
+	comparison.FieldClassifications = compareFieldClassifications(base.verified, head.verified)
 	return comparison, nil
 }
 
