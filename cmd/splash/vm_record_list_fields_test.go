@@ -118,7 +118,7 @@ fn main() {
 
 func TestVMRecordListFieldsRejectUnsupportedElementAndFieldShapes(t *testing.T) {
 	binary := buildSplashCLI(t)
-	for _, annotation := range []string{"List<List<Int>>", "List<Int?>", "List<Int>?", "List<Line<Int>>"} {
+	for _, annotation := range []string{"List<Int?>", "List<List<Int?>>", "List<Line<Int>>", "List<List<Line<Int>>>"} {
 		t.Run(annotation, func(t *testing.T) {
 			source := "module main\ntype Line { quantity: Int }\ntype Batch { field: " + annotation + " }\nfn main() { println(42) }\n"
 			entry := writeSplashFile(t, t.TempDir(), "main.splash", source)

@@ -54,14 +54,18 @@ func (kind Kind) String() string {
 		if isRecordKind(kind) {
 			return fmt.Sprintf("record %d", kind-RecordBase)
 		}
+		if kind&compositeTag == compositeTag {
+			return fmt.Sprintf("composite type %d", kind&^compositeTag)
+		}
 		return fmt.Sprintf("invalid kind %d", kind)
 	}
 }
 
 type Program struct {
-	Records   []Record
-	Functions []Function
-	Entry     int
+	Records    []Record
+	Composites CompositeTypes
+	Functions  []Function
+	Entry      int
 }
 
 // Record holds declaration-order field types. Its table index is its nominal
@@ -145,7 +149,7 @@ func OptionalPayload(kind Kind) Kind {
 	}
 }
 
-func IsValue(records []Record, kind Kind) bool {
+func isCompactValue(records []Record, kind Kind) bool {
 	if payload := OptionalPayload(kind); payload != 0 {
 		kind = payload
 	} else if element := ListElement(kind); element != 0 {
@@ -155,10 +159,12 @@ func IsValue(records []Record, kind Kind) bool {
 	return record || IsPrimitiveValue(kind)
 }
 
-// ValidateRecordSchemas checks field kinds and rejects required field cycles.
-// Lists and nominal optionals can hold no records, so their kinds introduce no
-// required edges.
-func ValidateRecordSchemas(records []Record) error {
+// ValidateSchemas checks type descriptors and record fields. Lists and
+// optionals can hold no records, so only required record fields form edges.
+func (types CompositeTypes) ValidateSchemas(records []Record) error {
+	if err := types.validate(records); err != nil {
+		return err
+	}
 	const (
 		visiting = 1
 		complete = 2
@@ -184,7 +190,7 @@ func ValidateRecordSchemas(records []Record) error {
 			top.nextField++
 			kind := fields[field]
 			if IsPrimitiveValue(kind) ||
-				(ListElement(kind) != 0 || OptionalPayload(kind) >= RecordBase) && IsValue(records, kind) {
+				(types.ListElement(kind) != 0 || types.OptionalPayload(kind) >= RecordBase) && types.IsValue(records, kind) {
 				continue
 			}
 			if _, ok := RecordFor(records, kind); !ok {
@@ -300,7 +306,7 @@ func invalid(source token.Position, format string, args ...any) error {
 // Validate checks structure and types everywhere, and definite local
 // initialization on every reachable control-flow path.
 func Validate(program Program) error {
-	if err := ValidateRecordSchemas(program.Records); err != nil {
+	if err := program.Composites.ValidateSchemas(program.Records); err != nil {
 		return &ValidationError{Detail: err.Error()}
 	}
 	if program.Entry < 0 || program.Entry >= len(program.Functions) {
@@ -311,7 +317,7 @@ func Validate(program Program) error {
 		return invalid(entry.Source, "entry function must take no parameters and return Void")
 	}
 	for _, function := range program.Functions {
-		if function.Result != Void && !IsValue(program.Records, function.Result) {
+		if function.Result != Void && !program.Composites.IsValue(program.Records, function.Result) {
 			return invalid(function.Source, "invalid function result type %s", function.Result)
 		}
 		if len(function.Params) > len(function.Locals) {
@@ -321,7 +327,7 @@ func Validate(program Program) error {
 			if slot < len(function.Params) && kind != function.Params[slot] {
 				return invalid(function.Source, "parameter %d does not match its local slot", slot)
 			}
-			if !IsValue(program.Records, kind) {
+			if !program.Composites.IsValue(program.Records, kind) {
 				return invalid(function.Source, "invalid local type %s in slot %d", kind, slot)
 			}
 		}
@@ -424,8 +430,8 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 		}
 		return nil
 	case None, Some:
-		payload := OptionalPayload(inst.Type)
-		if payload == 0 || !IsValue(program.Records, inst.Type) || inst.Index != 0 {
+		payload := program.Composites.OptionalPayload(inst.Type)
+		if payload == 0 || !program.Composites.IsValue(program.Records, inst.Type) || inst.Index != 0 {
 			return invalid(inst.Source, "optional construction requires a known optional result type")
 		}
 		if inst.Op == None {
@@ -433,13 +439,14 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 		}
 		return expect(inst.Type, payload)
 	case IsPresent, Unwrap:
-		if len(operands) != 1 || OptionalPayload(operands[0]) == 0 || !IsValue(program.Records, operands[0]) || inst.Index != 0 {
+		if len(operands) != 1 || program.Composites.OptionalPayload(operands[0]) == 0 ||
+			!program.Composites.IsValue(program.Records, operands[0]) || inst.Index != 0 {
 			return invalid(inst.Source, "optional operation requires one known optional operand")
 		}
 		if inst.Op == IsPresent {
 			return expect(Bool, operands[0])
 		}
-		return expect(OptionalPayload(operands[0]), operands[0])
+		return expect(program.Composites.OptionalPayload(operands[0]), operands[0])
 	case MakeRecord:
 		record, ok := RecordFor(program.Records, inst.Type)
 		if !ok || !slices.Equal(operands, record.Fields) {
@@ -456,8 +463,8 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 		}
 		return nil
 	case MakeList:
-		element := ListElement(inst.Type)
-		if element == 0 || !IsValue(program.Records, inst.Type) || inst.Index != 0 {
+		element := program.Composites.ListElement(inst.Type)
+		if element == 0 || !program.Composites.IsValue(program.Records, inst.Type) || inst.Index != 0 {
 			return invalid(inst.Source, "list construction requires a known element type and no index")
 		}
 		for _, operand := range operands {
@@ -467,13 +474,13 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 		}
 		return nil
 	case ListAt, ListLength:
-		if len(operands) == 0 || inst.Index != 0 || !IsValue(program.Records, operands[0]) || ListElement(operands[0]) == 0 {
+		if len(operands) == 0 || inst.Index != 0 || !program.Composites.IsValue(program.Records, operands[0]) || program.Composites.ListElement(operands[0]) == 0 {
 			return invalid(inst.Source, "list operation requires a known list type")
 		}
 		if inst.Op == ListLength {
 			return expect(Int, operands[0])
 		}
-		return expect(ListElement(operands[0]), operands[0], Int)
+		return expect(program.Composites.ListElement(operands[0]), operands[0], Int)
 	default:
 		return invalid(inst.Source, "unknown operation %d", inst.Op)
 	}
