@@ -108,6 +108,9 @@ func Named(name string) *NamedType {
 // EnumType carries the resolved declaration of a named enum.
 type EnumType struct {
 	Declaration *ast.EnumDecl
+	// Payloads is indexed by variant ordinal when a declaration has payloads.
+	// A nil entry denotes a unit variant.
+	Payloads []Type
 }
 
 func (e *EnumType) TypeName() string { return e.Declaration.Name }
@@ -120,7 +123,15 @@ func (e *EnumType) IsAssignableTo(other Type) bool {
 	return ok && e.Declaration == target.Declaration
 }
 
-func (e *EnumType) Classification() Classification { return ClassPublic }
+func (e *EnumType) Classification() Classification {
+	classification := ClassPublic
+	for _, payload := range e.Payloads {
+		if record, ok := payload.(*NamedType); ok {
+			classification = max(classification, record.Classification())
+		}
+	}
+	return classification
+}
 
 // ModuleType represents an imported module namespace.
 type ModuleType struct {

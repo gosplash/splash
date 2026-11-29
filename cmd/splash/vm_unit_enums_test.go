@@ -233,14 +233,18 @@ func TestVMUnitEnumMatchPreservesEmptyRecordArgument(t *testing.T) {
 }
 
 func TestGoArtifactPreservesDormantLegacyMatch(t *testing.T) {
-	for _, test := range []struct{ name, declaration string }{
-		{"literal pattern", "fn dormant() { match 0 { 0 => 1 } }"},
-		{"scalar binding", "fn dormant() { match 0 { n => n } }"},
-		{"payload binding", "enum Shape { Circle(Int) }\nfn dormant(s: Shape) { match s { Shape.Circle(radius) => radius } }"},
-		{"payload constructor subject", "enum Shape { Circle(Int) }\nfn dormant() { match Shape.Circle(42) { Shape.Circle(radius) => radius } }"},
-		{"opaque subject", "fn dormant() { match unknownSubject { n => n } }"},
-		{"omitted enum expression", "enum State { Ready }\nfn zero(state: State) -> Int { return 0 }\nfn dormant() { match zero(State.Ready) { 0 => 1 } }"},
-		{"empty record operands", "type Empty {}\nfn dormant() { match Empty{} == Empty{} { true => 1 } }"},
+	for _, test := range []struct {
+		name, declaration string
+		complete          bool
+	}{
+		{"literal pattern", "fn dormant() { match 0 { 0 => 1 } }", false},
+		{"scalar binding", "fn dormant() { match 0 { n => n } }", false},
+		{"payload binding", "enum Shape { Circle(Int) }\nfn dormant(s: Shape) { match s { Shape.Circle(radius) => radius } }", true},
+		{"payload constructor subject", "enum Shape { Circle(Int) }\nfn dormant() { match Shape.Circle(42) { Shape.Circle(radius) => radius } }", true},
+		{"legacy payload literal pattern", "enum Shape { Circle(Int) }\nfn dormant(s: Shape) { match s { Shape.Circle(42) => 1 } }", false},
+		{"opaque subject", "fn dormant() { match unknownSubject { n => n } }", false},
+		{"omitted enum expression", "enum State { Ready }\nfn zero(state: State) -> Int { return 0 }\nfn dormant() { match zero(State.Ready) { 0 => 1 } }", false},
+		{"empty record operands", "type Empty {}\nfn dormant() { match Empty{} == Empty{} { true => 1 } }", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\n"+test.declaration+"\nfn main() { println(42) }\n")
@@ -252,8 +256,12 @@ func TestGoArtifactPreservesDormantLegacyMatch(t *testing.T) {
 				t.Fatalf("native Go returned %q, want 42", output)
 			}
 			facts, err := captureStdout(t, func() error { return runEffects(entry) })
-			if err != nil || !strings.Contains(facts, "unsupported expression") {
-				t.Fatalf("effects returned %q, %v, want incomplete legacy match coverage", facts, err)
+			wantCoverage := "unsupported expression"
+			if test.complete {
+				wantCoverage = "- dormant: none (declared)\n  inferred: none\n  coverage: complete"
+			}
+			if err != nil || !strings.Contains(facts, wantCoverage) {
+				t.Fatalf("effects returned %q, %v, want %q", facts, err, wantCoverage)
 			}
 		})
 	}

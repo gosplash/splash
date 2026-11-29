@@ -14,6 +14,13 @@ import (
 type EnumVariantRef struct {
 	Declaration *ast.EnumDecl
 	Index       int
+	Payload     types.Type
+}
+
+// EnumPattern records the resolved variant and optional lexical binding.
+type EnumPattern struct {
+	Variant EnumVariantRef
+	Binding *ast.Ident
 }
 
 func (tc *TypeChecker) enumErrorf(pos token.Position, format string, args ...any) {
@@ -51,75 +58,203 @@ func enumNamespace(expr ast.Expr, typ types.Type, env *Env, typed *TypedFile) *t
 	return nil
 }
 
-func (tc *TypeChecker) checkEnumVariant(expr *ast.MemberExpr, enum *types.EnumType, typed *TypedFile) types.Type {
+func (tc *TypeChecker) checkEnumDecl(decl *ast.EnumDecl, typed *TypedFile) {
+	enum, _ := typed.Types[decl].(*types.EnumType)
+	if enum == nil {
+		return
+	}
+	for index, variant := range decl.Variants {
+		if variant.Payload == nil {
+			continue
+		}
+		if enum.Payloads == nil {
+			enum.Payloads = make([]types.Type, len(decl.Variants))
+		}
+		payload := tc.resolveTypeExpr(variant.Payload, nil, false)
+		enum.Payloads[index] = payload
+		typed.Types[variant.Payload] = payload
+	}
+}
+
+func supportsEnumPayload(syntax ast.TypeExpr, payload types.Type) bool {
+	named, ok := syntax.(*ast.NamedTypeExpr)
+	if !ok || len(named.TypeArgs) != 0 {
+		return false
+	}
+	switch payload {
+	case types.Int, types.Bool, types.String:
+		return true
+	}
+	record, ok := payload.(*types.NamedType)
+	return ok && record.Declaration != nil && len(record.Declaration.TypeParams) == 0
+}
+
+func (tc *TypeChecker) checkEnumVariant(expr *ast.MemberExpr, enum *types.EnumType, typed *TypedFile, callee bool) types.Type {
 	index := slices.IndexFunc(enum.Declaration.Variants, func(variant ast.EnumVariant) bool {
 		return variant.Name == expr.Member
 	})
+	var payload types.Type
+	if index >= 0 && enum.Payloads != nil {
+		payload = enum.Payloads[index]
+	}
 	switch {
 	case expr.Optional:
 		tc.enumErrorf(expr.Pos(), "enum variant selection requires a static member")
 	case index < 0:
 		tc.enumErrorf(expr.Pos(), "enum %s has no variant %q", enum.TypeName(), expr.Member)
-	case enum.Declaration.Variants[index].Payload != nil:
-		tc.errorf(expr.Pos(), "enum variant %q has a payload", expr.Member)
+	case payload != nil && !supportsEnumPayload(enum.Declaration.Variants[index].Payload, payload):
+		tc.errorf(expr.Pos(), "enum variant %q has a payload outside the supported subset", expr.Member)
+	case payload != nil && !callee:
+		tc.enumErrorf(expr.Pos(), "enum variant %q has a payload and requires one argument", expr.Member)
 	default:
 		if typed.EnumVariants == nil {
 			typed.EnumVariants = make(map[*ast.MemberExpr]EnumVariantRef)
 		}
-		typed.EnumVariants[expr] = EnumVariantRef{Declaration: enum.Declaration, Index: index}
-		return enum
+		typed.EnumVariants[expr] = EnumVariantRef{Declaration: enum.Declaration, Index: index, Payload: payload}
 	}
-	// Keep the owning type on the invalid expression so a match can
-	// report the bad constructor without treating it as a legacy subject.
+	// Keep the owning type on invalid expressions so the match checker
+	// can report the bad variant rather than assuming an opaque subject.
 	return enum
+}
+
+func (tc *TypeChecker) checkEnumConstructor(call *ast.CallExpr, member *ast.MemberExpr, variant EnumVariantRef, args []types.Type, typed *TypedFile) {
+	switch {
+	case variant.Payload == nil:
+		tc.enumErrorf(call.Pos(), "unit enum variant %q is a value and cannot be called", member.Member)
+	case len(call.TypeArgs) != 0 || len(args) != 1:
+		tc.enumErrorf(call.Pos(), "enum variant %q requires exactly one payload argument and no type arguments", member.Member)
+	case args[0] == types.Unknown || !args[0].IsAssignableTo(variant.Payload):
+		tc.enumErrorf(call.Args[0].Pos(), "enum variant %q requires the exact declared payload type %s, got %s",
+			member.Member, variant.Payload.TypeName(), args[0].TypeName())
+	default:
+		if typed.EnumConstructors == nil {
+			typed.EnumConstructors = make(map[*ast.CallExpr]EnumVariantRef)
+		}
+		typed.EnumConstructors[call] = variant
+	}
+}
+
+func payloadPattern(pattern ast.Expr) (*ast.MemberExpr, *ast.Ident) {
+	call, ok := pattern.(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 || len(call.TypeArgs) != 0 {
+		return nil, nil
+	}
+	member, _ := call.Callee.(*ast.MemberExpr)
+	binding, _ := call.Args[0].(*ast.Ident)
+	return member, binding
+}
+
+func (tc *TypeChecker) checkEnumPattern(pattern ast.Expr, env *Env, typed *TypedFile, typeParams map[string]types.Type) (EnumPattern, bool) {
+	member, bare := pattern.(*ast.MemberExpr)
+	var binding *ast.Ident
+	if !bare {
+		member, binding = payloadPattern(pattern)
+	}
+	if member == nil {
+		// Preserve a specific constructor diagnostic for an invalid pattern,
+		// such as a literal passed in place of a binding.
+		if call, ok := pattern.(*ast.CallExpr); ok {
+			if callee, ok := call.Callee.(*ast.MemberExpr); ok {
+				tc.checkExprInContext(callee, env, typed, typeParams, calleeExpr)
+				if variant, ok := typed.EnumVariants[callee]; ok && variant.Payload != nil {
+					tc.enumErrorf(pattern.Pos(), "enum variant %q has a payload and its pattern requires one binding", callee.Member)
+				}
+				return EnumPattern{}, false
+			}
+		}
+		tc.checkExpr(pattern, env, typed, typeParams)
+		return EnumPattern{}, false
+	}
+	tc.checkExprInContext(member, env, typed, typeParams, calleeExpr)
+	variant, resolved := typed.EnumVariants[member]
+	if !resolved {
+		return EnumPattern{}, false
+	}
+	switch {
+	case variant.Payload != nil && binding == nil:
+		tc.enumErrorf(pattern.Pos(), "enum variant %q has a payload and its pattern requires one binding", member.Member)
+	case variant.Payload == nil && binding != nil:
+		tc.enumErrorf(pattern.Pos(), "unit enum variant %q does not bind a payload", member.Member)
+	default:
+		if binding != nil && binding.Name == "_" {
+			binding = nil
+		}
+		return EnumPattern{Variant: variant, Binding: binding}, true
+	}
+	return EnumPattern{}, false
 }
 
 func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFile, typeParams map[string]types.Type) types.Type {
 	facts, diagnostics := *tc.currentFacts, len(tc.diags)
-	subject := tc.checkExprInContext(expr.Subject, env, typed, typeParams, true)
+	subject := tc.checkExprInContext(expr.Subject, env, typed, typeParams, namespaceExpr)
 	enum, isEnum := subject.(*types.EnumType)
-	unitEnum := isEnum && len(enum.Declaration.Variants) != 0 &&
-		!slices.ContainsFunc(enum.Declaration.Variants, func(variant ast.EnumVariant) bool { return variant.Payload != nil })
-	if !unitEnum {
+	if !isEnum || len(enum.Declaration.Variants) == 0 {
 		return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
+	}
+	for index, payload := range enum.Payloads {
+		if payload != nil && !supportsEnumPayload(enum.Declaration.Variants[index].Payload, payload) {
+			return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
+		}
 	}
 	if enumNamespace(expr.Subject, subject, env, typed) != nil {
 		tc.enumErrorf(expr.Subject.Pos(), "enum type %s is not a value", enum.TypeName())
 	}
 	legacy := slices.ContainsFunc(expr.Arms, func(arm ast.MatchArm) bool {
-		_, binding := arm.Pattern.(*ast.Ident)
-		return binding
+		if _, binding := arm.Pattern.(*ast.Ident); binding {
+			return true
+		}
+		if enum.Payloads != nil {
+			if _, member := arm.Pattern.(*ast.MemberExpr); !member {
+				constructor, binding := payloadPattern(arm.Pattern)
+				return constructor == nil || binding == nil
+			}
+		}
+		return false
 	})
 	if !legacy {
-		if typed.UnitMatches == nil {
-			typed.UnitMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
+		if typed.EnumMatches == nil {
+			typed.EnumMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
 		}
-		typed.UnitMatches[expr] = enum.Declaration
+		typed.EnumMatches[expr] = enum.Declaration
 	}
 	seen := make([]bool, len(enum.Declaration.Variants))
 	var result types.Type
 	// Variant-only matches contribute every arm to source verification.
 	// With legacy patterns, probe only the explicit variant arms for errors.
 	for _, arm := range expr.Arms {
-		member, memberPattern := arm.Pattern.(*ast.MemberExpr)
-		if legacy && !memberPattern {
-			continue
+		if legacy {
+			_, member := arm.Pattern.(*ast.MemberExpr)
+			constructor, binding := payloadPattern(arm.Pattern)
+			if !member && (constructor == nil || binding == nil) {
+				continue
+			}
 		}
-		tc.checkExpr(arm.Pattern, env, typed, typeParams)
-		variant, resolved := typed.EnumVariants[member]
+		pattern, resolved := tc.checkEnumPattern(arm.Pattern, env, typed, typeParams)
 		if legacy && !resolved {
 			continue
 		}
-		body := tc.checkExpr(arm.Body, env, typed, typeParams)
+		variant := pattern.Variant
+		armEnv := env
+		if pattern.Binding != nil {
+			armEnv = NewEnv(env)
+			armEnv.symbols[pattern.Binding.Name] = binding{typ: variant.Payload, local: LocalBinding{Match: pattern.Binding}}
+		}
+		body := tc.checkExpr(arm.Body, armEnv, typed, typeParams)
 		switch {
 		case !resolved:
 			tc.enumErrorf(arm.Pos, "match pattern must name a unit enum variant")
 		case variant.Declaration != enum.Declaration:
 			tc.enumErrorf(arm.Pos, "match pattern belongs to a different enum")
 		case seen[variant.Index]:
-			tc.enumErrorf(arm.Pos, "duplicate match pattern for %q", member.Member)
+			tc.enumErrorf(arm.Pos, "duplicate match pattern for %q", variant.Declaration.Variants[variant.Index].Name)
 		default:
 			seen[variant.Index] = true
+			if !legacy {
+				if typed.EnumPatterns == nil {
+					typed.EnumPatterns = make(map[ast.Expr]EnumPattern)
+				}
+				typed.EnumPatterns[arm.Pattern] = pattern
+			}
 		}
 		if legacy {
 			continue

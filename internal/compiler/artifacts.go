@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"gosplash.dev/splash/internal/ast"
@@ -40,23 +41,32 @@ func (v *VerifiedProgram) emitGo(executable bool) (string, error) {
 		return "", ErrUnverifiedProgram
 	}
 	p := v.verified
-	var unitEnumForms map[ast.Expr]bool
+	var enumForms map[ast.Expr]bool
 	for _, module := range p.modules {
-		if unitEnumForms == nil && (len(module.EnumVariants) != 0 || len(module.ExhaustiveMatches) != 0) {
-			unitEnumForms = make(map[ast.Expr]bool)
+		if enumForms == nil && (len(module.EnumVariants) != 0 || len(module.EnumConstructors) != 0 || len(module.ExhaustiveMatches) != 0) {
+			enumForms = make(map[ast.Expr]bool)
 		}
-		for expr := range module.EnumVariants {
-			unitEnumForms[expr] = true
+		for expr, variant := range module.EnumVariants {
+			if variant.Payload == nil {
+				enumForms[expr] = true
+			}
 		}
-		for expr := range module.ExhaustiveMatches {
-			unitEnumForms[expr] = true
+		for expr := range module.EnumConstructors {
+			enumForms[expr] = true
+		}
+		for expr, declaration := range module.ExhaustiveMatches {
+			// The Go backend historically emitted an opaque stub for payload
+			// enum matches. Keep programs with dormant stubs buildable.
+			if !slices.ContainsFunc(declaration.Variants, func(variant ast.EnumVariant) bool { return variant.Payload != nil }) {
+				enumForms[expr] = true
+			}
 		}
 	}
 	source, err := codegen.NewGoBackend().Emit(p.merged, codegen.Options{
 		ApprovalCallers:    p.graph.Callers(p.graph.ApprovalFunctions()),
 		FunctionKey:        p.graph.FunctionKey,
 		FunctionReferences: p.functionReferences,
-		UnitEnumForms:      unitEnumForms,
+		EnumForms:          enumForms,
 		PrintlnCalls:       p.printlnCalls,
 		LocalNames:         p.localNames,
 		Entry:              p.modules[len(p.modules)-1].File,

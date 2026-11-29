@@ -1,0 +1,117 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func TestVMPayloadEnumWarehouseOutcome(t *testing.T) {
+	dir := t.TempDir()
+	writeSplashFile(t, dir, "allocation.splash", `module allocation
+expose Outcome, offer
+type Shipment { units: Int unit_cents: Int }
+enum Outcome { Packed(Shipment) Waiting(Int) Empty Failed(Int) }
+fn prepare(units: Int) -> Int { println("prepare") return units }
+fn offer(units: Int) -> Outcome {
+    if units > 0 {
+        return Outcome.Packed(Shipment { units: prepare(units), unit_cents: 125 })
+    }
+    return Outcome.Waiting(3)
+}
+`)
+	entry := writeSplashFile(t, dir, "main.splash", `module app
+use allocation as warehouse
+fn fault() -> Int { return 1 / 0 }
+fn cents(state: warehouse.Outcome) -> Int {
+    let shipment = 100
+    return match state {
+        warehouse.Outcome.Packed(shipment) => shipment.units * shipment.unit_cents + 100,
+        warehouse.Outcome.Waiting(missing) => 100 - shipment - missing,
+        warehouse.Outcome.Failed(_) => fault(),
+        warehouse.Outcome.Empty => 0
+    }
+}
+fn main() {
+    println(cents(warehouse.offer(5)))
+    println(cents(warehouse.offer(0)))
+    println(cents(warehouse.Outcome.Empty))
+}
+`)
+	binary := buildSplashCLI(t)
+	for _, slots := range []string{"7", "6"} {
+		t.Run(slots, func(t *testing.T) {
+			command := exec.Command(binary, "run", entry, "--backend", "vm", "--max-aggregate-slots", slots)
+			command.Env = append(os.Environ(), "PATH="+t.TempDir())
+			var stdout, stderr bytes.Buffer
+			command.Stdout, command.Stderr = &stdout, &stderr
+			err := command.Run()
+			if slots == "7" {
+				if err != nil || stdout.String() != "prepare\n725\n-3\n0\n" || stderr.Len() != 0 {
+					t.Fatalf("run returned %v, stdout %q, stderr %q, want the Warehouse outcomes", err, &stdout, &stderr)
+				}
+				return
+			}
+			if err == nil || stdout.String() != "prepare\n725\n" ||
+				!strings.Contains(stderr.String(), "SPLASH_VM_AGGREGATE_SLOT_LIMIT: aggregate construction needs 2 slots with 1 remaining") {
+				t.Fatalf("run returned %v, stdout %q, stderr %q, want denial before second outcome", err, &stdout, &stderr)
+			}
+		})
+	}
+}
+
+func TestPayloadEnumSourceRejectsMalformedConstructionAndMatches(t *testing.T) {
+	dir := t.TempDir()
+	writeSplashFile(t, dir, "shipping.splash", "module shipping\ntype Pack { units: Int }\n")
+	for _, test := range []struct{ name, body, diagnostic string }{
+		{"missing argument", "let item = Status.Count()", "requires exactly one payload argument"},
+		{"extra argument", "let item = Status.Count(1, 2)", "requires exactly one payload argument"},
+		{"bare variant", "let item = Status.Count", "has a payload and requires one argument"},
+		{"scalar mismatch", "let item = Status.Count(true)", "requires the exact declared payload type Int, got Bool"},
+		{"nominal mismatch", "let item = Status.Packed(shipping.Pack { units: 1 })", "requires the exact declared payload type Pack"},
+		{"missing variant", "let item = match state { Status.Count(n) => n }", "nonexhaustive match, missing Status.Packed"},
+		{"duplicate variant", "let item = match state { Status.Count(n) => n, Status.Count(n) => n, Status.Packed(p) => p.units, Status.Empty => 0 }", "duplicate match pattern"},
+		{"bad unit pattern", "let item = match state { Status.Count(n) => n, Status.Packed(p) => p.units, Status.Empty(n) => n }", "does not bind a payload"},
+		{"missing binding", "let item = match state { Status.Count => 2, Status.Packed(p) => p.units, Status.Empty => 0 }", "pattern requires one binding"},
+		{"binder scope", "let item = match state { Status.Count(n) => n, Status.Packed(p) => p.units, Status.Empty => n }", "undefined: n"},
+		{"wrong enum pattern", "let item = match state { Other.Count(n) => n, Status.Packed(p) => p.units, Status.Empty => 0 }", "match pattern belongs to a different enum"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := writeSplashFile(t, dir, "main.splash", "module app\nuse shipping\n"+
+				"type Pack { units: Int }\nenum Status { Count(Int) Packed(Pack) Empty }\nenum Other { Count(Int) }\n"+
+				"fn consume(state: Status) { "+test.body+" }\nfn main() {}\n")
+			out, diagnostics, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+			if err == nil || out != "" || !strings.Contains(diagnostics, test.diagnostic) {
+				t.Fatalf("check returned %v, stdout %q and stderr %q, want %q", err, out, diagnostics, test.diagnostic)
+			}
+		})
+	}
+}
+
+func TestPayloadEnumRetainsUnselectedPolicyEvidence(t *testing.T) {
+	for _, test := range []struct{ name, header, other, expected string }{
+		{"redline call", "redline fn forbidden(value: Int) -> Int { return value }", "forbidden(quantity)", "choose → forbidden"},
+		{"inferred operation", "use std/ai", `ai.prompt<Int>("unselected")`, "choose -> std/ai.prompt"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\n"+test.header+"\n"+
+				"enum Status { Ready Held(Int) }\nagent fn choose() -> Int {"+
+				" return match Status.Ready { Status.Ready => 0, Status.Held(quantity) => "+test.other+" } }\nfn main() {}\n")
+			out, diagnostics, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+			if err == nil || out != "" || !strings.Contains(diagnostics, test.expected) {
+				t.Fatalf("check returned %v, stdout %q and stderr %q, want %q", err, out, diagnostics, test.expected)
+			}
+		})
+	}
+}
+
+func TestGoArtifactRejectsRenderedPayloadEnumConstructor(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready(Int) }\n"+
+		"fn main() { let ready = State.Ready(7) println(42) }\n")
+	out, err := captureStdout(t, func() error { return runEmit(entry) })
+	if err == nil || out != "" || !strings.Contains(err.Error(), "Go backend does not support payload enum constructors") {
+		t.Fatalf("Go emit returned %q, %v, want unsupported payload constructor", out, err)
+	}
+}

@@ -686,7 +686,7 @@ Splash `type` declarations become Go `struct` types. Field names are emitted as-
 
 ### 11.3 Enum Types
 
-The Go backend emits enum declarations as marker interfaces and variant structs. Go artifact production rejects resolved unit enum constructors and fully checked unit-enum matches that would be emitted. The historical Go lowering for other matches panics if reached. Go omits record field and parameter defaults, including enum expressions in those defaults. The VM supports unit enum values and exhaustive matches over them and rejects declarations with defaults at admission.
+The Go backend emits enum declarations as marker interfaces and variant structs. Go artifact production rejects resolved enum constructors and fully checked unit-enum matches that would be emitted. The historical Go lowering for payload-enum and other legacy matches panics if reached. Go omits record field and parameter defaults, including enum expressions in those defaults. The VM supports unit variants and one `Int`, `Bool`, `String` or supported nominal record payload per variant. An exhaustive match can bind a payload for its arm with `Variant(binding)` using the qualified variant name. The VM rejects declarations with defaults at admission.
 
 ### 11.4 The Agent Error Boundary
 
