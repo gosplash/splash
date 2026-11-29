@@ -30,11 +30,14 @@ func TestRunVMCli(t *testing.T) {
 	t.Run("help", func(t *testing.T) {
 		output, err := exec.Command(binary, "run", "--help").CombinedOutput()
 		if err != nil || !strings.Contains(string(output), "--backend vm") ||
-			!strings.Contains(string(output), "1000000") || !strings.Contains(string(output), "256") {
+			!strings.Contains(string(output), "1000000") || !strings.Contains(string(output), "256") ||
+			!strings.Contains(string(output), "--max-aggregate-slots") {
 			t.Fatalf("run help = %q, %v", output, err)
 		}
 	})
 	const hello = `println("hello")`
+	const list = `println([42][0])`
+	const emptyList = "let empty: List<Int> = []\nprintln(42)"
 	analyticError := `let value: Int = "no"`
 	for _, test := range []struct {
 		name, body        string
@@ -52,6 +55,14 @@ func TestRunVMCli(t *testing.T) {
 		{name: "runtime", body: "println(4 / 0)", wantError: "SPLASH_RUNTIME_DIVISION_BY_ZERO"},
 		{name: "instruction limit", body: hello, options: []string{"--backend", "vm", "--max-instructions", "0"}, wantError: "SPLASH_VM_INSTRUCTION_LIMIT"},
 		{name: "frame limit", body: hello, options: []string{"--backend", "vm", "--max-frames", "0"}, wantError: "SPLASH_VM_FRAME_LIMIT"},
+		{name: "default aggregate limit", body: list, stdout: "42\n"},
+		{name: "exact aggregate limit", body: list, options: []string{"--backend", "vm", "--max-aggregate-slots", "2"}, stdout: "42\n"},
+		{name: "aggregate slot limit", body: list, options: []string{"--backend", "vm", "--max-aggregate-slots", "1"}, wantError: "SPLASH_VM_AGGREGATE_SLOT_LIMIT"},
+		{name: "empty list needs one slot", body: emptyList, options: []string{"--backend", "vm", "--max-aggregate-slots", "1"}, stdout: "42\n"},
+		{name: "zero slots reject empty list", body: emptyList, options: []string{"--backend", "vm", "--max-aggregate-slots", "0"}, wantError: "SPLASH_VM_AGGREGATE_SLOT_LIMIT"},
+		{name: "zero slots allow scalars", body: hello, options: []string{"--backend", "vm", "--max-aggregate-slots", "0"}, stdout: "hello\n"},
+		{name: "negative aggregate limit", body: hello, options: []string{"--backend", "vm", "--max-aggregate-slots", "-1"}, wantError: "invalid value \"-1\" for flag -max-aggregate-slots"},
+		{name: "overflowing aggregate limit", body: hello, options: []string{"--backend", "vm", "--max-aggregate-slots", "18446744073709551616"}, wantError: "value out of range"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := writeSplashFile(t, workspace, "main.splash", "module main\nfn main() {\n"+test.body+"\n}\n")
