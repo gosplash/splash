@@ -9,6 +9,7 @@ import (
 type LocalBinding struct {
 	Param *ast.Param
 	Let   *ast.LetStmt
+	For   *ast.ForStmt
 }
 
 type binding struct {
@@ -17,6 +18,7 @@ type binding struct {
 	imported  ast.Node
 	ambiguous bool
 	println   bool
+	stdlibAI  bool
 	local     LocalBinding
 }
 

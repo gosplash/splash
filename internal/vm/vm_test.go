@@ -3,7 +3,9 @@ package vm
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math"
+	"slices"
 	"testing"
 
 	"gosplash.dev/splash/internal/bytecode"
@@ -100,6 +102,108 @@ func TestRecordValuesAreImmutableAndRuntimeOwned(t *testing.T) {
 	copy.Kind = ir.Int
 	_, err = first.Invoke(3, []Value{copy})
 	requireError(t, err, InvalidInvocation, 0, 0, token.Position{})
+}
+
+func TestNestedRecordValuesRetainImmutableRuntimeHandles(t *testing.T) {
+	inner, outer := ir.RecordBase, ir.RecordBase+1
+	program := bytecode.Program{
+		Entry: -1, Records: []ir.Record{{Fields: []ir.Kind{ir.Int}}, {Fields: []ir.Kind{inner}}},
+		Functions: []bytecode.Function{
+			{Result: inner, Code: []bytecode.Instruction{{Op: bytecode.Const, Kind: ir.Int, Int: 42}, {Op: bytecode.MakeRecord, Kind: inner}, {Op: bytecode.Return}}},
+			{Params: []ir.Kind{inner}, Locals: []ir.Kind{inner}, Result: outer, Code: []bytecode.Instruction{{Op: bytecode.Load}, {Op: bytecode.MakeRecord, Kind: outer}, {Op: bytecode.Return}}},
+			{Params: []ir.Kind{outer}, Locals: []ir.Kind{outer}, Result: inner, Code: []bytecode.Instruction{{Op: bytecode.Load}, {Op: bytecode.GetField, Kind: outer}, {Op: bytecode.Return}}},
+			{Params: []ir.Kind{inner}, Locals: []ir.Kind{inner}, Result: ir.Int, Code: []bytecode.Instruction{{Op: bytecode.Load}, {Op: bytecode.GetField, Kind: inner}, {Op: bytecode.Return}}},
+		},
+	}
+	limits := Limits{Instructions: 6, Frames: 1}
+	runtime, err := New(program, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := New(program, nil, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program.Records[1].Fields[0] = ir.Bool
+	program.Records[1].Fields = append(program.Records[1].Fields, ir.Int)
+	original, err := runtime.Invoke(0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapped, err := runtime.Invoke(1, []Value{original})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected, err := runtime.Invoke(2, []Value{wrapped})
+	if err != nil || projected != original {
+		t.Fatalf("nested projection returned %v, %v; want original immutable handle", projected, err)
+	}
+	got, err := runtime.Invoke(3, []Value{projected})
+	if err != nil || got != (Value{Kind: ir.Int, Int: 42}) {
+		t.Fatalf("projected leaf returned %v, %v", got, err)
+	}
+	_, err = other.Invoke(1, []Value{projected})
+	requireError(t, err, InvalidInvocation, 0, 0, token.Position{})
+	_, err = other.Invoke(2, []Value{wrapped})
+	requireError(t, err, InvalidInvocation, 0, 0, token.Position{})
+}
+
+func BenchmarkNestedRecordValues(b *testing.B) {
+	for _, size := range []struct{ depth, fields int }{{1, 1}, {8, 1}, {32, 1}, {8, 8}, {8, 32}} {
+		b.Run(fmt.Sprintf("depth=%d/fields=%d", size.depth, size.fields), func(b *testing.B) {
+			var records []ir.Record
+			const leafValue = 42
+			construct := []bytecode.Instruction{{Op: bytecode.Const, Kind: ir.Int, Int: leafValue}}
+			for level := range size.depth {
+				fields := slices.Repeat([]ir.Kind{ir.Int}, size.fields)
+				kind := ir.RecordBase + ir.Kind(level)
+				if level > 0 {
+					fields[0] = kind - 1
+				}
+				records = append(records, ir.Record{Fields: fields})
+				for range size.fields - 1 {
+					construct = append(construct, bytecode.Instruction{Op: bytecode.Const, Kind: ir.Int})
+				}
+				construct = append(construct, bytecode.Instruction{Op: bytecode.MakeRecord, Kind: kind})
+			}
+			construct = append(construct, bytecode.Instruction{Op: bytecode.Return})
+			root := ir.RecordBase + ir.Kind(size.depth-1)
+			project := []bytecode.Instruction{{Op: bytecode.Load}}
+			for level := size.depth - 1; level >= 0; level-- {
+				project = append(project, bytecode.Instruction{Op: bytecode.GetField, Kind: ir.RecordBase + ir.Kind(level)})
+			}
+			project = append(project, bytecode.Instruction{Op: bytecode.Return})
+			program := bytecode.Program{Entry: -1, Records: records, Functions: []bytecode.Function{
+				{Result: root, Code: construct},
+				{Params: []ir.Kind{root}, Locals: []ir.Kind{root}, Result: ir.Int, Code: project},
+			}}
+			runtime, err := New(program, nil, Limits{Instructions: uint64(len(construct) + len(project)), Frames: 1})
+			if err != nil {
+				b.Fatal(err)
+			}
+			value, err := runtime.Invoke(0, nil)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Run("construct", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					if _, err := runtime.Invoke(0, nil); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			b.Run("project", func(b *testing.B) {
+				b.ReportAllocs()
+				for b.Loop() {
+					got, err := runtime.Invoke(1, []Value{value})
+					if err != nil || got.Int != leafValue {
+						b.Fatalf("projection returned %v, %v", got, err)
+					}
+				}
+			})
+		})
+	}
 }
 
 func TestDispatchBudgetIsGlobalAcrossFrames(t *testing.T) {

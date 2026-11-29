@@ -7,6 +7,7 @@ import (
 
 	"gosplash.dev/splash/internal/ast"
 	"gosplash.dev/splash/internal/diagnostic"
+	"gosplash.dev/splash/internal/effects"
 	"gosplash.dev/splash/internal/lexer"
 	"gosplash.dev/splash/internal/parser"
 	"gosplash.dev/splash/internal/token"
@@ -17,12 +18,16 @@ import (
 type TypedFile struct {
 	File *ast.File
 	// Types retains expression, annotation, and declaration types from checking this file.
-	Types              map[ast.Node]types.Type
+	Types map[ast.Node]types.Type
+	// GenericSignatures retains declaration-scope types with named parameters.
+	// Call checking uses Types, where uninstantiated parameters are Unknown.
+	GenericSignatures  map[*ast.FunctionDecl]*types.FunctionType
 	FunctionReferences map[ast.Expr]*ast.FunctionDecl
 	LocalReferences    map[*ast.Ident]LocalBinding
 	PrintlnCalls       map[*ast.CallExpr]bool
 	UnresolvedCalls    map[*ast.CallExpr]bool
 	LocalNames         map[string]bool
+	EffectFacts        []effects.FunctionFacts
 }
 
 // moduleState is shared across the entire import chain (main file + all transitive imports).
@@ -42,6 +47,7 @@ type TypeChecker struct {
 	constraintDecls map[string]*ast.ConstraintDecl
 	moduleFunctions map[*types.ModuleType]map[string]*ast.FunctionDecl
 	diags           []diagnostic.Diagnostic
+	currentFacts    *effects.FunctionFacts
 	modules         *moduleState // nil if no loader configured
 }
 
@@ -127,15 +133,15 @@ func (tc *TypeChecker) pass1(file *ast.File, typed *TypedFile) {
 	for _, u := range file.Uses {
 		tc.processUseDecl(u)
 	}
-	recordNames := make(map[string]bool)
+	typeNames := make(map[string]bool)
 	for _, decl := range file.Declarations {
 		switch d := decl.(type) {
 		case *ast.TypeDecl:
-			if recordNames[d.Name] {
+			if typeNames[d.Name] {
 				tc.errorf(d.Position, "duplicate type %q in module", d.Name)
 				continue
 			}
-			recordNames[d.Name] = true
+			typeNames[d.Name] = true
 			nt := tc.buildNamedType(d)
 			tc.globals.Set(d.Name, nt)
 			typed.Types[d] = nt
@@ -143,7 +149,14 @@ func (tc *TypeChecker) pass1(file *ast.File, typed *TypedFile) {
 		case *ast.ConstraintDecl:
 			tc.constraintDecls[d.Name] = d
 		case *ast.EnumDecl:
-			tc.globals.Set(d.Name, types.Named(d.Name))
+			if typeNames[d.Name] {
+				tc.errorf(d.Position, "duplicate type %q in module", d.Name)
+				continue
+			}
+			typeNames[d.Name] = true
+			et := &types.EnumType{Declaration: d}
+			tc.globals.Set(d.Name, et)
+			typed.Types[d] = et
 		}
 	}
 	// Resolve signatures after all local type names are available.
@@ -154,7 +167,13 @@ func (tc *TypeChecker) pass1(file *ast.File, typed *TypedFile) {
 				tc.errorf(d.Position, "duplicate function %q in module", d.Name)
 			}
 			functionNames[d.Name] = true
-			ft := tc.buildFunctionType(d)
+			ft := tc.buildFunctionType(d, false)
+			if len(d.TypeParams) > 0 {
+				if typed.GenericSignatures == nil {
+					typed.GenericSignatures = make(map[*ast.FunctionDecl]*types.FunctionType)
+				}
+				typed.GenericSignatures[d] = tc.buildFunctionType(d, true)
+			}
 			tc.globals.symbols[d.Name] = binding{typ: ft, function: d}
 			typed.Types[d] = ft
 		}
@@ -166,7 +185,7 @@ func (tc *TypeChecker) processUseDecl(u *ast.UseDecl) {
 	switch u.Path {
 	case "std/ai":
 		// Inject 'ai' as an AIAdapter instance and 'AIError' as a named type.
-		tc.globals.Set("ai", types.Named("AIAdapter"))
+		tc.globals.symbols["ai"] = binding{typ: types.Named("AIAdapter"), stdlibAI: true}
 		tc.globals.Set("AIError", types.Named("AIError"))
 	default:
 		tc.loadUserModule(u)
@@ -258,6 +277,12 @@ func (tc *TypeChecker) injectModule(typed *TypedFile, u *ast.UseDecl) {
 				tc.setImportedBinding(d.Name, binding{typ: nt, imported: d})
 				namespaceExports[d.Name] = nt
 			}
+		case *ast.EnumDecl:
+			if exportAll || exposed[d.Name] {
+				et := typed.Types[d]
+				tc.setImportedBinding(d.Name, binding{typ: et, imported: d})
+				namespaceExports[d.Name] = et
+			}
 		case *ast.FunctionDecl:
 			if exportAll || exposed[d.Name] {
 				ft := typed.Types[d]
@@ -309,7 +334,7 @@ func (tc *TypeChecker) buildNamedType(d *ast.TypeDecl) *types.NamedType {
 	return nt
 }
 
-func (tc *TypeChecker) buildFunctionType(d *ast.FunctionDecl) *types.FunctionType {
+func (tc *TypeChecker) buildFunctionType(d *ast.FunctionDecl, retainTypeNames bool) *types.FunctionType {
 	var typeParams map[string]types.Type
 	if len(d.TypeParams) > 0 {
 		// Call signatures are not instantiated yet. Unresolved type parameters
@@ -317,6 +342,10 @@ func (tc *TypeChecker) buildFunctionType(d *ast.FunctionDecl) *types.FunctionTyp
 		typeParams = make(map[string]types.Type, len(d.TypeParams))
 		for _, param := range d.TypeParams {
 			typeParams[param.Name] = types.Unknown
+			if retainTypeNames {
+				// Inspection reports bounds separately from type references.
+				typeParams[param.Name] = &types.TypeParamType{Name: param.Name}
+			}
 		}
 	}
 	ft := &types.FunctionType{}
@@ -399,6 +428,14 @@ func (tc *TypeChecker) checkTypeDecl(d *ast.TypeDecl, typed *TypedFile) {
 }
 
 func (tc *TypeChecker) checkFunction(d *ast.FunctionDecl, typed *TypedFile) {
+	typed.EffectFacts = append(typed.EffectFacts, effects.FunctionFacts{Function: d})
+	tc.currentFacts = &typed.EffectFacts[len(typed.EffectFacts)-1]
+	defer func() { tc.currentFacts = nil }()
+	for _, effect := range d.Effects {
+		if _, known := effects.Lookup(effect.Name); !known {
+			tc.errorf(effect.Pos, "unknown effect %q", effect.Name)
+		}
+	}
 	env := NewEnv(tc.globals)
 	typeParamEnv := make(map[string]types.Type)
 	for _, tp := range d.TypeParams {
@@ -413,6 +450,9 @@ func (tc *TypeChecker) checkFunction(d *ast.FunctionDecl, typed *TypedFile) {
 	}
 	for i := range d.Params {
 		p := &d.Params[i]
+		if p.Default != nil && !literalDefault(p.Default) {
+			tc.markEffectGap(p.Default.Pos(), "parameter default was not analyzed")
+		}
 		paramType := tc.resolveTypeExpr(p.Type, typeParamEnv, true)
 		if p.Type != nil {
 			typed.Types[p.Type] = paramType
@@ -434,7 +474,35 @@ func (tc *TypeChecker) checkFunction(d *ast.FunctionDecl, typed *TypedFile) {
 	}
 	if d.Body != nil {
 		tc.checkBlock(d.Body, env, typed, typeParamEnv, returnType)
+	} else {
+		tc.markEffectGap(d.Pos(), "function body is unavailable")
 	}
+	if len(tc.currentFacts.Gaps) == 0 {
+		for _, annotation := range d.Annotations {
+			if annotation.Kind == ast.AnnotApprove {
+				tc.currentFacts.Gaps = append(tc.currentFacts.Gaps, effects.CoverageGap{
+					Reason:   "approval adapter has no modeled effect contract",
+					Position: annotation.Pos, ApprovalBoundary: true,
+				})
+				break
+			}
+		}
+	}
+}
+
+func literalDefault(expr ast.Expr) bool {
+	switch expr := expr.(type) {
+	case *ast.IntLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.BoolLiteral, *ast.NoneLiteral:
+		return true
+	case *ast.UnaryExpr:
+		return literalDefault(expr.Operand)
+	default:
+		return false
+	}
+}
+
+func (tc *TypeChecker) markEffectGap(position token.Position, reason string) {
+	tc.currentFacts.Gaps = append(tc.currentFacts.Gaps, effects.CoverageGap{Reason: reason, Position: position})
 }
 
 func (tc *TypeChecker) checkBlock(block *ast.BlockStmt, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type, returnType types.Type) {
@@ -451,10 +519,11 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 		if s.Type != nil {
 			declType := tc.resolveTypeExpr(s.Type, typeParamEnv, true)
 			typed.Types[s.Type] = declType
+			valType = contextualizeLiteral(typed, s.Value, valType, declType)
 			if declType == types.Unknown {
 				tc.errorf(s.Type.Pos(), "unknown type %q", s.Type.String())
 			} else if !valType.IsAssignableTo(declType) {
-				tc.errorf(s.Pos(), "cannot assign %s to %s", valType.TypeName(), declType.TypeName())
+				tc.typeMismatch(s.Pos(), declType, valType, "cannot assign %s to %s")
 			}
 			env.symbols[s.Name] = binding{typ: declType, local: LocalBinding{Let: s}}
 		} else {
@@ -463,8 +532,9 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 	case *ast.ReturnStmt:
 		if s.Value != nil {
 			valType := tc.checkExpr(s.Value, env, typed, typeParamEnv)
+			valType = contextualizeLiteral(typed, s.Value, valType, returnType)
 			if returnType != types.Void && returnType != types.Unknown && valType != types.Unknown && !valType.IsAssignableTo(returnType) {
-				tc.errorf(s.Pos(), "cannot return %s from function returning %s", valType.TypeName(), returnType.TypeName())
+				tc.typeMismatch(s.Pos(), returnType, valType, "cannot return %s from function returning %s")
 			}
 		}
 	case *ast.ExprStmt:
@@ -485,16 +555,36 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 		typed.LocalNames[s.Binding] = true
 		iterType := tc.checkExpr(s.Iter, env, typed, typeParamEnv)
 		inner := NewEnv(env)
+		element := types.Type(types.Unknown)
 		if lt, ok := iterType.(*types.ListType); ok {
-			inner.Set(s.Binding, lt.Element)
-		} else {
-			inner.Set(s.Binding, types.Unknown)
+			element = lt.Element
 		}
+		inner.symbols[s.Binding] = binding{typ: element, local: LocalBinding{For: s}}
 		tc.checkBlock(s.Body, inner, typed, typeParamEnv, returnType)
 	case *ast.AssignStmt:
 		tc.checkExpr(s.Target, env, typed, typeParamEnv)
 		tc.checkExpr(s.Value, env, typed, typeParamEnv)
+	default:
+		tc.markEffectGap(stmt.Pos(), "unsupported statement")
 	}
+}
+
+// A direct none or empty list literal gets its type from an already resolved
+// context. Other expressions retain the type established by checkExpr.
+func contextualizeLiteral(typed *TypedFile, expr ast.Expr, actual, expected types.Type) types.Type {
+	switch literal := expr.(type) {
+	case *ast.NoneLiteral:
+		if opt, optional := expected.(*types.OptionalType); optional && opt.Inner != types.Unknown {
+			typed.Types[expr] = expected
+			return expected
+		}
+	case *ast.ListLiteral:
+		if list, isList := expected.(*types.ListType); isList && len(literal.Elements) == 0 && list.Element != types.Unknown {
+			typed.Types[expr] = expected
+			return expected
+		}
+	}
+	return actual
 }
 
 func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type) types.Type {
@@ -588,13 +678,42 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 		}
 	case *ast.StructLiteral:
 		result = types.Unknown
+		var recordFieldTypes map[string]types.Type
 		if nt, ok := tc.resolveTypeName(e.TypeName, e.Pos(), true).(*types.NamedType); ok && nt.Declaration != nil {
 			result = nt
+			owner := tc.recordOwners[nt.Declaration]
+			for _, field := range nt.Declaration.Fields {
+				// Use checked declaration identity for plain record fields.
+				// Generic type applications do not have instantiated field types yet.
+				fieldType, isRecord := owner.Types[field.Type].(*types.NamedType)
+				annotation, isNamed := field.Type.(*ast.NamedTypeExpr)
+				if isRecord && fieldType.Declaration != nil && len(fieldType.Declaration.TypeParams) == 0 &&
+					isNamed && len(annotation.TypeArgs) == 0 {
+					if recordFieldTypes == nil {
+						recordFieldTypes = make(map[string]types.Type)
+					}
+					recordFieldTypes[field.Name] = fieldType
+				}
+				if field.Default != nil && !literalDefault(field.Default) {
+					supplied := slices.ContainsFunc(e.Fields, func(value ast.StructField) bool {
+						return value.Name == field.Name
+					})
+					if !supplied {
+						tc.markEffectGap(field.Default.Pos(), "record field default was not analyzed")
+					}
+				}
+			}
+		} else {
+			tc.markEffectGap(e.Pos(), "record constructor was not resolved")
 		}
 		for _, f := range e.Fields {
-			tc.checkExpr(f.Value, env, typed, typeParamEnv)
+			actual := tc.checkExpr(f.Value, env, typed, typeParamEnv)
+			if expected := recordFieldTypes[f.Name]; expected != nil && actual != nil && actual != types.Unknown && !actual.IsAssignableTo(expected) {
+				tc.typeMismatch(f.Value.Pos(), expected, actual, "cannot use %s as record field of type %s")
+			}
 		}
 	default:
+		tc.markEffectGap(expr.Pos(), "unsupported expression")
 		result = types.Unknown
 	}
 	if result != nil {
@@ -605,23 +724,23 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 
 // checkCallExpr handles function calls, including constraint satisfaction for generic calls.
 func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type) types.Type {
-	// Special case: ai.prompt<T>(...) on AIAdapter → Result<T, AIError>
-	// Look up 'ai' directly in env to avoid double-checking (which would double-report errors).
+	// Model the compiler-provided adapter by binding identity. A user value
+	// with an AIAdapter type or the name ai carries no trusted effect contract.
 	if mem, ok := e.Callee.(*ast.MemberExpr); ok && mem.Member == "prompt" {
-		if ident, ok2 := mem.Object.(*ast.Ident); ok2 {
-			if t, ok3 := env.Get(ident.Name); ok3 {
-				if nt, ok4 := t.(*types.NamedType); ok4 && nt.Name == "AIAdapter" {
-					typed.Types[mem.Object] = t
-					typed.Types[e.Callee] = types.Unknown
-					for _, arg := range e.Args {
-						tc.checkExpr(arg, env, typed, typeParamEnv)
-					}
-					if len(e.TypeArgs) == 1 {
-						resolved := tc.resolveTypeExpr(e.TypeArgs[0], typeParamEnv, true)
-						return resolved
-					}
-					return types.Unknown
+		if ident, ok := mem.Object.(*ast.Ident); ok {
+			if adapter, ok := env.lookup(ident.Name); ok && adapter.stdlibAI && !adapter.ambiguous {
+				tc.currentFacts.Operations = append(tc.currentFacts.Operations, effects.Operation{
+					Effects: effects.AI, Name: "std/ai.prompt", Position: e.Pos(), End: e.End,
+				})
+				typed.Types[mem.Object] = adapter.typ
+				typed.Types[e.Callee] = types.Unknown
+				for _, arg := range e.Args {
+					tc.checkExpr(arg, env, typed, typeParamEnv)
 				}
+				if len(e.TypeArgs) == 1 {
+					return tc.resolveTypeExpr(e.TypeArgs[0], typeParamEnv, true)
+				}
+				return types.Unknown
 			}
 		}
 	}
@@ -638,8 +757,14 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 		println = b.println
 	}
 	fnDecl := typed.FunctionReferences[e.Callee]
+	if fnDecl != nil {
+		tc.currentFacts.Calls = append(tc.currentFacts.Calls, effects.ResolvedCall{Target: fnDecl, Position: e.Pos(), End: e.End})
+	}
 	if fnDecl == nil && !println {
 		typed.UnresolvedCalls[e] = true
+		tc.currentFacts.Gaps = append(tc.currentFacts.Gaps, effects.CoverageGap{
+			Reason: "unresolved call target", Position: e.Pos(), End: e.End,
+		})
 	}
 
 	ft, ok := calleeType.(*types.FunctionType)
@@ -649,6 +774,7 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 	// Generic call signatures are not instantiated by this checker.
 	if fnDecl == nil || len(fnDecl.TypeParams) == 0 {
 		for i, param := range ft.Params[:min(len(ft.Params), len(argTypes))] {
+			argTypes[i] = contextualizeLiteral(typed, e.Args[i], argTypes[i], param)
 			if record, ok := param.(*types.NamedType); ok && record.Declaration != nil &&
 				argTypes[i] != types.Unknown && !argTypes[i].IsAssignableTo(param) {
 				tc.errorf(e.Args[i].Pos(), "cannot pass %s as argument %d of type %s", argTypes[i].TypeName(), i+1, param.TypeName())
@@ -783,7 +909,14 @@ func (tc *TypeChecker) resolveTypeName(name string, pos token.Position, reportAm
 }
 
 func (tc *TypeChecker) errorf(pos token.Position, format string, args ...any) {
-	tc.diags = append(tc.diags, diagnostic.Errorf(pos, format, args...))
+	tc.diags = append(tc.diags, diagnostic.Errorf(pos, format, args...).WithCode(diagnostic.TypeError))
+}
+
+func (tc *TypeChecker) typeMismatch(pos token.Position, expected, actual types.Type, format string) {
+	expectedName, actualName := expected.TypeName(), actual.TypeName()
+	diag := diagnostic.Errorf(pos, format, actualName, expectedName).WithCode(diagnostic.TypeMismatch)
+	diag.ExpectedType, diag.ActualType = expectedName, actualName
+	tc.diags = append(tc.diags, diag)
 }
 
 func classificationOf(annotations []ast.Annotation) types.Classification {

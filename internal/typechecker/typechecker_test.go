@@ -617,6 +617,33 @@ type Entry { count: Int }
 	}
 }
 
+func TestUseDecl_ChecksRecordInitializerAgainstOwningModule(t *testing.T) {
+	files := map[string]string{
+		"east.splash": "module east\ntype Stock { quantity: Int }\n",
+		"west.splash": "module west\ntype Stock { quantity: Int }\n",
+		"shipping.splash": "module shipping\nuse east as warehouse\n" +
+			"type Shipment { stock: warehouse.Stock }\n",
+	}
+	const source = `
+module app
+use east as east_stock
+use west as west_stock
+use shipping
+fn sample() -> Shipment { return Shipment { stock: `
+	const suffix = `.Stock { quantity: 4 } } }
+`
+	if diags := checkWithImports(source+"east_stock"+suffix, files); hasError(diags) {
+		t.Fatalf("expected matching nominal field type, got %v", diags)
+	}
+	diags := checkWithImports(source+"west_stock"+suffix, files)
+	for _, diag := range diags {
+		if diag.Severity == diagnostic.Error && diag.Code == diagnostic.TypeMismatch && strings.Contains(diag.Message, "record field") {
+			return
+		}
+	}
+	t.Fatalf("expected a mismatched nominal field type error, got %v", diags)
+}
+
 func TestAgentKeywordFunctionTypechecks(t *testing.T) {
 	src := `
 module app

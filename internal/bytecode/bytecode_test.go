@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"gosplash.dev/splash/internal/ir"
@@ -87,6 +88,41 @@ func TestValidateRequiresUTF8InStringConstants(t *testing.T) {
 	}
 }
 
+func TestValidateChecksListOperands(t *testing.T) {
+	list := ir.ListKind(ir.Int)
+	position := token.Position{File: "list.splash", Line: 2, Column: 4}
+	constInt := Instruction{Op: Const, Kind: ir.Int}
+	for _, test := range []struct {
+		name   string
+		prefix []Instruction
+		op     Instruction
+	}{
+		{"negative count after return", []Instruction{{Op: Return}}, Instruction{Op: MakeList, Kind: list, Index: -1}},
+		{"oversized count after return", []Instruction{{Op: Return}}, Instruction{Op: MakeList, Kind: list, Index: ir.MaxListElements + 1}},
+		{"unknown record element after return", []Instruction{{Op: Return}}, Instruction{Op: MakeList, Kind: ir.ListKind(ir.RecordBase)}},
+		{"tagged kind passed to record instruction", []Instruction{{Op: Return}}, Instruction{Op: MakeRecord, Kind: list}},
+		{"wrong element on stack", []Instruction{{Op: Const, Kind: ir.Bool}}, Instruction{Op: MakeList, Kind: list, Index: 1}},
+		{"missing element on stack", nil, Instruction{Op: MakeList, Kind: list, Index: 1}},
+		{"wrong index on stack", []Instruction{{Op: MakeList, Kind: list}, {Op: Const, Kind: ir.Bool}}, Instruction{Op: ListAt, Kind: list}},
+		{"non-list length operand", []Instruction{constInt}, Instruction{Op: ListLength, Kind: list}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.op.Source = position
+			program := Program{Functions: []Function{{Result: ir.Void, Code: append(test.prefix, test.op, Instruction{Op: Return})}}}
+			var invalid *ValidationError
+			if err := Validate(program); !errors.As(err, &invalid) || invalid.Source != position {
+				t.Fatalf("want list validation error at %s, got %v", position, err)
+			}
+		})
+	}
+	program := Program{Entry: -1, Functions: []Function{{Result: ir.Int, Code: []Instruction{
+		constInt, {Op: MakeList, Kind: list, Index: 1}, {Op: ListLength, Kind: list}, {Op: Return},
+	}}}}
+	if err := Validate(program); err != nil {
+		t.Fatalf("valid list operations rejected: %v", err)
+	}
+}
+
 func TestValidateChecksRecordOperands(t *testing.T) {
 	first, second := ir.RecordBase, ir.RecordBase+1
 	pos := token.Position{File: "records.splash", Line: 5, Column: 5}
@@ -111,6 +147,44 @@ func TestValidateChecksRecordOperands(t *testing.T) {
 				t.Fatalf("want record error at %s, got %v", pos, err)
 			}
 		})
+	}
+}
+
+func TestValidateNestedRecordSchemas(t *testing.T) {
+	parent, child := ir.RecordBase, ir.RecordBase+1
+	for _, test := range []struct {
+		name    string
+		records []ir.Record
+		want    string
+	}{
+		{"forward reference", []ir.Record{{Fields: []ir.Kind{child}}, {Fields: []ir.Kind{ir.Int}}}, ""},
+		{"unknown kind", []ir.Record{{Fields: []ir.Kind{child}}}, "invalid value type"},
+		{"cycle", []ir.Record{{Fields: []ir.Kind{child}}, {Fields: []ir.Kind{parent}}}, "recursive record schema"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			program := Program{Records: test.records, Functions: []Function{{Result: ir.Void, Code: []Instruction{{Op: Return}}}}}
+			err := Validate(program)
+			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
+				t.Fatalf("Validate returned %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestValidateChecksNominalNestedRecordFields(t *testing.T) {
+	child, impostor, parent := ir.RecordBase, ir.RecordBase+1, ir.RecordBase+2
+	pos := token.Position{File: "records.splash", Line: 5, Column: 5}
+	code := []Instruction{{Op: Const, Kind: ir.Int}, {Op: MakeRecord, Kind: child}, {Op: MakeRecord, Kind: parent, Source: pos}, {Op: Return}}
+	program := Program{Entry: -1, Records: []ir.Record{{Fields: []ir.Kind{ir.Int}}, {Fields: []ir.Kind{ir.Int}}, {Fields: []ir.Kind{child}}}, Functions: []Function{
+		{Result: parent, Code: code},
+	}}
+	if err := Validate(program); err != nil {
+		t.Fatal(err)
+	}
+	code[1].Kind = impostor
+	var invalid *ValidationError
+	if err := Validate(program); !errors.As(err, &invalid) || invalid.Source != pos || !strings.Contains(invalid.Detail, "incorrect operand types") {
+		t.Fatalf("want a nominal field mismatch at %s, got %v", pos, err)
 	}
 }
 

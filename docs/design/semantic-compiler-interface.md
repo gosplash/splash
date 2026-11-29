@@ -2,7 +2,7 @@
 
 Central compiler architecture proposal. Splash's language defines types, contracts and effects. The semantic compiler resolves those facts and exposes them to humans and agents. The trust architecture governs which verified facts can authorize artifact production and release. The [repository assessment](repository-assessment.md) describes the current implementation. This proposal extends the [April analyzed-program design](../superpowers/specs/2026-04-07-splash-language-positioning.md#L294).
 
-The [kickoff decision](../decisions/2026-11-26-analyzed-program-and-verification.md) adopts this direction. The first slice shares the command analysis path, retains captured source and typed modules, and applies the current checks to `emit`. The flattened graph and Go lowering remain in use. The typed verification transition, canonical call identities and stronger completeness reporting below are implementation targets.
+The [kickoff decision](../decisions/2026-11-26-analyzed-program-and-verification.md) adopts this direction. The implemented compiler retains captured source and typed modules, resolves named calls, and requires an in-process `VerifiedProgram` after checking required source policies. Go emission, tool export, and VM lowering consume this handle. The `check` command now has a [versioned JSON report](#check-json-v1). Inspect and dependency reports include versioned capture identities. Persisted artifact provenance remains proposed. [Verification implementation](../../internal/compiler/verification.go)
 
 ## The analyzed program
 
@@ -40,7 +40,7 @@ func Build(program *VerifiedProgram, config NativeBuildConfig) (NativeArtifact, 
 func ExportTools(program *VerifiedProgram) (*ToolManifest, error)
 ```
 
-These are internal signatures. Rejection and indeterminacy return a report and no verified value. The error return represents operational failures. Keep the verified state private and construct it only inside the verifier. Because Go callers can still pass nil or create a zero value of an exported struct, centralize rejection of invalid handles in the artifact implementation and keep raw lowering private. Expose read-only projections or copies, never mutable maps, slices or AST pointers. Changing the source snapshot or any trust input requires fresh analysis and verification. A serialized report cannot construct a verified value.
+These signatures illustrate the broader design. The current `Verify` returns a report and a typed error for a rejection or indeterminate result, with no verified value. Keep the verified state private and construct it only inside the verifier. Because Go callers can still pass nil or create a zero value of an exported struct, centralize rejection of invalid handles in the artifact implementation and keep raw lowering private. Expose read-only projections or copies, never mutable maps, slices or AST pointers. Changing the source snapshot or any trust input requires fresh analysis and verification. A serialized report cannot construct a verified value.
 
 Conformance tests should exercise these entry points and every artifact CLI command with passing, rejected and indeterminate fixtures. Include a test that changes source on disk between verification and emission. The artifact must come from the captured snapshot, or the operation must fail if its declared build inputs cannot be supplied. Native build and runtime test outcomes are separate from the static verifier's verdict.
 
@@ -68,19 +68,22 @@ Show declared grants, inferred effects and coverage separately. With complete ev
 
 ## Commands and status
 
-Keep a file-first CLI while adding machine output. Exact spelling is proposed.
+The CLI accepts source entries for checks, semantic queries, and verified Go emission. The source authority comparison accepts two entries.
 
 ```text
 splash check app/main.splash --json
 splash inspect app/main.splash billing.refund_customer --json
+splash callers app/main.splash billing.refund_customer --json --depth 2
+splash callees app/main.splash billing.refund_customer --json --transitive
 splash graph app/main.splash
-splash authority snapshot app/main.splash --json
-splash authority diff base.json head.json --json
+splash summary app/main.splash --json
+splash emit app/main.splash --json
+splash authority diff base/app/main.splash head/app/main.splash --json
 ```
 
-The first two commands are the minimum interface. Start with representative parse, type and modeled-policy diagnostics, and a query that returns one function’s signature, declared effects, resolved direct edges, roots, approval status and file range. The manifest and diff follow once binding, policy completeness and lowering agree. Existing text commands remain valuable. An agent-facing schema stays separate from provider-specific tool schema formats.
+Machine queries cover source verification diagnostics, one function contract, and resolved caller and callee relationships. Root classification, approval facts, and richer declaration ranges are candidates for later queries. Persisted authority snapshots and comparisons over authenticated evidence remain proposed. The agent-facing schema stays separate from provider-specific tool formats.
 
-Every structured analysis result has a schema version, source and analysis identities, entry scope, loaded files, phase status, property evidence and an overall verdict. Report each property with its scope, status, and supporting or blocking evidence. Use `passed`, `failed`, `incomplete` and `notRun` for both phases and properties. One phase can establish several properties with different statuses.
+The full verification report design includes a schema version, source and analysis identities, entry scope, loaded files, phase status, property evidence, and an overall verdict. Report each property with its scope, status, and supporting or blocking evidence. Use `passed`, `failed`, `incomplete` and `notRun` for both phases and properties. One phase can establish several properties with different statuses.
 
 | Verdict | Meaning |
 | --- | --- |
@@ -94,28 +97,277 @@ A report can show type conformance as passed, call-graph completeness, effect co
 
 A full result applies to the selected entry plus all reachable imports resolved for that snapshot and policy. Whole-repository coverage needs an explicit complete entry set. A diagnostic-only partial result can serve navigation and repair but cannot authorize codegen, attest a snapshot, or serve as a green CI result. Where current analysis supports only a subset, disclose both the rules run and coverage limits. A successful invocation of an informational command carries no stronger claim than its reported phases.
 
+### Check JSON v1
+
+`splash check app/main.splash --json` runs the same source analysis and policy checks as text mode. It writes one JSON object to stdout with `schemaVersion: 1`, `entryPath`, `verdict`, `effectCoverage`, and a `diagnostics` array. An `identity` object is present when an analyzed snapshot is available, with the same meaning as on inspect reports. A completed check returns exit status 0 for `verified` and 1 otherwise. Normal process signal behavior applies, including a possible SIGPIPE if stdout is closed. Text mode keeps its success and diagnostic messages, with long diagnostic paths abbreviated as described below.
+
+The verdict is `rejected` when the current compiler identifies a language or policy error. It is `indeterminate` when the verifier reports missing required policy coverage without an established violation. If both are present, the verdict is `rejected` and the array includes both findings. Failure to read the entry source has a null verdict and a `SOURCE_READ_ERROR` diagnostic. Import resolution errors reported by the front end are source diagnostics under the current rules. CLI usage errors and errors returned by the JSON encoder are reported on stderr.
+
+`effectCoverage` has a `status` of `complete` when every function summary in the analyzed entry and its imports is complete under the current effect model. The status is `incomplete` when any summary has an effect gap, including ordinary callbacks and the trusted Go approval adapter. The field is `null` when source analysis cannot produce a snapshot. Coverage describes the effect summaries independently of policy outcomes. A `verified` verdict can accompany `incomplete` summaries outside the required source scope. Use `splash effects` or `splash inspect` to find affected functions and see known effects.
+
+Diagnostic records have `code`, `phase`, `severity`, and a human-readable `message`. Consumers should branch on codes. Records are sorted by file, line, column, code, message, and policy rule ID. Optional `source.start` has `file`, a one-based `line`, and a one-based Unicode code-point `column`. Call-site diagnostics can include an exclusive `source.end` just after the closing parenthesis. The start uses the compiler's diagnostic anchor, which is the opening parenthesis for a call. Other locations may be point-only.
+
+| Code | Phase | Evidence |
+| --- | --- | --- |
+| `PARSE_ERROR` | `parse` | Parser diagnostic, including imported files. |
+| `TYPE_ERROR` | `type` | Other front-end type or binding diagnostic. |
+| `TYPE_MISMATCH` | `type` | Assignment or return mismatch with `expectedType` and `actualType` display names. |
+| `DECLARED_EFFECT_MISSING` | `effect` | Missing atomic `effects` and the resolved call to the declaration requiring them. |
+| `INFERRED_EFFECT_EXCEEDS_AUTHORITY` | `effect` | The modeled effect and an ordered `witness` from resolved calls to its operation. |
+| `POLICY_VIOLATION` | `policy` | A violation of the current source safety checks. |
+| `POLICY_COVERAGE_INCOMPLETE` | `policy` | Source site where required policy evidence is missing. |
+| `SOURCE_READ_ERROR` | `input` | Entry source read failed before a program verdict could be determined. |
+| `COMPILER_ERROR` | `verification` | Unexpected compiler failure without a program verdict. |
+
+Policy producers also attach a stable `policyRuleId` to `POLICY_VIOLATION` and `POLICY_COVERAGE_INCOMPLETE`. The broad code continues to identify the category. Use the rule ID to distinguish findings within that category.
+
+| Policy | Rule IDs |
+| --- | --- |
+| Approval | `approval.call_context`, `approval.required` |
+| Redline | `redline.agent_reachable` |
+| Containment | `containment.invalid_annotation`, `containment.none`, `containment.read_only`, `containment.approved_only` |
+| Tool data classification | `tool.classified_return`, `tool.return_coverage` |
+| Sandbox | `sandbox.duplicate`, `sandbox.invalid_effect_list`, `sandbox.denied_effect`, `sandbox.effect_not_allowed` |
+| Budget | `budget.max_cost_literal`, `budget.max_calls_literal` |
+| Required coverage | `coverage.required_source` |
+
+Path diagnostics report `witnessLength` and `witnessTruncated`. An effect witness counts call or operation steps and shows at most eight, keeping the first seven calls and the origin operation when truncated. A redline path counts function names, including both endpoints, and appears in the message. When truncated, it shows the agent root and the seven names nearest the violation. Messages identify how many entries were omitted. Every individual finding still appears in the report.
+
+A witness step has a `kind` of `call` or `operation` and a display `target`. Source sites identify the relevant calls. For a resolved call, `declaration` points to the actual target, including when accessed through an import alias. Interpret `verified` against the compiler's current entry-closure checks. Backend admission and functional correctness are separate outcomes. The report currently omits phase-level coverage, causal diagnostic links, and repair suggestions. Clients should tolerate additive fields and codes within v1.
+
+The policy scaling benchmarks cover a rejected chain and overlapping sandbox, agent, and approval closures. The chain includes analysis, verification, and JSON encoding, with the writer counting bytes only. The overlapping-roots benchmark reuses captured analysis and times verification. In the `7b757c3` baseline profile on Apple M5 and Go 1.26.3, sandbox checks accounted for 1.23 s of 1.45 s sampled within verification and 82.13% of total sampled allocation space. The sandbox traversal still visits each root's reachable set independently. The profiled harness was only the overlapping-policy portion of `cmd/splash/policy_bench_test.go` copied onto a temporary `7b757c3` checkout. It generates a shared diamond graph with agent roots and an approval-gated tail. Collect the profile there with `go test ./cmd/splash -run '^$' -bench '^BenchmarkOverlappingPolicyRoots$' -benchmem -benchtime 300ms -count 3 -cpuprofile /tmp/splash-policy.cpu -memprofile /tmp/splash-policy.mem -o /tmp/splash-policy.test`.
+
+```sh
+go test ./cmd/splash -run '^$' -bench 'Benchmark(RejectedPolicyChain|OverlappingPolicyRoots)$' -benchtime 300ms -count 3 -benchmem
+```
+
+The sandbox checker skips a root's walk when the union of declared graph effects contains no possible violation of its policy. The exact reachable-set check still runs when that test finds a possible violation. This optimization leaves required coverage checks in place.
+
+With the overlapping-policy harness above, comparing `4ba7f72` to `ce1d14f` on Apple M5 and Go 1.26.3, the 256-root, 128-layer fixture's median verification time fell from 12.89 ms to 0.53 ms. Allocated bytes per verification fell from 11,645,440 to 567,700. The separate 2,000-function check pipeline without sandbox annotations measured 6.13 ms and 6.16 ms, with the same median allocation count. Each median uses three 200 ms benchmark runs. This fixture declares no effect outside its sandbox allow list. The measurement excludes source analysis and does not characterize mixed graphs that need exact walks.
+
+### Inspect JSON v1
+
+`splash inspect app/main.splash inventory.reconcile --json` resolves one function in the analyzed entry and its loaded imports. A qualified selector uses the declared module name and the function name. A bare selector searches the entry file only, including an entry without a module declaration. Imported functions in files without a module declaration have no v1 selector. Import aliases belong to their source files. If two files with the same declared module name both define the requested function, inspection reports ambiguity. The function and its effects are linked by the resolved declaration, and the report uses the same captured snapshot and semantic facts that source verification consumes.
+
+The command writes one object to stdout with `schemaVersion: 1`, `entryPath`, `query`, `contract`, and `diagnostics`. An `identity` object is present whenever source analysis succeeds, including on a missing or ambiguous selector. A resolved contract exits 0. A missing or ambiguous selector returns exit 1 with a null contract and `FUNCTION_NOT_FOUND` or `FUNCTION_AMBIGUOUS` in the `inspection` phase. Front-end and input failures return exit 1 with the corresponding [check diagnostics](#check-json-v1). CLI usage errors go to stderr.
+
+| Contract field | Meaning |
+| --- | --- |
+| `symbol` | Function name qualified by its declared module where available. |
+| `declaration` | File and one-based position of the function declaration. |
+| `signature` | Ordered parameter names and declaration-scope type display names, return type, and applicable default-presence, variadic, async, and generic constraint information. Generic parameter names appear in the types, with bounds listed separately in `typeParameters`. Type display names may coincide for distinct declarations or fall back to `Unknown` when type information is incomplete. |
+| `declaredAuthority` | Atomic authority labels from the declaration, including structural labels where applicable. |
+| `inferredEffects` | Known effects from modeled operations and resolved calls. |
+| `effectCoverage` | `complete` or `incomplete` under the current effect model. Incomplete coverage includes one representative gap with source provenance where available. |
+
+An empty inferred array with incomplete coverage means the analyzer established no modeled effects for the function and still has missing evidence. Inspection can report a contract even when source verification would reject the program or be indeterminate. Use `splash check --json` for a source verdict. Each inspector invocation captures its own snapshot and reports its [source and analysis identities](#snapshot-and-artifact-provenance).
+
+The existing signature display fields `type` and `returnType` remain strings. A parameter may also have a `typeIdentity` and its signature may have a `returnTypeIdentity`. Both are recursive objects derived from the checked signature.
+
+| `kind` | Identity fields |
+| --- | --- |
+| `record`, `enum` | `path` is the normalized source locator of the bound declaration. `name` is its declared name. `arguments` carries any checked type arguments. |
+| `primitive` | `name` is the primitive name, including `Void`. |
+| `typeParameter` | `name` refers to the parameter scoped to this signature. The existing `typeParameters` lists its bounds. |
+| `optional`, `list`, `result` | `arguments` carries the inner type, element type, or the success and error types in that order. |
+| `function` | `parameters` carries ordered argument types and is omitted for zero arguments. `returnType` carries the result type. |
+
+Within an entry closure’s layout, a bound record or enum keeps its locator through import aliases and edits that leave its path and declared name intact. The same collision rule as the source manifest can add a reserved `./` prefix when an entry path spelled through a symlink collides with an imported path. Same-name nominal types in different files have distinct locators. Compare analysis identities when the exact snapshot matters. Unresolved types and named types without checked declaration bindings, such as injected adapter types, retain their display string. A compound identity is omitted if a component is unavailable or the frontend discarded an explicit type application.
+
+#### Inspection performance baseline
+
+Measured at `97b637e` on an Apple M5 with macOS 27.0.1 (26A434) and Go 1.26.3 (arm64). Values are medians of five Go benchmark runs. Each steady-state value is a per-operation average within its run. The lookup benchmark includes construction of a detached contract and starts with existing analysis. The JSON benchmark starts with a prepared report and reuses its output buffer.
+
+| Workload | Median | Observed range | Output | Allocated bytes / allocations per op |
+| --- | ---: | ---: | ---: | ---: |
+| Invoice lookup, two modules | 82 ns | 79–85 ns | — | 152 / 2 |
+| Look up the last function in the 2,000-function chain | 5.42 µs | 5.41–5.90 µs | — | 16 / 1 |
+| Look up the last function in the 10,000-function chain | 37.44 µs | 37.15–38.37 µs | — | 16 / 1 |
+| Encode the prepared invoice report | 557 ns | 550–563 ns | 606 B | 80 / 1 |
+| Invoice inspect, fresh process after the binary had run | 2.44 ms | 2.36–2.51 ms | 606 B | — |
+| Invoice inspect, first launch of a newly built binary | 124.74 ms | 118.15–131.35 ms | 606 B | — |
+| Check two policy findings as text, fresh process | 2.20 ms | 2.17–2.40 ms | 512 B | — |
+| Check the same findings as JSON, fresh process | 2.22 ms | 2.19–2.49 ms | 1,721 B | — |
+
+The first launch is a separate single invocation per run and excludes the preceding Go build. Fresh-process cases include process startup, source analysis, report generation, and output capture. Process allocations reported by Go's benchmark harness describe the parent test harness. Output sizes include source paths. This historical baseline includes a scan of declarations and summaries on each lookup. The single-fixture text and JSON timings do not establish equivalent costs or isolate diagnostic rendering from process startup.
+
+```sh
+go test ./cmd/splash -run '^$' -bench 'Benchmark(Inspect|CheckDiagnosticFeedback)$' -benchtime 300ms -count 5 -benchmem
+```
+
+### Dependency JSON v1
+
+`splash callers <file.splash> <module.function> --json` and `splash callees <file.splash> <module.function> --json` use the same selectors as [inspect](#inspect-json-v1). The default depth is one call. Append `--depth N` for a positive maximum distance or `--transitive` to traverse the full modeled component in the chosen direction.
+
+The envelope carries `schemaVersion: 1`, `entryPath`, `query`, `direction`, `result`, and `diagnostics`. It also carries the same `identity` object as inspect when source analysis succeeds. The result has these fields.
+
+| Field | Meaning |
+| --- | --- |
+| `root` | Selected function, identified by its symbol and declaration location within this capture. |
+| `maxDepth` | Requested upper bound in edges, or null for a transitive query. |
+| `relationships` | Functions in breadth-first discovery order with one shortest-path witness edge each. Empty results use an empty array. |
+| `coverage` | `complete` or `incomplete` for the stated scope of the modeled call evidence. Incomplete coverage includes a representative gap and its owner and source location. |
+
+Each relationship contains `function`, `via`, `distance`, and `source`. The source range starts at the opening parenthesis, the compiler’s call-site diagnostic anchor, and ends just after the closing parenthesis when that position is available. The function and via fields each include the symbol and declaration position. Locations distinguish functions whose loaded files declare the same module name. The witness call runs from `via` to `function` for callees and from `function` to `via` for callers. Follow via through the shorter-distance records until reaching the root to reconstruct a path. A recursive root has one positive-distance relationship when a modeled cycle leads back to it. Ties follow captured module order, declaration order, and typed call traversal order. Multiple call sites between the same declarations contribute a single representative witness. Known edges come from the checked call evidence used by effect analysis.
+
+Callee coverage has scope `expandedFunctions`. At a finite depth, this includes the root and discovered functions at distances strictly less than the bound. Caller coverage has scope `entryClosure`. A source gap anywhere in the closure can hide a caller, including in a function outside the known reverse graph. Modeled built-in operations and injected approval hosts are outside the relation between Splash declarations. These are static relationships within loaded source and its current analysis model. The report does not describe runtime call frequency or external callers.
+
+A returned result exits 0 even when coverage is incomplete. Source and lookup failures exit 1 and produce a null result with diagnostics. CLI usage errors go to stderr. Inspect and dependency queries share a selector index that links checked declarations to their effect summaries. Each analysis builds the selector index on its first query and the adjacency index on its first resolved dependency query. Standard source checking builds neither index.
+
+#### Dependency performance baseline
+
+Measured at `c805568` on an Apple M5 with macOS 27.0.1 (26A434) and Go 1.26.3 (arm64). Values are medians of three Go benchmark runs. Each timing is a per-operation average within its run.
+
+| Workload | Median | Observed range | Output | Allocated bytes / allocations per op |
+| --- | ---: | ---: | ---: | ---: |
+| Depth-four callers, 2,000-function chain, existing index | 3.56 µs | 3.28–4.38 µs | — | 1,816 / 15 |
+| Depth-four callers, 10,000-function chain, existing index | 30.33 µs | 29.54–30.54 µs | — | 1,888 / 15 |
+| Transitive callers across 40 branching modules, 80 relationships, existing index | 13.57 µs | 12.82–14.30 µs | — | 67,752 / 185 |
+| First depth-four query after analysis, 2,000-function chain | 105.95 µs | 105.37–113.42 µs | — | 288,000 / 2,028 |
+| Encode prepared 80-relationship report | 38.88 µs | 38.76–39.00 µs | 51,933 B | 159 / 1 |
+| Fresh CLI process with a warmed binary, four relationships | 2.39 ms | 2.39–2.53 ms | 3,337 B | — |
+
+This historical baseline includes a selector scan over eligible declarations and detached result construction. Traversal visits only adjacency lists within the requested scope. The first-use measurement includes building the index and excludes source analysis. It exceeds the provisional 100 µs target on this fixture. The JSON benchmark starts with a prepared report and reuses the buffer. Output sizes include source paths and vary with their lengths. The compact witness tree emits one relationship per reached declaration. Wide results can still consume substantial context even with a depth bound. The CLI case includes a fresh analysis, index construction, traversal and output capture. Allocations for that case would reflect the parent harness and are omitted.
+
+```sh
+go test ./cmd/splash -run '^$' -bench '^BenchmarkDependencies$' -benchtime 120ms -count 3 -benchmem
+```
+
+#### Shared selector index measurements
+
+Medians of five runs on Apple M5, macOS 27.0.1 (26A434), Go 1.26.3 arm64. The baseline is `7b757c3` with the same inspect benchmark harness. Warm queries use a prebuilt index and include detached result construction. First-query measurements exclude analysis. Inspect lookup includes structured type projection after the change. These measurements exclude CLI encoding and capture digest calculation.
+
+| Workload | Before | After | Bytes and allocations per operation, before → after |
+| --- | ---: | ---: | ---: |
+| Inspect last of 2,000, warm | 5.062 µs | 82.01 ns | 16 / 1 → 16 / 1 |
+| Inspect last of 10,000, warm | 33.612 µs | 82.75 ns | 16 / 1 → 16 / 1 |
+| Inspect invoice, warm | 79.28 ns | 429.2 ns | 152 / 2 → 472 / 2 |
+| Depth-four callers, 2,000, warm | 2.917 µs | 548.4 ns | 1,816 / 15 → 1,816 / 15 |
+| Depth-four callers, 10,000, warm | 28.294 µs | 519.4 ns | 1,888 / 15 → 1,888 / 15 |
+| Transitive callers, 40 modules, warm | 10.353 µs | 10.523 µs | 67,752 / 185 → 67,752 / 185 |
+| First inspect, 2,000 | 7.944 µs | 37.802 µs | 16 / 1 → 164,144 / 13 |
+| First depth-four callers, 2,000 | 112.891 µs | 155.600 µs | 288,002 / 2,028 → 452,130 / 2,040 |
+| Standard check pipeline, 100 | 0.266 ms | 0.226 ms | 762,646 / 3,107 → 762,725 / 3,107 |
+| Standard check pipeline, 500 | 1.323 ms | 1.241 ms | 4,433,776 / 14,398 → 4,433,849 / 14,398 |
+| Standard check pipeline, 2,000 | 5.807 ms | 5.824 ms | 19,824,143 / 56,620 → 19,824,238 / 56,620 |
+
+Warm selection uses keyed lookups and dependency traversal remains scoped to the reached adjacency lists. The larger first-query timings include selector construction. The standard check measurements have the same median allocation counts and show no material timing regression on these fixtures.
+
+```sh
+go test ./cmd/splash -run '^$' -bench '^Benchmark(Inspect|Dependencies)$/(^Lookup|^Chain[[:digit:]]+Depth|^MultiModuleFanIn)' -benchtime 150ms -count 5 -benchmem
+go test ./cmd/splash -run '^$' -bench '^Benchmark(Inspect|Dependencies)$/First' -benchtime 50x -count 5 -benchmem
+go test ./cmd/splash -run '^$' -bench '^BenchmarkCheck_Pipeline_' -benchtime 200ms -count 5 -benchmem
+```
+
+For the pre-index baseline, copy the newer first-inspect benchmark case onto a temporary checkout at `7b757c3`. This isolates the harness difference from the compiler change. These results were recorded before restacking the compiler review fixes.
+
+#### Digest-enabled JSON commands
+
+At `ac450a4`, both inputs contain the same 2,000-function chain, policy declarations, and query target. The larger input appends 2 MiB of line comments. This varies captured bytes at fixed graph size and report volume.
+
+| Operation | 100,058 source bytes | 2,197,210 source bytes | JSON response size |
+| --- | ---: | ---: | ---: |
+| `check --json` | 9.20 ms | 13.72 ms | 434 bytes |
+| `inspect bench.f1000 --json` | 7.96 ms | 13.27 ms | 774 bytes |
+| `callers bench.f1000 --json --depth 4` | 7.98 ms | 14.63 ms | 3,386 bytes |
+| First identity computation on a prepared analysis | 45.44 µs | 1.04 ms | |
+
+Apple M5, macOS 27.0.1 (26A434), Go 1.26.3 arm64. Each value is the median of five ten-iteration runs. CLI measurements include fresh process launch, source loading, analysis, digest computation, query or verification, and JSON output capture and comparison. The executable and OS caches are primed. Each measured CLI response matches the validated reference byte for byte. Temporary path lengths affect response size. The isolated identity benchmark excludes analysis and recomputes the digests for each new capture.
+
+```sh
+go test ./cmd/splash -run '^$' \
+  -bench '^Benchmark(SemanticJSONCLI|CapturedIdentity)$' -benchtime=10x -count=5
+```
+
+## Compact semantic context
+
+Use a compact view for navigation and request individual contracts or full call-site witnesses when needed.
+
+```sh
+splash summary app/main.splash --json --module inventory --limit 10
+splash callers app/main.splash inventory.reconcile --json --compact --transitive --limit 10
+splash callees app/main.splash inventory.reconcile --json --compact --depth 2
+```
+
+### Module summary
+
+`splash summary <entry.splash> --json [--module NAME] [--limit N]` selects the entry file by default, including an unnamed entry. `--module` selects a declared module name from the loaded closure. Ambiguous and unknown names return a null result and structured diagnostics. Import aliases remain local to their file.
+
+The v1 envelope contains `entryPath`, `identity` when analysis succeeds, `result`, and `diagnostics`. A successful result contains the declared `module` name, the capture-relative `sourcePath`, and a prefix of exported `declarations` in source order. An empty module name denotes an unnamed entry. Splash's `expose` rules apply. An absent or empty expose list makes all top-level functions, records, enums, and constraints eligible.
+
+- Each row contains `kind`, `name`, and one-based `line` and `column` in the selected file. Function rows include the checked signature, declared authority, known inferred effects, and that function's effect coverage. A gap location inherits the selected file when its `file` is omitted.
+- `totalDeclarations` counts eligible declarations and `omittedDeclarations` counts rows outside the returned prefix. The limit defaults to 20 and accepts 1–100. The report omits bodies and detailed relationships. Use `inspect`, `callers`, or `callees` for detail.
+- The summary describes a captured analysis. It answers contract and coverage questions independently of source verification.
+
+### Compact dependency queries
+
+The compact dependency report is opt-in and identifies itself with `view: "compact"`. It carries the same entry, query, direction, analysis identity and diagnostics as the full report.
+
+| Field | Meaning |
+| --- | --- |
+| `root` | Symbol, capture-relative declaration path, and one-based line. |
+| `maxDepth` | Requested depth, or null for transitive traversal. |
+| `matches` | Prefix of the full breadth-first traversal. Each row includes a symbol, capture-relative declaration path, one-based line, and distance. Paths distinguish identically named declarations in different files. |
+| `limit` | Requested maximum number of returned rows. Defaults to 20 and accepts 1–100. |
+| `total` and `omitted` | Number of known relationships within the requested scope, and how many of those rows the limit excluded. |
+| `omittedFields` | `via` and call-site `source`, which the full query provides. |
+| `coverage` | Scoped call evidence over the whole query, including functions excluded from the returned prefix. |
+
+A compact query caps result rows. Counting and coverage still traverse the requested scope. Row size depends on the source identifiers, and analysis costs depend on the closure. A nonzero `omitted` count concerns the presentation. Coverage independently describes the available semantic evidence. Use the full query to recover call-site witnesses and compare `identity.analysisId` between captures if source may have changed. Queries without `--compact` retain their v1 shape.
+
+### Compact context measurements
+
+Measured at `a3a97ca` on an Apple M5 with macOS 27.0.1 (26A434) and Go 1.26.3 arm64. Values are medians of five benchmark runs. Timed queries reuse captured analysis. Dependency queries also reuse the adjacency index. Source analysis, digest computation, and process startup are outside the timed operations.
+
+| Workload | Time | JSON bytes | Allocated bytes / allocations per operation |
+| --- | ---: | ---: | ---: |
+| Full caller report encoding, 80 relationships | 39.70 µs | 53,764 | 73 / 0 |
+| Compact caller report encoding, 20 of 80 matches | 1.90 µs | 1,966 | 0 / 0 |
+| Compact caller report encoding, all 80 matches | 6.06 µs | 5,786 | 1 / 0 |
+| Full caller query, 80 returned | 10.14 µs | — | 67,752 / 185 |
+| Compact caller query, 20 returned | 11.65 µs | — | 24,264 / 64 |
+| Compact caller query, 80 returned | 48.05 µs | — | 71,848 / 186 |
+| Module summary query, 20 of 33 declarations | 20.95 µs | — | 9,120 / 65 |
+| Module summary projection and encoding | 10.45 µs | 7,258 | 6,181 / 22 |
+
+The dependency workload traverses the same 40 branching modules at each limit. Its full report includes call-site witnesses and repeated absolute source paths, so exact sizes vary by checkout and fixture path. Returning all 80 compact matches isolates the effect of the projection from the row limit. The module fixture loads 40 modules with 32 functions each and summarizes one module. These are byte counts and local latency measurements. Pilot 003 will measure the context actually consumed by agents.
+
+```sh
+go test ./cmd/splash -run '^$' -bench '^Benchmark(DependencyContext|ModuleSummary)$' -benchmem -benchtime=100ms -count=5
+```
+
 ## Snapshot and artifact provenance
 
-| Identity | Inputs it binds |
+Check, inspect, and dependency reports expose `identity.sourceId` and `identity.analysisId` for one successful capture. The analysis computes them lazily from captured data.
+
+- `splash-source-v1:sha256:<hex>` identifies the file locators and exact bytes of the captured closure. File locators are lexical paths relative to the entry file’s directory, with forward slash separators. Relocating the whole source tree or spelling the same lexical entry path differently preserves the ID when the capture is equivalent. If an entry spelled through a symlink and a cleaned import would share a locator, the entry keeps a reserved `./` prefix to distinguish the two captures. Unloaded files, symlink targets, and filesystem metadata are outside the manifest.
+- `splash-analysis-v1:sha256:<hex>` binds the source ID, the entry locator, and the compiler’s analysis rules version. The current resolver and built-in boundaries use fixed rules, so their inputs come from this manifest and rules version. The query, direction, depth, display paths, running binary build, verification rules, backend, and runtime are outside this ID’s scope.
+
+Each v1 manifest starts with its full ID prefix as a domain marker. Strings use an unsigned base-128 varint byte length followed by their bytes. The source manifest appends each locator in byte order, followed by the 32 raw bytes of its SHA-256 content digest. The analysis manifest appends the source ID string, entry locator, and rules version string in that order. Each final digest is lowercase hex. The analysis rules version is `2`, reflecting stricter containment annotation parsing. Update it whenever front-end semantics, import binding, or the modeled call and effect rules change. A manifest encoding or normalization change requires a new corresponding format version. Add any future configurable analysis inputs to the manifest before claiming that it binds those inputs.
+
+These digests support content and input comparison. Authenticity requires trusted reanalysis or authenticated evidence from a protected verifier.
+
+### Go source emission provenance
+
+`splash emit <entry.splash> --json` produces a v1 report after the shared verification gate admits the captured input. `verification` records the capture's source and analysis IDs, the executable file's measured SHA-256 digest, the source verification rules version, and the scope `required-source-policies`. `effectCoverage` reports overall modeled effect-summary completeness separately from the required policy gate. A permitted source can have incomplete summaries outside required scopes.
+
+The `artifact` contains kind `go-source`, the generated source as a UTF-8 string, and the SHA-256 digest of the decoded source bytes. The new identities use the same length-prefixed UTF-8 field encoding as the source manifest:
+
+| Identity | Fields in order |
 | --- | --- |
-| Source | Canonical module and file locators and hashes of the exact byte contents captured for the source closure. |
-| Analysis | Source identity, entry scope, resolver results, compiler build, ruleset, configuration, and trusted dependency and boundary inputs. |
-| Artifact | Analysis identity, artifact kind and digest, backend identity and applicable build inputs. A native artifact also records generated source identity, Go toolchain, target, flags and declared native dependencies. |
+| `splash-verification-v1:sha256:<hex>` | Full version prefix, analysis ID, compiler digest, rules version, scope, effect coverage |
+| `splash-artifact-v1:sha256:<hex>` | Full version prefix, verification ID, artifact kind, artifact digest |
 
-Derive identities from canonical manifests with explicit hashing and encoding versions. The loader captures each source file once for the snapshot. Typing, verification and lowering consume those captured bytes or their derived immutable representation. A native build uses generated source and recorded build inputs from controlled staging. If dependencies or build configuration cannot be tied to the recorded inputs, the result cannot carry the corresponding provenance claim.
-
-A digest identifies content. Authenticity comes from trusted reanalysis or authenticated evidence issued by a protected verifier. In enforcement mode, recompute the evidence from protected inputs or verify the evidence's issuer and binding to the expected source, scope, ruleset and release artifact. A validly formed JSON document with a matching digest field alone provides no such evidence.
+Digest fields use `sha256:<hex>`. All hex is lowercase. Increment the source verification rules version when required policies or their scope change. The compiler measures the file at its executable path. A protected workflow must launch a pinned executable from a stable, protected location and validate evidence independently. These manifests are informational until trusted reanalysis or authenticated evidence establishes provenance. Native binaries, VM execution, and tool schemas have distinct build and runtime inputs that future provenance formats must bind separately.
 
 ## Diagnostic contract
 
 Extend `diagnostic.Diagnostic` at its producers. Attach a stable code and phase with typed evidence, then render readable text from the same record. Human text may improve independently. Preserve severity and notes as the migration begins. Source locations use file-relative UTF-8 byte offsets with half-open ranges. A source table maps them to lines and columns, and an LSP adapter can negotiate the editor’s position encoding. Where a token end is unavailable, represent a point honestly. Validate ranges against the input digest.
 
-A hypothetical effect diagnostic after implementing the underlying invariant could look like this excerpt. The enclosing result also carries the envelope metadata defined above.
+This research sketch illustrates possible future diagnostic evidence for the same effect invariant. The implemented v1 report is documented above.
 
 ```json
 {
-  "schemaVersion": 1,
-  "verdict": "rejected",
   "scope": {"kind": "entryClosure", "entry": "app/main.splash"},
   "diagnostics": [{
     "code": "SPLASH_EFFECT_CALL_NEEDS",
@@ -170,6 +422,29 @@ A later cache may reuse lexical/parse results and module summaries keyed by sour
 Use an immutable in-process Go representation, deterministic projections and a single-shot CLI to validate the design. Defer a daemon, incremental invalidation, external graph storage, a serialized intermediate representation, comprehensive LSP or MCP integrations, and a public SDK. Revisit latency investments when representative measurements or TTCS show that repeated analysis, startup or serialization matters. A later editor or agent adapter should use the same fact and coverage contracts.
 
 ## Authority snapshots and diffs
+
+### Source authority comparison v1
+
+```sh
+splash authority diff base/app/main.splash head/app/main.splash --json
+```
+
+Use corresponding entries in two source trees. One compiler process captures and verifies each entry and its imports. The report embeds v1 `base` and `head` check reports with capture identity, verdict, effect coverage, and diagnostics. The command returns exit 1 and `comparison: null` when either source cannot be verified or comparison itself fails. A successfully evaluated report exits 0, including when differences or indeterminate signature details are present. Usage errors go to stderr.
+
+Functions match by capture-relative file locator, declared module name and function name. The report treats a move or rename as individual removal and addition. Changes are ordered by locator, module and name.
+
+| Property | Comparison scope |
+| --- | --- |
+| `declaredAuthority` | Atomic declared labels on every checked function in the closure, including private functions. Equivalent label spellings such as `DB` and `DB.read, DB.write` compare equal. Each row distinguishes added, removed and modified declarations, even when a declaration has zero grants. Added and removed label lists measure grant changes, and the source points refer to the corresponding captures. `Agent` is a structural entry marker included in the declared labels. |
+| `publicSignatures` | Exposed functions, or all functions when the owner has no nonempty `expose` list. Compare checked parameter and return type identities, parameter names and order, default presence, variadic mode and async status. A change in nominal type owner is observable even when display names match. Generic signatures and unavailable checked identities leave signature evidence incomplete. |
+
+Each property reports `unchanged`, `changed`, or `indeterminate`. Public membership changes are established from the exposed declaration sets. A known change keeps the status `changed` when another signature is indeterminate. In that case `complete` is false and the report includes the uncertain entries and reasons alongside the known changes. Function body behavior, default expressions, type declaration layouts, inferred effects, approval paths, tool schemas and agent reachability require separate evidence.
+
+For example, a body edit can make an existing function with a `DB.write` grant newly reachable from an agent while `declaredAuthority.status` stays `unchanged`. That status compares declared labels and declaration membership. Review newly reachable operations and changes to approval paths using separate evidence.
+
+This command supports source review. A release gate still needs protected base and head acquisition, a pinned verifier, coverage of the properties it enforces, and linkage to the released artifact.
+
+### Further authority snapshot work
 
 Current graph facts can seed a labeled observational report of declarations, modeled direct reachability changes, tool declarations/schemas, and approval markers/caller sets. A verified diff requires the release gates in the [engineering plan](engineering-plan.md) and two comparable passing, complete analyses with matched rules and scope. Reject stale, failed, incompatible or missing result inputs. Compare canonical sets and policy-relevant relationships before choosing a shortest witness. Treat authority added to an existing root, newly reachable privileged functions, added tool membership, tool contract expansion and gate weakening as distinct events. A gate marker diff establishes a declaration change. Proving all paths remain gated requires a policy-specific path property, plus runtime request binding for an approval claim. Track removals and mixed changes, and flag renames or unknowns for review.
 

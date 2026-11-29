@@ -37,10 +37,18 @@ const (
 	Jump
 	JumpIfFalse
 	Return
+	None
+	Some
+	IsPresent
+	Unwrap
+	MakeList
+	ListAt
+	ListLength
 )
 
 // Instruction uses Index for a local, function, branch target, or field slot.
-// Const specifies a primitive kind. Record operations specify a record kind.
+// MakeList uses it for the element count. Const specifies a primitive kind.
+// Record, optional, and list operations specify the kind they operate on.
 type Instruction struct {
 	Op     Op
 	Index  int
@@ -107,9 +115,11 @@ func lowerFunction(fn ir.Function) Function {
 			case ir.Const:
 				instruction.Kind, instruction.Int = operation.Type, operation.Int
 				instruction.Bool, instruction.Text = operation.Bool, operation.Text
-			case ir.MakeRecord:
+			case ir.MakeRecord, ir.None, ir.Some:
 				instruction.Kind = operation.Type
-			case ir.GetField:
+			case ir.MakeList:
+				instruction.Kind, instruction.Index = operation.Type, len(operation.Args)
+			case ir.GetField, ir.IsPresent, ir.Unwrap, ir.ListAt, ir.ListLength:
 				instruction.Kind = out.Locals[temps[operation.Args[0]]]
 				instruction.Index = operation.Index
 			}
@@ -152,6 +162,8 @@ func instructionOp(op ir.Op) Op {
 		ir.Div: Div, ir.Mod: Mod, ir.Eq: Eq, ir.Ne: Ne, ir.Lt: Lt, ir.Le: Le, ir.Gt: Gt,
 		ir.Ge: Ge, ir.Neg: Neg, ir.Not: Not, ir.Call: Call, ir.Print: Print,
 		ir.MakeRecord: MakeRecord, ir.GetField: GetField,
+		ir.None: None, ir.Some: Some, ir.IsPresent: IsPresent, ir.Unwrap: Unwrap,
+		ir.MakeList: MakeList, ir.ListAt: ListAt, ir.ListLength: ListLength,
 	}[op]
 }
 
@@ -167,12 +179,8 @@ func Validate(program Program) error {
 			return &ValidationError{Source: entry.Source, Detail: "entry function must take no parameters and return Void"}
 		}
 	}
-	for index, record := range program.Records {
-		for field, kind := range record.Fields {
-			if !ir.IsPrimitiveValue(kind) {
-				return &ValidationError{Detail: fmt.Sprintf("record %d field %d requires a primitive value type", index, field)}
-			}
-		}
+	if err := ir.ValidateRecordSchemas(program.Records); err != nil {
+		return &ValidationError{Detail: err.Error()}
 	}
 	for _, fn := range program.Functions {
 		if err := validateFunctionEncoding(fn, program); err != nil {
@@ -215,6 +223,18 @@ func validateFunctionEncoding(fn Function, program Program) error {
 				instruction.Op == MakeRecord && instruction.Index != 0 ||
 				instruction.Op == GetField && instruction.Index >= len(record.Fields) {
 				return &ValidationError{Source: instruction.Source, Detail: "invalid record instruction operands"}
+			}
+			continue
+		case None, Some, IsPresent, Unwrap:
+			if ir.OptionalPayload(instruction.Kind) == 0 || instruction.Index != 0 {
+				return &ValidationError{Source: instruction.Source, Detail: "invalid optional instruction operands"}
+			}
+			continue
+		case MakeList, ListAt, ListLength:
+			if ir.ListElement(instruction.Kind) == 0 || !ir.IsValue(program.Records, instruction.Kind) ||
+				instruction.Index < 0 || instruction.Index > ir.MaxListElements ||
+				instruction.Op != MakeList && instruction.Index != 0 {
+				return &ValidationError{Source: instruction.Source, Detail: "invalid list instruction operands"}
 			}
 			continue
 		case Load, Store:
@@ -327,6 +347,22 @@ func (s *flowState) apply(fn Function, program Program, instruction Instruction)
 	switch instruction.Op {
 	case Const:
 		s.stack = append(s.stack, instruction.Kind)
+	case None:
+		s.stack = append(s.stack, instruction.Kind)
+	case Some:
+		if !s.pop(ir.OptionalPayload(instruction.Kind)) {
+			return badStack
+		}
+		s.stack = append(s.stack, instruction.Kind)
+	case IsPresent, Unwrap:
+		if !s.pop(instruction.Kind) {
+			return badStack
+		}
+		result := ir.Bool
+		if instruction.Op == Unwrap {
+			result = ir.OptionalPayload(instruction.Kind)
+		}
+		s.stack = append(s.stack, result)
 	case Load:
 		if !s.initialized[instruction.Index] {
 			return &ValidationError{Source: instruction.Source, Detail: "read of an uninitialized local"}
@@ -382,6 +418,28 @@ func (s *flowState) apply(fn Function, program Program, instruction Instruction)
 		}
 		record, _ := ir.RecordFor(program.Records, instruction.Kind)
 		s.stack = append(s.stack, record.Fields[instruction.Index])
+	case MakeList:
+		element := ir.ListElement(instruction.Kind)
+		base := len(s.stack) - instruction.Index
+		if base < 0 {
+			return badStack
+		}
+		for _, operand := range s.stack[base:] {
+			if operand != element {
+				return badStack
+			}
+		}
+		s.stack = append(s.stack[:base], instruction.Kind)
+	case ListAt:
+		if !s.pop(ir.Int) || !s.pop(instruction.Kind) {
+			return badStack
+		}
+		s.stack = append(s.stack, ir.ListElement(instruction.Kind))
+	case ListLength:
+		if !s.pop(instruction.Kind) {
+			return badStack
+		}
+		s.stack = append(s.stack, ir.Int)
 	case JumpIfFalse:
 		if !s.pop(ir.Bool) {
 			return badStack

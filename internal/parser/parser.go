@@ -126,7 +126,7 @@ func (p *Parser) eat(k token.Kind) token.Token {
 
 // errorf records a parse error diagnostic.
 func (p *Parser) errorf(pos token.Position, format string, args ...any) {
-	p.diags = append(p.diags, diagnostic.Errorf(pos, format, args...))
+	p.diags = append(p.diags, diagnostic.Errorf(pos, format, args...).WithCode(diagnostic.ParseError))
 }
 
 // sync advances past tokens until a top-level declaration keyword or EOF is found.
@@ -268,8 +268,7 @@ func (p *Parser) parseTopLevelDecl() ast.Decl {
 	// collect leading annotations
 	var annots []ast.Annotation
 	for p.check(token.AT) {
-		a := p.parseAnnotation()
-		annots = append(annots, a)
+		annots = append(annots, p.parseDeclarationAnnotation())
 	}
 
 	switch p.current().Kind {
@@ -318,7 +317,7 @@ func (p *Parser) parseAnnotation() ast.Annotation {
 		p.errorf(nameTok.Pos, "unknown annotation %q", nameTok.Literal)
 	}
 
-	args := p.parseAnnotationArgs()
+	args := p.parseAnnotationArgs(kind)
 	if kind == ast.AnnotReason && len(args) == 0 && p.check(token.STRING) {
 		lit := p.advance()
 		args["value"] = &ast.StringLiteral{Value: lit.Literal, Position: lit.Pos}
@@ -331,7 +330,15 @@ func (p *Parser) parseAnnotation() ast.Annotation {
 	}
 }
 
-func (p *Parser) parseAnnotationArgs() map[string]ast.Expr {
+func (p *Parser) parseDeclarationAnnotation() ast.Annotation {
+	annotation := p.parseAnnotation()
+	if annotation.Kind == ast.AnnotContainment {
+		p.errorf(annotation.Pos, "@containment only applies to a module declaration")
+	}
+	return annotation
+}
+
+func (p *Parser) parseAnnotationArgs(kind ast.AnnotationKind) map[string]ast.Expr {
 	args := map[string]ast.Expr{}
 	if p.check(token.LPAREN) {
 		p.advance() // consume (
@@ -339,6 +346,18 @@ func (p *Parser) parseAnnotationArgs() map[string]ast.Expr {
 			keyTok := p.eatName()
 			p.eat(token.COLON)
 			val := p.parseExpr(precLowest)
+			if kind == ast.AnnotSandbox {
+				if keyTok.Literal != "allow" && keyTok.Literal != "deny" {
+					p.errorf(keyTok.Pos, "unknown @sandbox argument %q", keyTok.Literal)
+				} else if _, duplicate := args[keyTok.Literal]; duplicate {
+					p.errorf(keyTok.Pos, "duplicate @sandbox argument %q", keyTok.Literal)
+				}
+			}
+			if kind == ast.AnnotContainment {
+				if _, duplicate := args[keyTok.Literal]; duplicate {
+					p.errorf(keyTok.Pos, "duplicate @containment argument %q", keyTok.Literal)
+				}
+			}
 			args[keyTok.Literal] = val
 			if !p.check(token.COMMA) {
 				break
@@ -376,7 +395,7 @@ func (p *Parser) parseFunctionModifiers(annots []ast.Annotation) (bool, bool, []
 		case token.REDLINE:
 			pos := p.current().Pos
 			p.advance()
-			args := p.parseAnnotationArgs()
+			args := p.parseAnnotationArgs(ast.AnnotRedline)
 			if reason, rest := popReasonAnnotation(annots); reason != "" {
 				annots = rest
 				if len(args) == 0 {
@@ -605,6 +624,9 @@ func (p *Parser) parseTypeExpr() ast.TypeExpr {
 	var typeArgs []ast.TypeExpr
 	if p.check(token.LT) {
 		p.advance()
+		if p.check(token.GT) {
+			p.errorf(p.current().Pos, "type application requires at least one type argument")
+		}
 		for !p.check(token.GT) && !p.check(token.EOF) {
 			typeArgs = append(typeArgs, p.parseTypeExpr())
 			if !p.check(token.COMMA) {
@@ -643,7 +665,7 @@ func (p *Parser) parseTypeDecl(annots []ast.Annotation) *ast.TypeDecl {
 		// collect field annotations
 		var fieldAnnots []ast.Annotation
 		for p.check(token.AT) {
-			fieldAnnots = append(fieldAnnots, p.parseAnnotation())
+			fieldAnnots = append(fieldAnnots, p.parseDeclarationAnnotation())
 		}
 
 		fieldPos := p.current().Pos
@@ -910,7 +932,7 @@ func (p *Parser) parseExpr(minPrec precedence) ast.Expr {
 		case token.DOT, token.OPT_CHAIN:
 			left = p.parseMemberExpr(left)
 		case token.LPAREN:
-			left = p.parseCallExpr(left)
+			left = p.parseCallExpr(left, nil)
 		case token.LBRACKET:
 			left = p.parseIndexExpr(left)
 		case token.NULL_COAL:
@@ -933,18 +955,7 @@ func (p *Parser) parseExpr(minPrec precedence) ast.Expr {
 					p.advance()
 				}
 				p.eat(token.GT)
-				callPos := p.current().Pos
-				p.eat(token.LPAREN)
-				var args []ast.Expr
-				for !p.check(token.RPAREN) && !p.check(token.EOF) {
-					args = append(args, p.parseExpr(precLowest))
-					if !p.check(token.COMMA) {
-						break
-					}
-					p.advance()
-				}
-				p.eat(token.RPAREN)
-				left = &ast.CallExpr{Callee: left, Args: args, TypeArgs: typeArgs, Position: callPos}
+				left = p.parseCallExpr(left, typeArgs)
 			} else {
 				// Comparison: left < right
 				p.advance()
@@ -1051,7 +1062,7 @@ func (p *Parser) parseMemberExpr(obj ast.Expr) ast.Expr {
 	}
 }
 
-func (p *Parser) parseCallExpr(callee ast.Expr) ast.Expr {
+func (p *Parser) parseCallExpr(callee ast.Expr, typeArgs []ast.TypeExpr) ast.Expr {
 	pos := p.current().Pos
 	p.eat(token.LPAREN)
 	var args []ast.Expr
@@ -1062,8 +1073,14 @@ func (p *Parser) parseCallExpr(callee ast.Expr) ast.Expr {
 		}
 		p.advance()
 	}
-	p.eat(token.RPAREN)
-	return &ast.CallExpr{Callee: callee, Args: args, Position: pos}
+	close := p.eat(token.RPAREN)
+	var end token.Position
+	if close.Kind == token.RPAREN {
+		end = close.Pos
+		end.Column++
+		end.Offset++
+	}
+	return &ast.CallExpr{Callee: callee, Args: args, TypeArgs: typeArgs, Position: pos, End: end}
 }
 
 // isGenericCallAhead returns true if the token sequence from the current position
