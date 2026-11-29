@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"reflect"
+	"slices"
 	"testing"
 
 	"gosplash.dev/splash/internal/compiler"
@@ -69,11 +70,11 @@ func TestAuthorityDiffTracksToolDeclarationMembership(t *testing.T) {
 
 func TestAuthorityDiffTracksSameNamedToolDeclarationsByOwner(t *testing.T) {
 	binary := buildSplashCLI(t)
-	writeCapture := func(marked string) string {
+	writeCapture := func(marked ...string) string {
 		dir := t.TempDir()
 		for _, owner := range []string{"supplier", "backup"} {
 			prefix := ""
-			if owner == marked {
+			if slices.Contains(marked, owner) {
 				prefix = "tool "
 			}
 			writeSplashFile(t, dir, owner+".splash", "module shared\n"+prefix+"fn quote() -> Int { return 1 }\n")
@@ -93,5 +94,19 @@ fn total() -> Int { return west.quote() + east.quote() }
 	tools := report.Comparison.ToolDeclarations
 	if tools == nil || tools.Status != "changed" || !reflect.DeepEqual(tools.Changes, want) {
 		t.Fatalf("tool owners were conflated: %s", raw)
+	}
+
+	both := writeCapture("backup", "supplier")
+	report, raw = runTestAuthorityPaths(t, binary, head, both)
+	want[0].Before, want[0].After = false, true
+	tools = report.Comparison.ToolDeclarations
+	if report.Head.Verdict != "verified" || tools == nil || tools.Status != "changed" || !reflect.DeepEqual(tools.Changes, want[:1]) {
+		t.Fatalf("schema collision erased a source tool declaration: %s", raw)
+	}
+	command := exec.Command(binary, "tools", both)
+	var stdout, stderr bytes.Buffer
+	command.Stdout, command.Stderr = &stdout, &stderr
+	if err := command.Run(); err == nil || stdout.Len() != 0 || !bytes.Contains(stderr.Bytes(), []byte(`duplicate exported tool name "quote"`)) {
+		t.Fatalf("tool export did not reject the schema collision: %v, stdout %q, stderr %q", err, &stdout, &stderr)
 	}
 }
