@@ -27,6 +27,10 @@ type AuthorityFunctionID struct {
 	Name   string `json:"name"`
 }
 
+func compareAuthorityFunctionIDs(a, b AuthorityFunctionID) int {
+	return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Module, b.Module), cmp.Compare(a.Name, b.Name))
+}
+
 type AuthorityDeclarationLocation struct {
 	Line   int `json:"line"`
 	Column int `json:"column"`
@@ -62,9 +66,11 @@ type PublicSignatureComparison struct {
 
 // AuthorityComparison describes differences in modeled source properties.
 type AuthorityComparison struct {
-	DeclaredAuthority DeclaredAuthorityComparison `json:"declaredAuthority"`
-	PublicSignatures  PublicSignatureComparison   `json:"publicSignatures"`
-	InferredEffects   *InferredEffectsComparison  `json:"inferredEffects,omitempty"`
+	DeclaredAuthority      DeclaredAuthorityComparison       `json:"declaredAuthority"`
+	PublicSignatures       PublicSignatureComparison         `json:"publicSignatures"`
+	InferredEffects        *InferredEffectsComparison        `json:"inferredEffects,omitempty"`
+	PrivilegedReachability *PrivilegedReachabilityComparison `json:"privilegedReachability,omitempty"`
+	ApprovalDeclarations   *ApprovalDeclarationsComparison   `json:"approvalDeclarations,omitempty"`
 }
 
 type authorityFunctionFacts struct {
@@ -105,7 +111,7 @@ func CompareSemanticAuthority(base, head *VerifiedProgram) (AuthorityComparison,
 	return compareAuthority(base, head, true)
 }
 
-func compareAuthority(base, head *VerifiedProgram, includeEffects bool) (AuthorityComparison, error) {
+func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComparison, error) {
 	if base == nil || base.verified == nil || head == nil || head.verified == nil {
 		return AuthorityComparison{}, ErrUnverifiedProgram
 	}
@@ -124,14 +130,12 @@ func compareAuthority(base, head *VerifiedProgram, includeEffects bool) (Authori
 	for id := range after {
 		ids[id] = struct{}{}
 	}
-	ordered := slices.SortedFunc(maps.Keys(ids), func(a, b AuthorityFunctionID) int {
-		return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.Module, b.Module), cmp.Compare(a.Name, b.Name))
-	})
+	ordered := slices.SortedFunc(maps.Keys(ids), compareAuthorityFunctionIDs)
 	comparison := AuthorityComparison{
 		DeclaredAuthority: DeclaredAuthorityComparison{Status: ComparisonUnchanged, Changes: []DeclaredAuthorityChange{}},
 		PublicSignatures:  PublicSignatureComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PublicSignatureChange{}},
 	}
-	if includeEffects {
+	if semantic {
 		comparison.InferredEffects = &InferredEffectsComparison{
 			Status: ComparisonUnchanged, Complete: true, Changes: []InferredEffectChange{},
 		}
@@ -153,9 +157,14 @@ func compareAuthority(base, head *VerifiedProgram, includeEffects bool) (Authori
 			})
 		}
 		comparison.PublicSignatures.add(base.verified, head.verified, id, old.public, next.public)
-		if includeEffects {
+		if semantic {
 			comparison.InferredEffects.add(base.verified, head.verified, id, old.effects, next.effects)
 		}
+	}
+	if semantic {
+		comparison.PrivilegedReachability, comparison.ApprovalDeclarations = compareSourceAuthority(
+			base.verified.authorityGraph(before), head.verified.authorityGraph(after), ordered,
+		)
 	}
 	return comparison, nil
 }
