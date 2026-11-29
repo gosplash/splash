@@ -84,12 +84,15 @@ type Runtime struct {
 	maxInstructions   uint64
 	maxFrames         int
 	maxAggregateSlots uint64
-	// The address identifies this runtime's absent nominal optionals.
-	absentRecord aggregateValue
+	// The address identifies this runtime's absent aggregate optionals.
+	absentAggregate aggregateValue
 }
 
 func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, error) {
-	snapshot := bytecode.Program{Entry: program.Entry, Records: ir.CloneRecords(program.Records), Functions: slices.Clone(program.Functions)}
+	snapshot := bytecode.Program{
+		Entry: program.Entry, Records: ir.CloneRecords(program.Records), Composites: slices.Clone(program.Composites),
+		Functions: slices.Clone(program.Functions),
+	}
 	for index := range snapshot.Functions {
 		fn := &snapshot.Functions[index]
 		fn.Params = slices.Clone(fn.Params)
@@ -147,11 +150,12 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 	if len(args) != len(fn.Params) {
 		return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument count does not match function signature"}
 	}
+	composites := runtime.program.Composites
 	for index, argument := range args {
 		if argument.Kind != fn.Params[index] {
 			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument type does not match function signature"}
 		}
-		payload := ir.OptionalPayload(argument.Kind)
+		payload := composites.OptionalPayload(argument.Kind)
 		if payload != 0 && argument.optionalKind != argument.Kind || payload == 0 && argument.optionalKind != 0 {
 			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument requires a value of the expected optional type"}
 		}
@@ -159,8 +163,8 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "string argument must be valid UTF-8"}
 		}
 		if payload >= ir.RecordBase && !argument.present {
-			if argument.aggregate != &runtime.absentRecord {
-				return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "absent record argument requires a value of this runtime"}
+			if argument.aggregate != &runtime.absentAggregate {
+				return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "absent aggregate argument requires a value of this runtime"}
 			}
 			continue
 		}
@@ -199,8 +203,8 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 			current.stack = append(current.stack, Value{Kind: instruction.Kind, Int: instruction.Int, Bool: instruction.Bool, Text: instruction.Text})
 		case bytecode.None:
 			value := Value{Kind: instruction.Kind, optionalKind: instruction.Kind}
-			if ir.OptionalPayload(instruction.Kind) >= ir.RecordBase {
-				value.aggregate = &runtime.absentRecord
+			if composites.OptionalPayload(instruction.Kind) >= ir.RecordBase {
+				value.aggregate = &runtime.absentAggregate
 			}
 			current.stack = append(current.stack, value)
 		case bytecode.Some:
@@ -215,7 +219,7 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 			if !value.present {
 				return fail(AbsentOptional, "cannot unwrap an absent optional")
 			}
-			value.Kind, value.optionalKind, value.present = ir.OptionalPayload(instruction.Kind), 0, false
+			value.Kind, value.optionalKind, value.present = composites.OptionalPayload(instruction.Kind), 0, false
 			current.stack = append(current.stack, value)
 		case bytecode.Load:
 			current.stack = append(current.stack, current.locals[instruction.Index])

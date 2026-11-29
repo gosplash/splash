@@ -37,7 +37,7 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 	}
 	entry := modules[len(modules)-1]
 	program := ir.Program{Entry: -1}
-	records := make(map[*ast.TypeDecl]ir.Kind)
+	kinds := &valueKinds{records: make(map[*ast.TypeDecl]ir.Kind)}
 	targets := make(map[*ast.FunctionDecl]int)
 	type ownedFunction struct {
 		module *typechecker.TypedFile
@@ -66,7 +66,7 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 		for _, decl := range file.Declarations {
 			switch d := decl.(type) {
 			case *ast.TypeDecl:
-				records[d] = ir.RecordBase + ir.Kind(len(recordDeclarations))
+				kinds.records[d] = ir.RecordBase + ir.Kind(len(recordDeclarations))
 				recordDeclarations = append(recordDeclarations, ownedRecord{module: module, decl: d})
 			case *ast.FunctionDecl:
 				// Source verification has already checked sandbox constraints on
@@ -87,7 +87,7 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 	// All nominal kinds are available before lowering fields, including later
 	// declarations in the same module and qualified imports.
 	for _, owned := range recordDeclarations {
-		record, err := recordFor(owned.module, owned.decl, records)
+		record, err := recordFor(owned.module, owned.decl, kinds)
 		if err != nil {
 			return ir.Program{}, err
 		}
@@ -96,7 +96,7 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 
 	for id, owned := range declarations {
 		fn := owned.decl
-		signature, err := signatureFor(owned.module, fn, records)
+		signature, err := signatureFor(owned.module, fn, kinds)
 		if err != nil {
 			return ir.Program{}, err
 		}
@@ -115,7 +115,7 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 	for id, owned := range declarations {
 		fn := owned.decl
 		builder := functionBuilder{
-			module: owned.module, targets: targets, records: records, recordSchemas: program.Records, functions: program.Functions,
+			module: owned.module, targets: targets, kinds: kinds, recordSchemas: program.Records, functions: program.Functions,
 			fn: &program.Functions[id], slots: make(map[typechecker.LocalBinding]int),
 		}
 		for i := range fn.Params {
@@ -132,17 +132,18 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 			builder.terminate(ir.Terminator{Op: ir.Return, Value: -1, Source: fn.Pos()})
 		}
 	}
+	program.Composites = kinds.composites
 	return program, nil
 }
 
-func recordFor(module *typechecker.TypedFile, decl *ast.TypeDecl, records map[*ast.TypeDecl]ir.Kind) (ir.Record, error) {
+func recordFor(module *typechecker.TypedFile, decl *ast.TypeDecl, kinds *valueKinds) (ir.Record, error) {
 	if len(decl.TypeParams) != 0 || len(decl.Annotations) != 0 {
 		return ir.Record{}, unsupported(decl.Pos(), "VM requires plain, non-generic record declarations")
 	}
 	var record ir.Record
 	seen := make(map[string]bool, len(decl.Fields))
 	for _, field := range decl.Fields {
-		kind := annotationKind(module, field.Type, records)
+		kind := kinds.annotation(module, field.Type)
 		fieldKind := ir.IsPrimitiveValue(kind) || kind >= ir.RecordBase
 		if !fieldKind || field.Default != nil || len(field.Annotations) != 0 {
 			return ir.Record{}, unsupported(field.Pos(), "VM requires supported record field types without defaults or annotations")
@@ -156,16 +157,16 @@ func recordFor(module *typechecker.TypedFile, decl *ast.TypeDecl, records map[*a
 	return record, nil
 }
 
-func signatureFor(module *typechecker.TypedFile, fn *ast.FunctionDecl, records map[*ast.TypeDecl]ir.Kind) (ir.Function, error) {
+func signatureFor(module *typechecker.TypedFile, fn *ast.FunctionDecl, kinds *valueKinds) (ir.Function, error) {
 	result := ir.Function{Result: ir.Void, Source: fn.Pos()}
 	if fn.ReturnType != nil {
-		result.Result = annotationKind(module, fn.ReturnType, records)
+		result.Result = kinds.annotation(module, fn.ReturnType)
 		if result.Result == 0 {
 			return ir.Function{}, unsupported(fn.ReturnType.Pos(), "VM requires a resolved result type in the supported subset")
 		}
 	}
 	for _, param := range fn.Params {
-		kind := annotationKind(module, param.Type, records)
+		kind := kinds.annotation(module, param.Type)
 		if kind == 0 || kind == ir.Void || param.Default != nil || param.Variadic {
 			return ir.Function{}, unsupported(param.Pos, "VM requires supported parameter types without defaults or variadics")
 		}
@@ -175,28 +176,34 @@ func signatureFor(module *typechecker.TypedFile, fn *ast.FunctionDecl, records m
 	return result, nil
 }
 
-func annotationKind(module *typechecker.TypedFile, expr ast.TypeExpr, records map[*ast.TypeDecl]ir.Kind) ir.Kind {
-	payload := expr
-	if optional, ok := expr.(*ast.OptionalTypeExpr); ok {
-		payload = optional.Inner
-	}
-	named, ok := payload.(*ast.NamedTypeExpr)
-	if !ok {
-		return 0
-	}
-	if len(named.TypeArgs) != 0 {
-		if named.Name != "List" || len(named.TypeArgs) != 1 {
-			return 0
-		}
-		element, ok := named.TypeArgs[0].(*ast.NamedTypeExpr)
-		if !ok || len(element.TypeArgs) != 0 {
-			return 0
-		}
-	}
-	return valueKind(module.Types[expr], records)
+type valueKinds struct {
+	records    map[*ast.TypeDecl]ir.Kind
+	composites ir.CompositeTypes
+	interned   map[ir.CompositeType]ir.Kind
 }
 
-func valueKind(typ types.Type, records map[*ast.TypeDecl]ir.Kind) ir.Kind {
+func (kinds *valueKinds) annotation(module *typechecker.TypedFile, expr ast.TypeExpr) ir.Kind {
+	// The checked type establishes identity. The syntax rules out erased type
+	// arguments except for list nesting, where the checker preserves them.
+	for payload := expr; ; {
+		switch part := payload.(type) {
+		case *ast.OptionalTypeExpr:
+			payload = part.Inner
+		case *ast.NamedTypeExpr:
+			if len(part.TypeArgs) == 0 {
+				return kinds.value(module.Types[expr])
+			}
+			if part.Name != "List" || len(part.TypeArgs) != 1 {
+				return 0
+			}
+			payload = part.TypeArgs[0]
+		default:
+			return 0
+		}
+	}
+}
+
+func (kinds *valueKinds) value(typ types.Type) ir.Kind {
 	switch typ {
 	case types.Void:
 		return ir.Void
@@ -207,24 +214,45 @@ func valueKind(typ types.Type, records map[*ast.TypeDecl]ir.Kind) ir.Kind {
 	case types.Bool:
 		return ir.Bool
 	}
-	if optional, ok := typ.(*types.OptionalType); ok {
-		return ir.OptionalKind(valueKind(optional.Inner, records))
-	}
-	if list, ok := typ.(*types.ListType); ok {
-		switch list.Element.(type) {
-		case *types.PrimitiveType, *types.NamedType:
-			return ir.ListKind(valueKind(list.Element, records))
+	switch typ := typ.(type) {
+	case *types.OptionalType:
+		payload := kinds.value(typ.Inner)
+		if kinds.composites.ListElement(payload) != 0 {
+			return kinds.intern(ir.CompositeType{Form: ir.CompositeOptional, Payload: payload})
 		}
+		return ir.OptionalKind(payload)
+	case *types.ListType:
+		element := kinds.value(typ.Element)
+		if kinds.composites.ListElement(element) != 0 {
+			return kinds.intern(ir.CompositeType{Form: ir.CompositeList, Payload: element})
+		}
+		return ir.ListKind(element)
+	case *types.NamedType:
+		return kinds.records[typ.Declaration]
+	default:
+		return 0
 	}
-	if named, ok := typ.(*types.NamedType); ok {
-		return records[named.Declaration]
+}
+
+func (kinds *valueKinds) intern(composite ir.CompositeType) ir.Kind {
+	if kind := kinds.interned[composite]; kind != 0 {
+		return kind
 	}
-	return 0
+	kind := ir.CompositeKind(len(kinds.composites))
+	if kind == 0 {
+		return 0
+	}
+	if kinds.interned == nil {
+		kinds.interned = make(map[ir.CompositeType]ir.Kind)
+	}
+	kinds.interned[composite] = kind
+	kinds.composites = append(kinds.composites, composite)
+	return kind
 }
 
 type functionBuilder struct {
 	module        *typechecker.TypedFile
-	records       map[*ast.TypeDecl]ir.Kind
+	kinds         *valueKinds
 	recordSchemas []ir.Record
 	targets       map[*ast.FunctionDecl]int
 	functions     []ir.Function
@@ -272,13 +300,13 @@ func (b *functionBuilder) statement(stmt ast.Stmt) error {
 	case *ast.BlockStmt:
 		return b.lowerBlock(s)
 	case *ast.LetStmt:
-		kind := valueKind(b.module.Types[s.Value], b.records)
+		kind := b.kinds.value(b.module.Types[s.Value])
 		if s.Type != nil {
-			declared := annotationKind(b.module, s.Type, b.records)
+			declared := b.kinds.annotation(b.module, s.Type)
 			if declared == 0 {
 				return unsupported(s.Type.Pos(), "VM requires a resolved local type in the supported subset")
 			}
-			if ir.OptionalPayload(declared) == 0 && declared != kind {
+			if b.kinds.composites.OptionalPayload(declared) == 0 && declared != kind {
 				return unsupported(s.Pos(), "local binding requires the exact declared type")
 			}
 			kind = declared
@@ -351,8 +379,8 @@ func (b *functionBuilder) conditional(stmt *ast.IfStmt) error {
 }
 
 func (b *functionBuilder) iterate(stmt *ast.ForStmt) error {
-	listKind := valueKind(b.module.Types[stmt.Iter], b.records)
-	elementKind := ir.ListElement(listKind)
+	listKind := b.kinds.value(b.module.Types[stmt.Iter])
+	elementKind := b.kinds.composites.ListElement(listKind)
 	if elementKind == 0 {
 		return unsupported(stmt.Iter.Pos(), "VM iteration requires a supported list")
 	}
@@ -408,16 +436,17 @@ func (b *functionBuilder) iterate(stmt *ast.ForStmt) error {
 // valueAs admits payload-to-optional injection only at a typed boundary.
 // A zero expected kind leaves the expression's checked type unchanged.
 func (b *functionBuilder) valueAs(expr ast.Expr, expected ir.Kind) (int, error) {
-	kind := valueKind(b.module.Types[expr], b.records)
+	kind := b.kinds.value(b.module.Types[expr])
 	if kind == ir.Void {
 		return -1, unsupported(expr.Pos(), "VM requires a resolved value type in the supported subset")
 	}
-	payload := ir.OptionalPayload(expected)
-	if expected != 0 && kind != expected && (ir.ListElement(expected) != 0 || ir.ListElement(kind) != 0) {
+	payload := b.kinds.composites.OptionalPayload(expected)
+	if expected != 0 && kind != expected && (payload == 0 || kind != payload) &&
+		(b.kinds.composites.ListElement(expected) != 0 || b.kinds.composites.ListElement(kind) != 0) {
 		return -1, unsupported(expr.Pos(), fmt.Sprintf("list value boundary requires %s", expected))
 	}
 	if expected != 0 && kind != expected && (payload == 0 || kind != payload) &&
-		(payload != 0 || ir.OptionalPayload(kind) != 0) {
+		(payload != 0 || b.kinds.composites.OptionalPayload(kind) != 0) {
 		return -1, unsupported(expr.Pos(), fmt.Sprintf("optional value boundary requires %s", expected))
 	}
 	value, err := b.expression(expr)
@@ -428,10 +457,10 @@ func (b *functionBuilder) valueAs(expr ast.Expr, expected ir.Kind) (int, error) 
 }
 
 func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
-	op := ir.Instruction{Type: valueKind(b.module.Types[expr], b.records), Source: expr.Pos()}
+	op := ir.Instruction{Type: b.kinds.value(b.module.Types[expr]), Source: expr.Pos()}
 	switch expr := expr.(type) {
 	case *ast.NoneLiteral:
-		if ir.OptionalPayload(op.Type) == 0 {
+		if b.kinds.composites.OptionalPayload(op.Type) == 0 {
 			return -1, unsupported(expr.Pos(), "none requires a supported optional type")
 		}
 		op.Op = ir.None
@@ -483,12 +512,12 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		if !ok {
 			return -1, unsupported(e.Pos(), "binary operation is outside the VM subset")
 		}
-		leftKind := valueKind(b.module.Types[e.Left], b.records)
-		rightKind := valueKind(b.module.Types[e.Right], b.records)
-		if ir.OptionalPayload(leftKind) != 0 || ir.OptionalPayload(rightKind) != 0 {
+		leftKind := b.kinds.value(b.module.Types[e.Left])
+		rightKind := b.kinds.value(b.module.Types[e.Right])
+		if b.kinds.composites.OptionalPayload(leftKind) != 0 || b.kinds.composites.OptionalPayload(rightKind) != 0 {
 			return -1, unsupported(e.Pos(), "VM does not support binary operators on optionals other than coalescing")
 		}
-		if ir.ListElement(leftKind) != 0 || ir.ListElement(rightKind) != 0 {
+		if b.kinds.composites.ListElement(leftKind) != 0 || b.kinds.composites.ListElement(rightKind) != 0 {
 			return -1, unsupported(e.Pos(), "VM does not support binary operators on lists")
 		}
 		left, err := b.capture(e.Left, 0)
@@ -509,7 +538,7 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		if err != nil {
 			return -1, err
 		}
-		if ir.ListElement(list.kind) != op.Type {
+		if b.kinds.composites.ListElement(list.kind) != op.Type {
 			return -1, unsupported(e.Pos(), "VM requires a resolved list element type for indexing")
 		}
 		if b.module.Types[e.Index] != types.Int {
@@ -522,7 +551,7 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		op.Op, op.Args = ir.ListAt, []int{b.use(list), index}
 	case *ast.MemberExpr:
 		named, ok := b.module.Types[e.Object].(*types.NamedType)
-		if !ok || b.records[named.Declaration] == 0 {
+		if !ok || b.kinds.records[named.Declaration] == 0 {
 			return -1, unsupported(e.Pos(), "VM requires a resolved record field projection")
 		}
 		field := slices.IndexFunc(named.Declaration.Fields, func(field ast.FieldDecl) bool { return field.Name == e.Member })
@@ -550,8 +579,8 @@ type operand struct {
 
 func (b *functionBuilder) capture(expr ast.Expr, expected ir.Kind) (operand, error) {
 	value, err := b.valueAs(expr, expected)
-	kind := valueKind(b.module.Types[expr], b.records)
-	if ir.OptionalPayload(expected) != 0 {
+	kind := b.kinds.value(b.module.Types[expr])
+	if b.kinds.composites.OptionalPayload(expected) != 0 {
 		kind = expected // valueAs injects the payload when needed.
 	}
 	return operand{value: value, block: b.current, kind: kind, source: expr.Pos()}, err
@@ -573,15 +602,15 @@ func (b *functionBuilder) use(arg operand) int {
 }
 
 func (b *functionBuilder) coalesce(expr *ast.NullCoalesceExpr, result ir.Kind) (int, error) {
-	leftKind := valueKind(b.module.Types[expr.Left], b.records)
-	payload := ir.OptionalPayload(leftKind)
+	leftKind := b.kinds.value(b.module.Types[expr.Left])
+	payload := b.kinds.composites.OptionalPayload(leftKind)
 	if payload == 0 || payload != result {
 		if member, ok := expr.Left.(*ast.MemberExpr); ok && member.Optional {
 			return -1, unsupported(member.Pos(), "VM does not support optional member access")
 		}
 		return -1, unsupported(expr.Left.Pos(), "coalescing requires a typed optional left operand")
 	}
-	if valueKind(b.module.Types[expr.Right], b.records) != payload {
+	if b.kinds.value(b.module.Types[expr.Right]) != payload {
 		return -1, unsupported(expr.Right.Pos(), "coalescing fallback must have the payload type")
 	}
 	left, err := b.capture(expr.Left, leftKind)
@@ -642,7 +671,7 @@ func (b *functionBuilder) shortCircuit(expr *ast.BinaryExpr) (int, error) {
 
 func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruction) (int, error) {
 	named, ok := b.module.Types[expr].(*types.NamedType)
-	if !ok || b.records[named.Declaration] == 0 {
+	if !ok || b.kinds.records[named.Declaration] == 0 {
 		return -1, unsupported(expr.Pos(), "VM requires a resolved record declaration")
 	}
 	declaration := named.Declaration
@@ -652,7 +681,7 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 	schema, _ := ir.RecordFor(b.recordSchemas, op.Type)
 	var optionalFields map[string]ir.Kind
 	for index, kind := range schema.Fields {
-		if ir.OptionalPayload(kind) != 0 {
+		if b.kinds.composites.OptionalPayload(kind) != 0 {
 			if optionalFields == nil {
 				optionalFields = make(map[string]ir.Kind)
 			}
@@ -670,7 +699,7 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 		if err != nil {
 			return -1, err
 		}
-		if expected == 0 && ir.OptionalPayload(value.kind) != 0 {
+		if expected == 0 && b.kinds.composites.OptionalPayload(value.kind) != 0 {
 			return -1, unsupported(field.Pos, "VM does not support optional record field values")
 		}
 		values[field.Name] = value
@@ -681,7 +710,7 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 			return -1, unsupported(expr.Pos(), fmt.Sprintf("missing initializer for record field %q", field.Name))
 		}
 		expected := schema.Fields[index]
-		if (ir.ListElement(expected) != 0 || ir.ListElement(value.kind) != 0) && value.kind != expected {
+		if (b.kinds.composites.ListElement(expected) != 0 || b.kinds.composites.ListElement(value.kind) != 0) && value.kind != expected {
 			declared := field.Type.String()
 			if annotation, ok := field.Type.(*ast.NamedTypeExpr); ok && len(annotation.TypeArgs) == 1 {
 				declared += "<" + annotation.TypeArgs[0].String() + ">"
@@ -695,7 +724,7 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 }
 
 func (b *functionBuilder) constructList(expr *ast.ListLiteral, op ir.Instruction) (int, error) {
-	element := ir.ListElement(op.Type)
+	element := b.kinds.composites.ListElement(op.Type)
 	if len(expr.Elements) > ir.MaxListElements {
 		return -1, unsupported(expr.Pos(), fmt.Sprintf("VM lists support at most %d elements", ir.MaxListElements))
 	}
@@ -735,11 +764,11 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 			return -1, unsupported(call.Pos(), "VM requires builtin println with one argument")
 		}
 		op.Op = ir.Print
-		argumentKind := valueKind(b.module.Types[call.Args[0]], b.records)
-		if ir.OptionalPayload(argumentKind) != 0 {
+		argumentKind := b.kinds.value(b.module.Types[call.Args[0]])
+		if b.kinds.composites.OptionalPayload(argumentKind) != 0 {
 			return -1, unsupported(call.Args[0].Pos(), "VM does not support printing optional values")
 		}
-		if ir.ListElement(argumentKind) != 0 {
+		if b.kinds.composites.ListElement(argumentKind) != 0 {
 			return -1, unsupported(call.Args[0].Pos(), "VM does not support printing list values")
 		}
 	} else {
@@ -750,11 +779,15 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 		op.Op, op.Index = ir.Call, id
 		params = b.functions[id].Params
 		if len(call.Args) != len(params) {
-			hasListParam := slices.ContainsFunc(params, func(kind ir.Kind) bool {
-				return ir.ListElement(kind) != 0
-			})
+			listType := func(kind ir.Kind) bool {
+				if payload := b.kinds.composites.OptionalPayload(kind); payload != 0 {
+					kind = payload
+				}
+				return b.kinds.composites.ListElement(kind) != 0
+			}
+			hasListParam := slices.ContainsFunc(params, listType)
 			hasListArg := slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
-				return ir.ListElement(valueKind(b.module.Types[arg], b.records)) != 0
+				return listType(b.kinds.value(b.module.Types[arg]))
 			})
 			if hasListParam || hasListArg {
 				return -1, unsupported(call.Pos(), "VM call argument count must match the checked signature")

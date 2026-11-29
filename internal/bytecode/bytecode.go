@@ -68,9 +68,10 @@ type Function struct {
 }
 
 type Program struct {
-	Records   []ir.Record
-	Functions []Function
-	Entry     int // -1 for a program only used through direct invocation.
+	Records    []ir.Record
+	Composites ir.CompositeTypes
+	Functions  []Function
+	Entry      int // -1 for a program only used through direct invocation.
 }
 
 type ValidationError struct {
@@ -90,7 +91,10 @@ func Lower(input ir.Program) (Program, error) {
 	if err := ir.Validate(input); err != nil {
 		return Program{}, err
 	}
-	result := Program{Entry: input.Entry, Records: ir.CloneRecords(input.Records), Functions: make([]Function, len(input.Functions))}
+	result := Program{
+		Entry: input.Entry, Records: ir.CloneRecords(input.Records), Composites: slices.Clone(input.Composites),
+		Functions: make([]Function, len(input.Functions)),
+	}
 	for index, fn := range input.Functions {
 		result.Functions[index] = lowerFunction(fn)
 	}
@@ -179,7 +183,7 @@ func Validate(program Program) error {
 			return &ValidationError{Source: entry.Source, Detail: "entry function must take no parameters and return Void"}
 		}
 	}
-	if err := ir.ValidateRecordSchemas(program.Records); err != nil {
+	if err := program.Composites.ValidateSchemas(program.Records); err != nil {
 		return &ValidationError{Detail: err.Error()}
 	}
 	for _, fn := range program.Functions {
@@ -198,11 +202,11 @@ func Validate(program Program) error {
 func validateFunctionEncoding(fn Function, program Program) error {
 	if len(fn.Code) == 0 || len(fn.Params) > len(fn.Locals) ||
 		!slices.Equal(fn.Params, fn.Locals[:len(fn.Params)]) ||
-		fn.Result != ir.Void && !ir.IsValue(program.Records, fn.Result) {
+		fn.Result != ir.Void && !program.Composites.IsValue(program.Records, fn.Result) {
 		return &ValidationError{Source: fn.Source, Detail: "invalid function signature or missing code"}
 	}
 	for _, local := range fn.Locals {
-		if !ir.IsValue(program.Records, local) {
+		if !program.Composites.IsValue(program.Records, local) {
 			return &ValidationError{Source: fn.Source, Detail: "invalid local type"}
 		}
 	}
@@ -226,12 +230,13 @@ func validateFunctionEncoding(fn Function, program Program) error {
 			}
 			continue
 		case None, Some, IsPresent, Unwrap:
-			if ir.OptionalPayload(instruction.Kind) == 0 || !ir.IsValue(program.Records, instruction.Kind) || instruction.Index != 0 {
+			if program.Composites.OptionalPayload(instruction.Kind) == 0 ||
+				!program.Composites.IsValue(program.Records, instruction.Kind) || instruction.Index != 0 {
 				return &ValidationError{Source: instruction.Source, Detail: "invalid optional instruction operands"}
 			}
 			continue
 		case MakeList, ListAt, ListLength:
-			if ir.ListElement(instruction.Kind) == 0 || !ir.IsValue(program.Records, instruction.Kind) ||
+			if program.Composites.ListElement(instruction.Kind) == 0 || !program.Composites.IsValue(program.Records, instruction.Kind) ||
 				instruction.Index < 0 || instruction.Index > ir.MaxListElements ||
 				instruction.Op != MakeList && instruction.Index != 0 {
 				return &ValidationError{Source: instruction.Source, Detail: "invalid list instruction operands"}
@@ -350,7 +355,7 @@ func (s *flowState) apply(fn Function, program Program, instruction Instruction)
 	case None:
 		s.stack = append(s.stack, instruction.Kind)
 	case Some:
-		if !s.pop(ir.OptionalPayload(instruction.Kind)) {
+		if !s.pop(program.Composites.OptionalPayload(instruction.Kind)) {
 			return badStack
 		}
 		s.stack = append(s.stack, instruction.Kind)
@@ -360,7 +365,7 @@ func (s *flowState) apply(fn Function, program Program, instruction Instruction)
 		}
 		result := ir.Bool
 		if instruction.Op == Unwrap {
-			result = ir.OptionalPayload(instruction.Kind)
+			result = program.Composites.OptionalPayload(instruction.Kind)
 		}
 		s.stack = append(s.stack, result)
 	case Load:
@@ -419,7 +424,7 @@ func (s *flowState) apply(fn Function, program Program, instruction Instruction)
 		record, _ := ir.RecordFor(program.Records, instruction.Kind)
 		s.stack = append(s.stack, record.Fields[instruction.Index])
 	case MakeList:
-		element := ir.ListElement(instruction.Kind)
+		element := program.Composites.ListElement(instruction.Kind)
 		base := len(s.stack) - instruction.Index
 		if base < 0 {
 			return badStack
@@ -434,7 +439,7 @@ func (s *flowState) apply(fn Function, program Program, instruction Instruction)
 		if !s.pop(ir.Int) || !s.pop(instruction.Kind) {
 			return badStack
 		}
-		s.stack = append(s.stack, ir.ListElement(instruction.Kind))
+		s.stack = append(s.stack, program.Composites.ListElement(instruction.Kind))
 	case ListLength:
 		if !s.pop(instruction.Kind) {
 			return badStack

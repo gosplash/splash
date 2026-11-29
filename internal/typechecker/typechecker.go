@@ -569,8 +569,8 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 	}
 }
 
-// A direct none or empty list literal gets its type from an already resolved
-// context. Other expressions retain the type established by checkExpr.
+// None and empty list literals can use an already resolved context, including
+// empty lists inside a list literal. Nonempty lists retain first-element inference.
 func contextualizeLiteral(typed *TypedFile, expr ast.Expr, actual, expected types.Type) types.Type {
 	switch literal := expr.(type) {
 	case *ast.NoneLiteral:
@@ -579,9 +579,26 @@ func contextualizeLiteral(typed *TypedFile, expr ast.Expr, actual, expected type
 			return expected
 		}
 	case *ast.ListLiteral:
-		if list, isList := expected.(*types.ListType); isList && len(literal.Elements) == 0 && list.Element != types.Unknown {
-			typed.Types[expr] = expected
-			return expected
+		if optional, ok := expected.(*types.OptionalType); ok {
+			expected = optional.Inner
+		}
+		list, ok := expected.(*types.ListType)
+		if !ok || list.Element == types.Unknown {
+			return actual
+		}
+		if len(literal.Elements) == 0 {
+			typed.Types[expr] = list
+			return list
+		}
+		if _, nested := list.Element.(*types.ListType); nested {
+			for index, element := range literal.Elements {
+				elementType := typed.Types[element]
+				resolved := contextualizeLiteral(typed, element, elementType, list.Element)
+				if index == 0 && resolved != elementType {
+					actual = &types.ListType{Element: resolved}
+					typed.Types[expr] = actual
+				}
+			}
 		}
 	}
 	return actual
@@ -652,8 +669,11 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 		}
 	case *ast.NullCoalesceExpr:
 		left := tc.checkExpr(e.Left, env, typed, typeParamEnv)
-		tc.checkExpr(e.Right, env, typed, typeParamEnv)
+		right := tc.checkExpr(e.Right, env, typed, typeParamEnv)
 		if opt, ok := left.(*types.OptionalType); ok {
+			if _, isList := opt.Inner.(*types.ListType); isList {
+				contextualizeLiteral(typed, e.Right, right, opt.Inner)
+			}
 			result = opt.Inner
 		} else {
 			result = left
@@ -693,7 +713,7 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 					}
 				}
 				record, isRecord := payloadType.(*types.NamedType)
-				_, isList := fieldType.(*types.ListType)
+				_, isList := payloadType.(*types.ListType)
 				annotation, isNamed := payloadExpr.(*ast.NamedTypeExpr)
 				if isList || isRecord && record.Declaration != nil && len(record.Declaration.TypeParams) == 0 &&
 					isNamed && len(annotation.TypeArgs) == 0 {
@@ -718,7 +738,10 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 			actual := tc.checkExpr(f.Value, env, typed, typeParamEnv)
 			expected := recordFieldTypes[f.Name]
 			actual = contextualizeLiteral(typed, f.Value, actual, expected)
-			if _, optionalField := expected.(*types.OptionalType); optionalField {
+			if optionalField, ok := expected.(*types.OptionalType); ok {
+				if _, isList := optionalField.Inner.(*types.ListType); isList {
+					continue
+				}
 				if optional, ok := actual.(*types.OptionalType); ok && optional.Inner == types.Unknown {
 					// Preserve unresolved generic results for the Go backend. VM
 					// admission still requires evidence of the exact nominal payload.
