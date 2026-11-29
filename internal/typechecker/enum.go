@@ -4,7 +4,8 @@ import (
 	"slices"
 
 	"gosplash.dev/splash/internal/ast"
-	"gosplash.dev/splash/internal/effects"
+	"gosplash.dev/splash/internal/diagnostic"
+	"gosplash.dev/splash/internal/token"
 	"gosplash.dev/splash/internal/types"
 )
 
@@ -14,23 +15,8 @@ type EnumVariantRef struct {
 	Index       int
 }
 
-// Inspect detached defaults for newly defined match semantics. Keep their
-// ordinary enum references, diagnostics and effects outside the executable
-// capture. Go historically ignored those defaults.
-func (tc *TypeChecker) inspectEnumDefault(expr ast.Expr, env *Env, typed *TypedFile, typeParams map[string]types.Type) {
-	if expr == nil || literalDefault(expr) {
-		return
-	}
-	inspection := *tc
-	inspection.diags = nil
-	inspection.currentFacts = &effects.FunctionFacts{}
-	capture := newTypedFile(typed.File)
-	inspection.checkExpr(expr, env, capture, typeParams)
-	for match := range capture.ExhaustiveMatches {
-		if typed.FirstDefaultUnitMatch == nil || match.Pos().Offset < typed.FirstDefaultUnitMatch.Pos().Offset {
-			typed.FirstDefaultUnitMatch = match
-		}
-	}
+func (tc *TypeChecker) enumErrorf(pos token.Position, format string, args ...any) {
+	tc.diags = append(tc.diags, diagnostic.Errorf(pos, format, args...).WithCode(diagnostic.InvalidEnumExpression))
 }
 
 // The transitional Go representation accepts nil as an interface value.
@@ -70,9 +56,9 @@ func (tc *TypeChecker) checkEnumVariant(expr *ast.MemberExpr, enum *types.EnumTy
 	})
 	switch {
 	case expr.Optional:
-		tc.errorf(expr.Pos(), "enum variant selection requires a static member")
+		tc.enumErrorf(expr.Pos(), "enum variant selection requires a static member")
 	case index < 0:
-		tc.errorf(expr.Pos(), "enum %s has no variant %q", enum.TypeName(), expr.Member)
+		tc.enumErrorf(expr.Pos(), "enum %s has no variant %q", enum.TypeName(), expr.Member)
 	case enum.Declaration.Variants[index].Payload != nil:
 		tc.errorf(expr.Pos(), "enum variant %q has a payload", expr.Member)
 	default:
@@ -98,12 +84,22 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		// Legacy patterns can introduce bindings, so their arms and
 		// execution remain incomplete for source policy verification.
 		*tc.currentFacts = facts
-		tc.diags = tc.diags[:diagnostics]
+		keep := tc.diags[:diagnostics]
+		for _, diag := range tc.diags[diagnostics:] {
+			if diag.Code == diagnostic.InvalidEnumExpression {
+				keep = append(keep, diag)
+			}
+		}
+		tc.diags = keep
 		tc.markEffectGap(expr.Pos(), "unsupported expression")
 		return types.Unknown
 	}
+	if typed.UnitMatches == nil {
+		typed.UnitMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
+	}
+	typed.UnitMatches[expr] = enum.Declaration
 	if enumNamespace(expr.Subject, subject, env, typed) != nil {
-		tc.errorf(expr.Subject.Pos(), "enum type %s is not a value", enum.TypeName())
+		tc.enumErrorf(expr.Subject.Pos(), "enum type %s is not a value", enum.TypeName())
 	}
 	seen := make([]bool, len(enum.Declaration.Variants))
 	var result types.Type
@@ -118,18 +114,18 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		variant, resolved := typed.EnumVariants[member]
 		switch {
 		case !resolved:
-			tc.errorf(arm.Pos, "match pattern must name a unit enum variant")
+			tc.enumErrorf(arm.Pos, "match pattern must name a unit enum variant")
 		case variant.Declaration != enum.Declaration:
-			tc.errorf(arm.Pos, "match pattern belongs to a different enum")
+			tc.enumErrorf(arm.Pos, "match pattern belongs to a different enum")
 		case seen[variant.Index]:
-			tc.errorf(arm.Pos, "duplicate match pattern for %q", member.Member)
+			tc.enumErrorf(arm.Pos, "duplicate match pattern for %q", member.Member)
 		default:
 			seen[variant.Index] = true
 		}
-		if body == types.Unknown {
+		if !resolvedMatchResult(body) {
 			tc.markEffectGap(arm.Body.Pos(), "unresolved match arm result")
 		} else if body == types.Void {
-			tc.errorf(arm.Body.Pos(), "match arms must produce a value")
+			tc.enumErrorf(arm.Body.Pos(), "match arms must produce a value")
 		} else if result == nil {
 			result = body
 		} else if !body.IsAssignableTo(result) || !result.IsAssignableTo(body) {
@@ -138,16 +134,38 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 	}
 	for index, covered := range seen {
 		if !covered {
-			tc.errorf(expr.Pos(), "nonexhaustive match, missing %s.%s", enum.TypeName(), enum.Declaration.Variants[index].Name)
+			tc.enumErrorf(expr.Pos(), "nonexhaustive match, missing %s.%s", enum.TypeName(), enum.Declaration.Variants[index].Name)
 			return types.Unknown
 		}
 	}
 	if result == nil {
 		return types.Unknown
 	}
-	if typed.ExhaustiveMatches == nil {
-		typed.ExhaustiveMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
+	if len(tc.diags) == diagnostics && len(tc.currentFacts.Gaps) == len(facts.Gaps) {
+		if typed.ExhaustiveMatches == nil {
+			typed.ExhaustiveMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
+		}
+		typed.ExhaustiveMatches[expr] = enum.Declaration
 	}
-	typed.ExhaustiveMatches[expr] = enum.Declaration
 	return result
+}
+
+func resolvedMatchResult(typ types.Type) bool {
+	switch typ := typ.(type) {
+	case *types.OptionalType:
+		return resolvedMatchResult(typ.Inner)
+	case *types.ListType:
+		return resolvedMatchResult(typ.Element)
+	case *types.ResultType:
+		return resolvedMatchResult(typ.Ok) && resolvedMatchResult(typ.Err)
+	case *types.FunctionType:
+		for _, param := range typ.Params {
+			if !resolvedMatchResult(param) {
+				return false
+			}
+		}
+		return typ.Return == nil || resolvedMatchResult(typ.Return)
+	default:
+		return typ != nil && typ != types.Unknown
+	}
 }

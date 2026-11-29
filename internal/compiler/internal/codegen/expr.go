@@ -14,7 +14,7 @@ func (e *Emitter) emitExprStr(expr ast.Expr) string {
 	}
 	if e.unitEnumForms[expr] {
 		if e.unsupported == nil {
-			e.unsupported = UnsupportedUnitEnum(expr)
+			e.unsupported = unsupportedUnitEnum(expr)
 		}
 		return "nil"
 	}
@@ -66,7 +66,7 @@ func (e *Emitter) emitExprStr(expr ast.Expr) string {
 	return "nil"
 }
 
-func UnsupportedUnitEnum(expr ast.Expr) error {
+func unsupportedUnitEnum(expr ast.Expr) error {
 	form := "unit enum constructors"
 	if _, match := expr.(*ast.MatchExpr); match {
 		form = "match expressions"

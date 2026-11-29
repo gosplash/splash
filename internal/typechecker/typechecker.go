@@ -21,16 +21,18 @@ type TypedFile struct {
 	Types map[ast.Node]types.Type
 	// GenericSignatures retains declaration-scope types with named parameters.
 	// Call checking uses Types, where uninstantiated parameters are Unknown.
-	GenericSignatures     map[*ast.FunctionDecl]*types.FunctionType
-	FunctionReferences    map[ast.Expr]*ast.FunctionDecl
-	EnumVariants          map[*ast.MemberExpr]EnumVariantRef
-	ExhaustiveMatches     map[*ast.MatchExpr]*ast.EnumDecl
-	FirstDefaultUnitMatch *ast.MatchExpr
-	LocalReferences       map[*ast.Ident]LocalBinding
-	PrintlnCalls          map[*ast.CallExpr]bool
-	UnresolvedCalls       map[*ast.CallExpr]bool
-	LocalNames            map[string]bool
-	EffectFacts           []effects.FunctionFacts
+	GenericSignatures  map[*ast.FunctionDecl]*types.FunctionType
+	FunctionReferences map[ast.Expr]*ast.FunctionDecl
+	EnumVariants       map[*ast.MemberExpr]EnumVariantRef
+	// UnitMatches identifies analyzed arms even when the match has no typed result.
+	UnitMatches map[*ast.MatchExpr]*ast.EnumDecl
+	// ExhaustiveMatches identifies fully checked matches for artifact lowering.
+	ExhaustiveMatches map[*ast.MatchExpr]*ast.EnumDecl
+	LocalReferences   map[*ast.Ident]LocalBinding
+	PrintlnCalls      map[*ast.CallExpr]bool
+	UnresolvedCalls   map[*ast.CallExpr]bool
+	LocalNames        map[string]bool
+	EffectFacts       []effects.FunctionFacts
 }
 
 // moduleState is shared across the entire import chain (main file + all transitive imports).
@@ -117,14 +119,7 @@ func (tc *TypeChecker) Check(file *ast.File) (*TypedFile, []diagnostic.Diagnosti
 		tc.constraintDecls[name] = decl
 	}
 	tc.moduleFunctions = make(map[*types.ModuleType]map[string]*ast.FunctionDecl)
-	typed := newTypedFile(file)
-	tc.pass1(file, typed)
-	tc.pass2(file, typed)
-	return typed, tc.diags
-}
-
-func newTypedFile(file *ast.File) *TypedFile {
-	return &TypedFile{
+	typed := &TypedFile{
 		File:               file,
 		Types:              make(map[ast.Node]types.Type),
 		FunctionReferences: make(map[ast.Expr]*ast.FunctionDecl),
@@ -133,6 +128,9 @@ func newTypedFile(file *ast.File) *TypedFile {
 		UnresolvedCalls:    make(map[*ast.CallExpr]bool),
 		LocalNames:         make(map[string]bool),
 	}
+	tc.pass1(file, typed)
+	tc.pass2(file, typed)
+	return typed, tc.diags
 }
 
 // pass1: register all top-level declarations (handles forward references).
@@ -381,7 +379,7 @@ func (tc *TypeChecker) resolveMemberType(objType types.Type, member string, opti
 	if mod, ok := objType.(*types.ModuleType); ok {
 		if exported, found := mod.Exports[member]; found {
 			if _, enum := exported.(*types.EnumType); optional && enum {
-				tc.errorf(pos, "enum type selection requires a static module member")
+				tc.enumErrorf(pos, "enum type selection requires a static module member")
 			}
 			return exported
 		}
@@ -428,12 +426,7 @@ func (tc *TypeChecker) pass2(file *ast.File, typed *TypedFile) {
 		}
 	}
 	for _, decl := range file.Declarations {
-		switch d := decl.(type) {
-		case *ast.TypeDecl:
-			for _, field := range d.Fields {
-				tc.inspectEnumDefault(field.Default, tc.globals, typed, nil)
-			}
-		case *ast.FunctionDecl:
+		if d, ok := decl.(*ast.FunctionDecl); ok {
 			tc.checkFunction(d, typed)
 		}
 	}
@@ -473,7 +466,6 @@ func (tc *TypeChecker) checkFunction(d *ast.FunctionDecl, typed *TypedFile) {
 	for i := range d.Params {
 		p := &d.Params[i]
 		if p.Default != nil && !literalDefault(p.Default) {
-			tc.inspectEnumDefault(p.Default, env, typed, typeParamEnv)
 			tc.markEffectGap(p.Default.Pos(), "parameter default was not analyzed")
 		}
 		paramType := tc.resolveTypeExpr(p.Type, typeParamEnv, true)
@@ -794,7 +786,7 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 	}
 	if !allowEnumNamespace {
 		if enum := enumNamespace(expr, result, env, typed); enum != nil {
-			tc.errorf(expr.Pos(), "enum type %s is not a value", enum.TypeName())
+			tc.enumErrorf(expr.Pos(), "enum type %s is not a value", enum.TypeName())
 			result = types.Unknown
 		}
 	}
@@ -834,7 +826,7 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 	}
 	if member, ok := e.Callee.(*ast.MemberExpr); ok {
 		if _, variant := typed.EnumVariants[member]; variant {
-			tc.errorf(e.Pos(), "unit enum variant %q is a value and cannot be called", member.Member)
+			tc.enumErrorf(e.Pos(), "unit enum variant %q is a value and cannot be called", member.Member)
 			return calleeType
 		}
 	}

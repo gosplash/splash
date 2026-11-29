@@ -289,6 +289,8 @@ binary_op ::= "=" | "||" | "&&" | "==" | "!=" | "<" | "<=" | ">" | ">="
 
 **Struct literals** are only parsed when the identifier begins with an uppercase letter. This disambiguates `Foo { ... }` (struct literal) from a block following an identifier expression.
 
+Parenthesize a match subject containing an empty record literal when its braces could be read as the match body. A match with no arms is nonexhaustive.
+
 Each record declaration defines a nominal type. A record from one module is distinct from a record with the same name and fields declared in another module. An import alias refers to the original declaration. A record literal evaluates its field initializers exactly once, in the order they appear in source.
 
 **Generic calls** use lookahead to distinguish `f<T>(x)` (generic call) from `f < T` (comparison). The lookahead checks for `< Ident[?] [, Ident[?]]* > (`.
@@ -684,7 +686,7 @@ Splash `type` declarations become Go `struct` types. Field names are emitted as-
 
 ### 11.3 Enum Types
 
-The Go backend emits enum declarations as marker interfaces and variant structs. Go artifact production rejects resolved unit enum constructors and checked unit-enum matches that would be emitted. Checked unit-enum matches in captured defaults also fail Go admission because they have newly defined execution semantics. Go continues to omit other defaults. The historical Go lowering for other matches panics if reached. The VM supports unit enum values and exhaustive matches over them.
+The Go backend emits enum declarations as marker interfaces and variant structs. Go artifact production rejects resolved unit enum constructors and fully checked unit-enum matches that would be emitted. The historical Go lowering for other matches panics if reached. Go omits record field and parameter defaults, including enum expressions in those defaults. The VM supports unit enum values and exhaustive matches over them and rejects declarations with defaults at admission.
 
 ### 11.4 The Agent Error Boundary
 

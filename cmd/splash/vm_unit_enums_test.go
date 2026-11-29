@@ -237,6 +237,7 @@ func TestGoArtifactPreservesDormantLegacyMatch(t *testing.T) {
 		{"literal pattern", "fn dormant() { match 0 { 0 => 1 } }"},
 		{"scalar binding", "fn dormant() { match 0 { n => n } }"},
 		{"payload binding", "enum Shape { Circle(Int) }\nfn dormant(s: Shape) { match s { Shape.Circle(radius) => radius } }"},
+		{"payload constructor subject", "enum Shape { Circle(Int) }\nfn dormant() { match Shape.Circle(42) { Shape.Circle(radius) => radius } }"},
 		{"opaque subject", "fn dormant() { match unknownSubject { n => n } }"},
 		{"omitted enum expression", "enum State { Ready }\nfn zero(state: State) -> Int { return 0 }\nfn dormant() { match zero(State.Ready) { 0 => 1 } }"},
 		{"empty record operands", "type Empty {}\nfn dormant() { match Empty{} == Empty{} { true => 1 } }"},
@@ -258,16 +259,27 @@ func TestGoArtifactPreservesDormantLegacyMatch(t *testing.T) {
 	}
 }
 
-func TestGoArtifactRejectsCheckedEnumFormsInDefaults(t *testing.T) {
-	for _, test := range []struct{ name, declaration, diagnostic string }{
-		{"record field", "type Order { state: Int = match State.Ready { State.Ready => 1 } }", "match expressions"},
-		{"parameter", "fn process(state: State = match State.Ready { State.Ready => State.Ready }) {}", "match expressions"},
+func TestGoArtifactPreservesIgnoredEnumMatchDefaults(t *testing.T) {
+	for _, test := range []struct{ name, declaration, expression string }{
+		{"checked field default", "type Order { price: Int = match (State.Ready) { State.Ready => 1 } }", "(Order { price: 42 }).price"},
+		{"invalid field default", "type Order { price: Int = match (State.Ready) { State.Ready => 1, State.Ready => true } }", "(Order { price: 42 }).price"},
+		{"checked parameter default", "fn process(value: Int = match (State.Ready) { State.Ready => 1 }) -> Int { return value }", "process(42)"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\n"+test.declaration+"\nfn main() {}\n")
-			out, err := captureStdout(t, func() error { return runEmit(entry) })
-			if err == nil || out != "" || !strings.Contains(err.Error(), "Go backend does not support "+test.diagnostic) {
-				t.Fatalf("Go emit returned %q, %v, want unsupported %s in the captured default", out, err, test.diagnostic)
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\n"+test.declaration+"\nfn main() { println("+test.expression+") }\n")
+			program, err := analyzeProgram(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			verified := requireVerified(t, program)
+			if output := runVM003GeneratedGo(t, verified); output != "42\n" {
+				t.Fatalf("Go returned %q, want the explicit value 42", output)
+			}
+			var output bytes.Buffer
+			err = verified.RunVM(&output, vm.Limits{Instructions: 500, Frames: 4})
+			var admission *compiler.VMAdmissionError
+			if !errors.As(err, &admission) || output.Len() != 0 {
+				t.Fatalf("VM returned %q, %v, want default admission failure", output.String(), err)
 			}
 		})
 	}
@@ -333,6 +345,46 @@ func TestUnitEnumEmptyMatchBeforeArithmeticReportsNonexhaustive(t *testing.T) {
 				t.Fatalf("check returned %v and %q, want %d nonexhaustive diagnostics", err, diag, test.diagnostics)
 			}
 		})
+	}
+}
+
+func TestUnitEnumEmptyMatchDoesNotConsumeEnclosingBlocks(t *testing.T) {
+	for _, test := range []struct{ name, body string }{
+		{"if condition", "if match State.Ready {} && true {}"},
+		{"nested match subject", "let x = match match State.Ready {} { State.Ready => 42 }"},
+		{"later if statement", "let x = match State.Ready {} + 1 if true { println(42) }"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\nfn main() { "+test.body+" }\n")
+			_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+			if err == nil || !strings.Contains(diag, "nonexhaustive match, missing State.Ready") {
+				t.Fatalf("check returned %v and %q, want nonexhaustive match", err, diag)
+			}
+		})
+	}
+}
+
+func TestOpaqueMatchPreservesSpecificUnitEnumDiagnostics(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\nfn main() { println(match (State.Ready(1) == State.Ready) { true => 42 }) }\n")
+	_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+	if err == nil || !strings.Contains(diag, `unit enum variant "Ready" is a value and cannot be called`) {
+		t.Fatalf("check returned %v and %q, want known unit enum violation", err, diag)
+	}
+}
+
+func TestUnitEnumMatchPreservesResolvedCallsWithUnknownResult(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\nredline fn forbidden() -> Int { return 1 }\nagent fn choose() { match State.Ready { State.Ready => forbidden().unresolved } }\nfn main() {}\n")
+	program, err := analyzeProgram(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if callees := findFunction(t, program, "choose").Callees; len(callees) != 1 || callees[0] != "forbidden" {
+		t.Fatalf("choose callees = %v, want resolved redline call", callees)
+	}
+	_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+	if !errors.Is(err, safety.ErrRejected) || !strings.Contains(diag, "choose → forbidden") ||
+		!strings.Contains(diag, "unresolved match arm result") {
+		t.Fatalf("check returned %v and %q, want both redline violation and incomplete result", err, diag)
 	}
 }
 

@@ -42,9 +42,6 @@ func (v *VerifiedProgram) emitGo(executable bool) (string, error) {
 	p := v.verified
 	var unitEnumForms map[ast.Expr]bool
 	for _, module := range p.modules {
-		if match := module.FirstDefaultUnitMatch; match != nil {
-			return "", codegen.UnsupportedUnitEnum(match)
-		}
 		if unitEnumForms == nil && (len(module.EnumVariants) != 0 || len(module.ExhaustiveMatches) != 0) {
 			unitEnumForms = make(map[ast.Expr]bool)
 		}

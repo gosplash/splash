@@ -92,11 +92,11 @@ func Analyze(path string) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
 		maps.Copy(program.printlnCalls, module.PrintlnCalls)
 		maps.Copy(program.localNames, module.LocalNames)
 		maps.Copy(unresolved, module.UnresolvedCalls)
-		if len(module.ExhaustiveMatches) != 0 {
+		if len(module.UnitMatches) != 0 {
 			if matches == nil {
 				matches = make(map[*ast.MatchExpr]*ast.EnumDecl)
 			}
-			maps.Copy(matches, module.ExhaustiveMatches)
+			maps.Copy(matches, module.UnitMatches)
 		}
 		effectFacts = append(effectFacts, module.EffectFacts...)
 	}

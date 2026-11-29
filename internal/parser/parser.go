@@ -51,11 +51,12 @@ var tokenPrecedence = map[token.Kind]precedence{
 
 // Parser holds state for parsing a token stream into an AST.
 type Parser struct {
-	filename      string
-	tokens        []token.Token
-	pos           int
-	diags         []diagnostic.Diagnostic
-	matchArmAhead []int
+	filename             string
+	tokens               []token.Token
+	pos                  int
+	diags                []diagnostic.Diagnostic
+	ambiguousMatchBrace  token.Position
+	preferEmptyMatchArms bool
 }
 
 // New creates a new Parser for the given token stream.
@@ -154,6 +155,26 @@ func isTopLevelKeyword(k token.Kind) bool {
 
 // ParseFile parses a full Splash file and returns the AST and any diagnostics.
 func (p *Parser) ParseFile() (*ast.File, []diagnostic.Diagnostic) {
+	file, diagnostics := p.parseFile()
+	if len(diagnostics) == 0 || p.ambiguousMatchBrace.Line == 0 {
+		return file, diagnostics
+	}
+	// Keep the historical empty-record interpretation when it parses.
+	// Otherwise try empty arm blocks once for the complete file.
+	retry := New(p.filename, p.tokens)
+	retry.preferEmptyMatchArms = true
+	if alternative, diagnostics := retry.parseFile(); len(diagnostics) == 0 {
+		return alternative, nil
+	}
+	if diagnostics[0].Pos.Offset >= p.ambiguousMatchBrace.Offset {
+		diagnostics = []diagnostic.Diagnostic{
+			diagnostic.Errorf(p.ambiguousMatchBrace, "ambiguous empty braces in match, parenthesize the subject").WithCode(diagnostic.ParseError),
+		}
+	}
+	return file, diagnostics
+}
+
+func (p *Parser) parseFile() (*ast.File, []diagnostic.Diagnostic) {
 	file := &ast.File{}
 
 	// collect any annotations that precede the module declaration
@@ -1183,90 +1204,15 @@ func (p *Parser) isStructLiteralAhead(matchSubject bool) bool {
 	// can follow a qualified constructor without being part of it.
 	first := p.tokens[brace+1].Kind
 	if first == token.RBRACE && matchSubject {
-		// An empty record subject has a separate arm block, possibly
-		// after a postfix or operator continues the subject expression.
-		if brace+2 >= len(p.tokens) {
+		if p.preferEmptyMatchArms {
 			return false
 		}
-		following := p.tokens[brace+2].Kind
-		_, continues := tokenPrecedence[following]
-		return following == token.LBRACE || continues && p.hasFollowingMatchArmBlock(brace+2)
+		if p.ambiguousMatchBrace.Line == 0 {
+			p.ambiguousMatchBrace = p.tokens[brace].Pos
+		}
 	}
 	return first == token.RBRACE ||
 		isNameKind(first) && brace+2 < len(p.tokens) && p.tokens[brace+2].Kind == token.COLON
-}
-
-// An empty block followed by an operator belongs to the subject only when a
-// separate arm block can follow at this delimiter depth. Index the token
-// stream once so nested expressions need no speculative reparsing.
-func (p *Parser) hasFollowingMatchArmBlock(start int) bool {
-	if p.matchArmAhead == nil {
-		ends := make([]int, len(p.tokens))
-		var opens []int
-		for index, tok := range p.tokens {
-			var expected token.Kind
-			switch tok.Kind {
-			case token.LPAREN, token.LBRACKET, token.LBRACE:
-				opens = append(opens, index)
-				continue
-			case token.RPAREN:
-				expected = token.LPAREN
-			case token.RBRACKET:
-				expected = token.LBRACKET
-			case token.RBRACE:
-				expected = token.LBRACE
-			default:
-				continue
-			}
-			if len(opens) != 0 {
-				open := opens[len(opens)-1]
-				opens = opens[:len(opens)-1]
-				if p.tokens[open].Kind == expected {
-					ends[open] = index + 1
-				}
-			}
-		}
-		// Use one-based token indices so zero means there is no arm block.
-		ahead := make([]int, len(p.tokens)+1)
-		for index := len(p.tokens) - 1; index >= 0; index-- {
-			switch p.tokens[index].Kind {
-			case token.RPAREN, token.RBRACKET, token.RBRACE, token.COMMA, token.SEMICOLON,
-				token.FAT_ARROW, token.EOF, token.LET, token.RETURN, token.ELSE, token.FN:
-				continue
-			case token.LPAREN, token.LBRACKET:
-				if ends[index] != 0 {
-					ahead[index] = ahead[ends[index]]
-				}
-			case token.MATCH:
-				if arms := ahead[index+1]; arms != 0 && ends[arms-1] != 0 {
-					ahead[index] = ahead[ends[arms-1]]
-				}
-			case token.LBRACE:
-				// Record initializers begin with a field and colon.
-				if index+2 < len(p.tokens) && isNameKind(p.tokens[index+1].Kind) && p.tokens[index+2].Kind == token.COLON {
-					if ends[index] != 0 {
-						ahead[index] = ahead[ends[index]]
-					}
-					continue
-				}
-				end := ends[index]
-				if index > 0 && end > 0 && end < len(p.tokens) && p.tokens[index+1].Kind == token.RBRACE &&
-					startsUpper(p.tokens[index-1].Literal) && ahead[end] != 0 {
-					following := p.tokens[end].Kind
-					_, continues := tokenPrecedence[following]
-					if following == token.LBRACE || continues {
-						ahead[index] = ahead[end]
-						continue
-					}
-				}
-				ahead[index] = index + 1
-			default:
-				ahead[index] = ahead[index+1]
-			}
-		}
-		p.matchArmAhead = ahead
-	}
-	return p.matchArmAhead[start] != 0
 }
 
 func startsUpper(s string) bool {
