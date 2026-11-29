@@ -5,6 +5,7 @@ import (
 
 	"gosplash.dev/splash/internal/ast"
 	"gosplash.dev/splash/internal/diagnostic"
+	"gosplash.dev/splash/internal/effects"
 	"gosplash.dev/splash/internal/token"
 	"gosplash.dev/splash/internal/types"
 )
@@ -79,44 +80,37 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 	enum, isEnum := subject.(*types.EnumType)
 	unitEnum := isEnum && len(enum.Declaration.Variants) != 0 &&
 		!slices.ContainsFunc(enum.Declaration.Variants, func(variant ast.EnumVariant) bool { return variant.Payload != nil })
-	if unitEnum && enumNamespace(expr.Subject, subject, env, typed) != nil {
+	if !unitEnum {
+		return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
+	}
+	if enumNamespace(expr.Subject, subject, env, typed) != nil {
 		tc.enumErrorf(expr.Subject.Pos(), "enum type %s is not a value", enum.TypeName())
 	}
-	if !unitEnum || slices.ContainsFunc(expr.Arms, func(arm ast.MatchArm) bool {
-		name, ok := arm.Pattern.(*ast.Ident)
-		if !ok {
-			return false
+	legacy := slices.ContainsFunc(expr.Arms, func(arm ast.MatchArm) bool {
+		_, binding := arm.Pattern.(*ast.Ident)
+		return binding
+	})
+	if !legacy {
+		if typed.UnitMatches == nil {
+			typed.UnitMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
 		}
-		_, defined := env.lookup(name.Name)
-		return name.Name == "_" || !defined
-	}) {
-		// The subject and pattern probes establish which match form is supported.
-		// Legacy patterns can introduce bindings, so their arms and
-		// execution remain incomplete for source policy verification.
-		*tc.currentFacts = facts
-		keep := tc.diags[:diagnostics]
-		for _, diag := range tc.diags[diagnostics:] {
-			if diag.Code == diagnostic.InvalidEnumExpression {
-				keep = append(keep, diag)
-			}
-		}
-		tc.diags = keep
-		tc.markEffectGap(expr.Pos(), "unsupported expression")
-		return types.Unknown
+		typed.UnitMatches[expr] = enum.Declaration
 	}
-	if typed.UnitMatches == nil {
-		typed.UnitMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
-	}
-	typed.UnitMatches[expr] = enum.Declaration
 	seen := make([]bool, len(enum.Declaration.Variants))
 	var result types.Type
-	// Every arm contributes evidence to source verification, regardless of
-	// whether its body can execute in a particular invocation.
+	// Variant-only matches contribute every arm to source verification.
+	// With legacy patterns, probe only the explicit variant arms for errors.
 	for _, arm := range expr.Arms {
+		member, memberPattern := arm.Pattern.(*ast.MemberExpr)
+		if legacy && !memberPattern {
+			continue
+		}
 		tc.checkExpr(arm.Pattern, env, typed, typeParams)
-		body := tc.checkExpr(arm.Body, env, typed, typeParams)
-		member, _ := arm.Pattern.(*ast.MemberExpr)
 		variant, resolved := typed.EnumVariants[member]
+		if legacy && !resolved {
+			continue
+		}
+		body := tc.checkExpr(arm.Body, env, typed, typeParams)
 		switch {
 		case !resolved:
 			tc.enumErrorf(arm.Pos, "match pattern must name a unit enum variant")
@@ -137,6 +131,9 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 			tc.enumErrorf(arm.Body.Pos(), "cannot use %s as match arm result of type %s", body.TypeName(), result.TypeName())
 		}
 	}
+	if legacy {
+		return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
+	}
 	for index, covered := range seen {
 		if !covered {
 			tc.enumErrorf(expr.Pos(), "nonexhaustive match, missing %s.%s", enum.TypeName(), enum.Declaration.Variants[index].Name)
@@ -153,6 +150,21 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		typed.ExhaustiveMatches[expr] = enum.Declaration
 	}
 	return result
+}
+
+// Legacy matches have no analyzed binding scope. Retain specific enum
+// errors from the probe while leaving the match opaque to policy and lowering.
+func (tc *TypeChecker) markOpaqueMatch(pos token.Position, facts effects.FunctionFacts, diagnostics int) types.Type {
+	*tc.currentFacts = facts
+	keep := tc.diags[:diagnostics]
+	for _, diag := range tc.diags[diagnostics:] {
+		if diag.Code == diagnostic.InvalidEnumExpression {
+			keep = append(keep, diag)
+		}
+	}
+	tc.diags = keep
+	tc.markEffectGap(pos, "unsupported expression")
+	return types.Unknown
 }
 
 func resolvedMatchResult(typ types.Type) bool {

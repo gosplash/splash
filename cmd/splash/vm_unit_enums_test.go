@@ -120,7 +120,7 @@ func TestUnitEnumMatchRejectsInvalidArms(t *testing.T) {
 		{"wrong nominal", "state", "alternate.State.Ready => 1, State.Held => 2", "match pattern belongs to a different enum"},
 		{"unknown variant", "state", "State.Unknown => 1, State.Held => 2", `enum State has no variant "Unknown"`},
 		{"payload constructor", "state", "Status.Other(1) => 1, State.Held => 2", `enum variant "Other" has a payload`},
-		{"dynamic pattern", "state", "state => 1, State.Held => 2", "match pattern must name a unit enum variant"},
+		{"dynamic pattern", "state", "state == state => 1, State.Held => 2", "match pattern must name a unit enum variant"},
 		{"incompatible result", "state", "State.Ready => 1, State.Held => true", "as match arm result of type Int"},
 		{"type as subject", "State", "State.Ready => 1, State.Held => 2", "enum type State is not a value"},
 		{"type as arm", "state", "State.Ready => State, State.Held => state", "enum type State is not a value"},
@@ -260,10 +260,15 @@ func TestGoArtifactPreservesDormantLegacyMatch(t *testing.T) {
 }
 
 func TestGoArtifactPreservesDormantUnitEnumBindingMatch(t *testing.T) {
-	for _, pattern := range []string{"_ => 1", "value => value"} {
-		t.Run(pattern, func(t *testing.T) {
+	for _, test := range []struct{ name, extraParams, arms string }{
+		{"wildcard", "", "_ => 1"},
+		{"fresh binding", "", "value => value"},
+		{"shadowed binding", ", value: Int", "value => value"},
+		{"variant and wildcard", "", "State.Ready => 1, _ => 0"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready Held }\n"+
-				"fn dormant(state: State) { match state { "+pattern+" } }\nfn main() { println(42) }\n")
+				"fn dormant(state: State"+test.extraParams+") { match state { "+test.arms+" } }\nfn main() { println(42) }\n")
 			program, err := analyzeProgram(entry)
 			if err != nil {
 				t.Fatal(err)
@@ -283,11 +288,15 @@ func TestGoArtifactPreservesDormantUnitEnumBindingMatch(t *testing.T) {
 }
 
 func TestLegacyUnitEnumBindingMatchRemainsIncompleteInPolicyScope(t *testing.T) {
-	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready Held }\n"+
-		"agent fn decide(state: State) { match state { _ => 1 } }\nfn main() {}\n")
-	out, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
-	if !errors.Is(err, safety.ErrIndeterminate) || out != "" || !strings.Contains(diag, "unsupported expression") {
-		t.Fatalf("check returned %v, stdout %q and stderr %q, want incomplete required match coverage", err, out, diag)
+	for _, arms := range []string{"_ => 1", "State.Ready => 42, _ => 1"} {
+		t.Run(arms, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready Held }\n"+
+				"agent fn decide(state: State) { match state { "+arms+" } }\nfn main() {}\n")
+			out, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+			if !errors.Is(err, safety.ErrIndeterminate) || out != "" || !strings.Contains(diag, "unsupported expression") {
+				t.Fatalf("check returned %v, stdout %q and stderr %q, want incomplete required match coverage", err, out, diag)
+			}
+		})
 	}
 }
 
@@ -401,6 +410,23 @@ func TestOpaqueMatchPreservesSpecificUnitEnumDiagnostics(t *testing.T) {
 	_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
 	if err == nil || !strings.Contains(diag, `unit enum variant "Ready" is a value and cannot be called`) {
 		t.Fatalf("check returned %v and %q, want known unit enum violation", err, diag)
+	}
+}
+
+func TestLegacyMatchPreservesExplicitUnitEnumDiagnostics(t *testing.T) {
+	for _, test := range []struct{ name, arms, diagnostic string }{
+		{"invalid constructor call", "State.Ready => State.Ready(1), _ => 0", `unit enum variant "Ready" is a value and cannot be called`},
+		{"unknown variant pattern", "State.Unknown => 1, _ => 0", `enum State has no variant "Unknown"`},
+		{"unknown constructor", "State.Ready => State.Unknown, value => value", `enum State has no variant "Unknown"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready Held }\n"+
+				"fn main() { println(match State.Ready { "+test.arms+" }) }\n")
+			_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+			if err == nil || !strings.Contains(diag, test.diagnostic) {
+				t.Fatalf("check returned %v and %q, want %q", err, diag, test.diagnostic)
+			}
+		})
 	}
 }
 
