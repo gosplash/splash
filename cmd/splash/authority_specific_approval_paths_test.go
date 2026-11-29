@@ -110,3 +110,59 @@ agent fn restock() needs DB.write { operator() reviewer() }
 	}
 	t.Fatalf("shorter gated route hid a longer bypass: %s", raw)
 }
+
+func TestAuthorityDiffKeepsBypassForReachableTargetWithNoRemainingGrant(t *testing.T) {
+	binary := buildSplashCLI(t)
+	writeCapture := func(marker string) string {
+		return writeSplashFile(t, t.TempDir(), "main.splash", `module warehouse
+`+marker+`fn confirm() {}
+fn reserve() needs DB.write {}
+agent fn restock() needs DB.write { confirm() reserve() }
+`)
+	}
+	_, raw := runTestAuthorityPaths(t, binary, writeCapture("approve "), writeCapture(""))
+	var wire struct {
+		Comparison compiler.AuthorityComparison
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	report := wire.Comparison.RequiredApprovalPaths
+	if report == nil || len(report.Changes) != 1 {
+		t.Fatalf("expected one removed relationship: %s", raw)
+	}
+	row := report.Changes[0]
+	if row.Kind != "removed" || row.Target.Name != "confirm" || row.Approval != row.Target ||
+		row.Bypass == nil || row.Bypass.ApprovalDeclared || row.Bypass.WitnessLength != 2 || row.Bypass.Witness[1] != row.Target {
+		t.Fatalf("reachable target lost its bypass evidence: %s", raw)
+	}
+}
+
+func TestAuthorityDiffIncludesApprovedRootOnRecursivePaths(t *testing.T) {
+	binary := buildSplashCLI(t)
+	writeCapture := func(marker string) string {
+		return writeSplashFile(t, t.TempDir(), "main.splash", `module warehouse
+fn reserve() needs DB.write {}
+fn loop_a() needs DB.write { loop_b() reserve() }
+fn loop_b() needs DB.write { loop_a() }
+`+marker+`fn restock() needs Agent, DB.write { loop_a() }
+`)
+	}
+	_, raw := runTestAuthorityPaths(t, binary, writeCapture("approve "), writeCapture(""))
+	var wire struct {
+		Comparison compiler.AuthorityComparison
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	report := wire.Comparison.RequiredApprovalPaths
+	if report == nil || len(report.Changes) != 4 {
+		t.Fatalf("expected approval change for root and all recursive targets: %s", raw)
+	}
+	for _, row := range report.Changes {
+		if row.Kind != "removed" || row.Root.Name != "restock" || row.Approval != row.Root ||
+			row.Bypass == nil || row.Bypass.ApprovalDeclared || row.Bypass.Witness[0] != row.Root {
+			t.Fatalf("root approval did not dominate recursive reachability: %s", raw)
+		}
+	}
+}

@@ -31,12 +31,6 @@ type ApprovalBypassWitness struct {
 	WitnessTruncated bool                  `json:"witnessTruncated"`
 }
 
-type requiredApprovalChain struct {
-	approval AuthorityFunctionID
-	parent   *requiredApprovalChain
-	depth    int
-}
-
 // Equal canonical topology and root, privilege and approval membership imply
 // equal approval dependencies. This proof is independent of the source text.
 func sameApprovalDependencies(base, head sourceAuthorityGraph) bool {
@@ -68,7 +62,7 @@ func sameApprovalDependencies(base, head sourceAuthorityGraph) bool {
 	return true
 }
 
-func (view sourceAuthorityGraph) requiredApprovalChains(root AuthorityFunctionID, paths callgraph.PathTree, intern map[requiredApprovalChain]*requiredApprovalChain) map[AuthorityFunctionID]*requiredApprovalChain {
+func (view sourceAuthorityGraph) requiredApprovalSets(root AuthorityFunctionID, paths callgraph.PathTree, sets *approvalSets) map[AuthorityFunctionID]*approvalSetNode {
 	key := view.roots[root]
 	if key == "" || len(view.approvals) == 0 {
 		return nil
@@ -84,42 +78,34 @@ func (view sourceAuthorityGraph) requiredApprovalChains(root AuthorityFunctionID
 		return nil
 	}
 	nodes := view.graph.Dominators(key)
-	chains := make(map[string]*requiredApprovalChain, len(nodes))
-	targets := make(map[AuthorityFunctionID]*requiredApprovalChain)
+	required := make(map[string]*approvalSetNode, len(nodes))
+	targets := make(map[AuthorityFunctionID]*approvalSetNode)
 	for _, node := range nodes {
-		chain := chains[node.Parent]
+		set := required[node.Parent]
 		id := view.ids[node.Key]
 		if view.approvals[node.Key] {
-			entry := requiredApprovalChain{approval: id, parent: chain, depth: 1}
-			if chain != nil {
-				entry.depth += chain.depth
-			}
-			chain = intern[entry]
-			if chain == nil {
-				chain = &entry
-				intern[entry] = chain
-			}
+			set = sets.add(set, id)
 		}
-		chains[node.Key] = chain
-		if view.privileged[id] != "" && chain != nil {
-			targets[id] = chain
+		required[node.Key] = set
+		if view.privileged[id] != "" && set != nil {
+			targets[id] = set
 		}
 	}
 	return targets
 }
 
-func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthorityGraph, root AuthorityFunctionID, oldPaths, newPaths callgraph.PathTree) {
-	intern := make(map[requiredApprovalChain]*requiredApprovalChain)
-	before := base.requiredApprovalChains(root, oldPaths, intern)
-	after := head.requiredApprovalChains(root, newPaths, intern)
+func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthorityGraph, root AuthorityFunctionID, oldPaths, newPaths callgraph.PathTree, index approvalSetIndex) {
+	sets := approvalSets{index: index, nodes: make(map[approvalSetNode]*approvalSetNode)}
+	before := base.requiredApprovalSets(root, oldPaths, &sets)
+	after := head.requiredApprovalSets(root, newPaths, &sets)
 
 	start := len(report.Changes)
 	for target, old := range before {
-		report.addTarget(root, target, old, after[target])
+		report.addTarget(root, target, &sets, old, after[target])
 		delete(after, target)
 	}
 	for target, next := range after {
-		report.addTarget(root, target, nil, next)
+		report.addTarget(root, target, &sets, nil, next)
 	}
 	changes := report.Changes[start:]
 	if len(changes) == 0 {
@@ -132,33 +118,14 @@ func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthority
 	})
 }
 
-func (report *RequiredApprovalPathComparison) addTarget(root, target AuthorityFunctionID, before, after *requiredApprovalChain) {
-	if before == after {
-		return
-	}
-	removed := make(map[AuthorityFunctionID]bool)
-	added := make(map[AuthorityFunctionID]bool)
-	// Interned prefixes are shared across captures. Only inspect the suffixes
-	// where the chains differ, then compare membership independently of order.
-	for before != after {
-		if before != nil && (after == nil || before.depth >= after.depth) {
-			removed[before.approval] = true
-			before = before.parent
-		} else {
-			added[after.approval] = true
-			after = after.parent
+func (report *RequiredApprovalPathComparison) addTarget(root, target AuthorityFunctionID, sets *approvalSets, before, after *approvalSetNode) {
+	sets.differences(before, after, 0, len(sets.index.ids), func(approval AuthorityFunctionID, added bool) {
+		kind := "removed"
+		if added {
+			kind = "added"
 		}
-	}
-	for approval := range removed {
-		if !added[approval] {
-			report.Changes = append(report.Changes, RequiredApprovalPathChange{Root: root, Target: target, Approval: approval, Kind: "removed"})
-		}
-	}
-	for approval := range added {
-		if !removed[approval] {
-			report.Changes = append(report.Changes, RequiredApprovalPathChange{Root: root, Target: target, Approval: approval, Kind: "added"})
-		}
-	}
+		report.Changes = append(report.Changes, RequiredApprovalPathChange{Root: root, Target: target, Approval: approval, Kind: kind})
+	})
 }
 
 func addApprovalBypassWitnesses(changes []RequiredApprovalPathChange, root AuthorityFunctionID, base, head sourceAuthorityGraph, oldPaths, newPaths callgraph.PathTree) {
@@ -166,27 +133,36 @@ func addApprovalBypassWitnesses(changes []RequiredApprovalPathChange, root Autho
 	slices.SortFunc(changes, func(a, b RequiredApprovalPathChange) int {
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), compareAuthorityFunctionIDs(a.Approval, b.Approval))
 	})
+	baseKeys, headKeys := reachableFunctionKeys(base, oldPaths), reachableFunctionKeys(head, newPaths)
 	for first := 0; first < len(changes); {
 		last := first + 1
 		kind, approval := changes[first].Kind, changes[first].Approval
 		for last < len(changes) && changes[last].Kind == kind && changes[last].Approval == approval {
 			last++
 		}
-		other, paths := base, oldPaths
+		other, paths, keys := base, oldPaths, baseKeys
 		if kind == "removed" {
-			other, paths = head, newPaths
+			other, paths, keys = head, newPaths, headKeys
 		}
-		addGateBypasses(changes[first:last], root, approval, other, paths)
+		addGateBypasses(changes[first:last], root, approval, other, paths, keys)
 		first = last
 	}
 }
 
-func addGateBypasses(changes []RequiredApprovalPathChange, root, approval AuthorityFunctionID, view sourceAuthorityGraph, paths callgraph.PathTree) {
+func reachableFunctionKeys(view sourceAuthorityGraph, paths callgraph.PathTree) map[AuthorityFunctionID]string {
+	keys := make(map[AuthorityFunctionID]string, len(paths))
+	for key := range paths {
+		keys[view.ids[key]] = key
+	}
+	return keys
+}
+
+func addGateBypasses(changes []RequiredApprovalPathChange, root, approval AuthorityFunctionID, view sourceAuthorityGraph, paths callgraph.PathTree, targets map[AuthorityFunctionID]string) {
 	gate := view.privileged[approval]
 	declared := view.approvals[gate]
 	computed := !declared
 	for i := range changes {
-		target := view.privileged[changes[i].Target]
+		target := targets[changes[i].Target]
 		if !computed {
 			// A witness is useful only for a pair still reachable in this capture.
 			if _, reachable := paths[target]; !reachable {
