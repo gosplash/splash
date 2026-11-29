@@ -43,7 +43,12 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 		module *typechecker.TypedFile
 		decl   *ast.FunctionDecl
 	}
+	type ownedRecord struct {
+		module *typechecker.TypedFile
+		decl   *ast.TypeDecl
+	}
 	var declarations []ownedFunction
+	var recordDeclarations []ownedRecord
 
 	for _, module := range modules {
 		if module == nil || module.File == nil || module.File.Module == nil {
@@ -61,14 +66,14 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 		for _, decl := range file.Declarations {
 			switch d := decl.(type) {
 			case *ast.TypeDecl:
-				record, err := recordFor(module, d)
-				if err != nil {
-					return ir.Program{}, err
-				}
-				records[d] = ir.RecordBase + ir.Kind(len(program.Records))
-				program.Records = append(program.Records, record)
+				records[d] = ir.RecordBase + ir.Kind(len(recordDeclarations))
+				recordDeclarations = append(recordDeclarations, ownedRecord{module: module, decl: d})
 			case *ast.FunctionDecl:
-				if len(d.TypeParams) != 0 || len(d.Effects) != 0 || len(d.Annotations) != 0 || d.IsAsync || d.Body == nil {
+				// Source verification has already checked sandbox constraints on
+				// this capture. Admission still excludes declared effects and
+				// operations that would require runtime authorization.
+				staticSandbox := len(d.Annotations) == 1 && d.Annotations[0].Kind == ast.AnnotSandbox && len(d.Annotations[0].Args) != 0
+				if len(d.TypeParams) != 0 || len(d.Effects) != 0 || (len(d.Annotations) != 0 && !staticSandbox) || d.IsAsync || d.Body == nil {
 					return ir.Program{}, unsupported(d.Pos(), "VM supports ordinary, non-generic functions with bodies")
 				}
 				targets[d] = len(declarations)
@@ -77,6 +82,16 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 				return ir.Program{}, unsupported(decl.Pos(), "declaration is outside the VM subset")
 			}
 		}
+	}
+
+	// All nominal kinds are available before lowering fields, including later
+	// declarations in the same module and qualified imports.
+	for _, owned := range recordDeclarations {
+		record, err := recordFor(owned.module, owned.decl, records)
+		if err != nil {
+			return ir.Program{}, err
+		}
+		program.Records = append(program.Records, record)
 	}
 
 	for id, owned := range declarations {
@@ -120,16 +135,17 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 	return program, nil
 }
 
-func recordFor(module *typechecker.TypedFile, decl *ast.TypeDecl) (ir.Record, error) {
+func recordFor(module *typechecker.TypedFile, decl *ast.TypeDecl, records map[*ast.TypeDecl]ir.Kind) (ir.Record, error) {
 	if len(decl.TypeParams) != 0 || len(decl.Annotations) != 0 {
 		return ir.Record{}, unsupported(decl.Pos(), "VM requires plain, non-generic record declarations")
 	}
 	var record ir.Record
 	seen := make(map[string]bool, len(decl.Fields))
 	for _, field := range decl.Fields {
-		kind := annotationKind(module, field.Type, nil)
-		if !ir.IsPrimitiveValue(kind) || field.Default != nil || len(field.Annotations) != 0 {
-			return ir.Record{}, unsupported(field.Pos(), "VM requires primitive record fields without defaults or annotations")
+		kind := annotationKind(module, field.Type, records)
+		fieldKind := ir.IsPrimitiveValue(kind) || kind >= ir.RecordBase && ir.ListElement(kind) == 0
+		if !fieldKind || field.Default != nil || len(field.Annotations) != 0 {
+			return ir.Record{}, unsupported(field.Pos(), "VM requires supported record field types without defaults or annotations")
 		}
 		if seen[field.Name] {
 			return ir.Record{}, unsupported(field.Pos(), "VM requires distinct record field names")
@@ -160,9 +176,22 @@ func signatureFor(module *typechecker.TypedFile, fn *ast.FunctionDecl, records m
 }
 
 func annotationKind(module *typechecker.TypedFile, expr ast.TypeExpr, records map[*ast.TypeDecl]ir.Kind) ir.Kind {
-	named, ok := expr.(*ast.NamedTypeExpr)
-	if !ok || len(named.TypeArgs) != 0 {
+	payload := expr
+	if optional, ok := expr.(*ast.OptionalTypeExpr); ok {
+		payload = optional.Inner
+	}
+	named, ok := payload.(*ast.NamedTypeExpr)
+	if !ok {
 		return 0
+	}
+	if len(named.TypeArgs) != 0 {
+		if named.Name != "List" || len(named.TypeArgs) != 1 {
+			return 0
+		}
+		element, ok := named.TypeArgs[0].(*ast.NamedTypeExpr)
+		if !ok || len(element.TypeArgs) != 0 {
+			return 0
+		}
 	}
 	return valueKind(module.Types[expr], records)
 }
@@ -177,6 +206,15 @@ func valueKind(typ types.Type, records map[*ast.TypeDecl]ir.Kind) ir.Kind {
 		return ir.Int
 	case types.Bool:
 		return ir.Bool
+	}
+	if optional, ok := typ.(*types.OptionalType); ok {
+		return ir.OptionalKind(valueKind(optional.Inner, nil))
+	}
+	if list, ok := typ.(*types.ListType); ok {
+		switch list.Element.(type) {
+		case *types.PrimitiveType, *types.NamedType:
+			return ir.ListKind(valueKind(list.Element, records))
+		}
 	}
 	if named, ok := typ.(*types.NamedType); ok {
 		return records[named.Declaration]
@@ -233,13 +271,20 @@ func (b *functionBuilder) statement(stmt ast.Stmt) error {
 	case *ast.BlockStmt:
 		return b.lowerBlock(s)
 	case *ast.LetStmt:
-		value, err := b.value(s.Value)
+		kind := valueKind(b.module.Types[s.Value], b.records)
+		if s.Type != nil {
+			declared := annotationKind(b.module, s.Type, b.records)
+			if declared == 0 {
+				return unsupported(s.Type.Pos(), "VM requires a resolved local type in the supported subset")
+			}
+			if ir.OptionalPayload(declared) == 0 && declared != kind {
+				return unsupported(s.Pos(), "local binding requires the exact declared type")
+			}
+			kind = declared
+		}
+		value, err := b.valueAs(s.Value, kind)
 		if err != nil {
 			return err
-		}
-		kind := valueKind(b.module.Types[s.Value], b.records)
-		if s.Type != nil && annotationKind(b.module, s.Type, b.records) != kind {
-			return unsupported(s.Pos(), "local binding requires the exact declared type")
 		}
 		slot := len(b.fn.Locals)
 		b.fn.Locals = append(b.fn.Locals, kind)
@@ -249,7 +294,7 @@ func (b *functionBuilder) statement(stmt ast.Stmt) error {
 		value := -1
 		if s.Value != nil {
 			var err error
-			value, err = b.value(s.Value)
+			value, err = b.valueAs(s.Value, b.fn.Result)
 			if err != nil {
 				return err
 			}
@@ -264,6 +309,8 @@ func (b *functionBuilder) statement(stmt ast.Stmt) error {
 		return err
 	case *ast.IfStmt:
 		return b.conditional(s)
+	case *ast.ForStmt:
+		return b.iterate(s)
 	default:
 		return unsupported(stmt.Pos(), "statement is outside the VM subset")
 	}
@@ -271,7 +318,7 @@ func (b *functionBuilder) statement(stmt ast.Stmt) error {
 }
 
 func (b *functionBuilder) conditional(stmt *ast.IfStmt) error {
-	test, err := b.value(stmt.Cond)
+	test, err := b.valueAs(stmt.Cond, ir.Bool)
 	if err != nil {
 		return err
 	}
@@ -302,18 +349,101 @@ func (b *functionBuilder) conditional(stmt *ast.IfStmt) error {
 	return nil
 }
 
-func (b *functionBuilder) value(expr ast.Expr) (int, error) {
+func (b *functionBuilder) iterate(stmt *ast.ForStmt) error {
+	listKind := valueKind(b.module.Types[stmt.Iter], b.records)
+	elementKind := ir.ListElement(listKind)
+	if elementKind == 0 {
+		return unsupported(stmt.Iter.Pos(), "VM iteration requires a supported list")
+	}
+	list, err := b.valueAs(stmt.Iter, listKind)
+	if err != nil {
+		return err
+	}
+	source := stmt.Pos()
+	newSlot := func(kind ir.Kind) int {
+		slot := len(b.fn.Locals)
+		b.fn.Locals = append(b.fn.Locals, kind)
+		return slot
+	}
+	store := func(slot, value int) {
+		b.emit(ir.Instruction{Op: ir.Store, Type: ir.Void, Index: slot, Args: []int{value}, Source: source})
+	}
+	load := func(slot int) int {
+		return b.emit(ir.Instruction{Op: ir.Load, Type: b.fn.Locals[slot], Index: slot, Source: source})
+	}
+
+	listSlot := newSlot(listKind)
+	lengthSlot := newSlot(ir.Int)
+	indexSlot := newSlot(ir.Int)
+	bindingSlot := newSlot(elementKind)
+	b.slots[typechecker.LocalBinding{For: stmt}] = bindingSlot
+	length := b.emit(ir.Instruction{Op: ir.ListLength, Type: ir.Int, Args: []int{list}, Source: source})
+	start := b.emit(ir.Instruction{Op: ir.Const, Type: ir.Int, Source: source})
+	store(listSlot, list)
+	store(lengthSlot, length)
+	store(indexSlot, start)
+
+	test, body, exit := b.addBlock(), b.addBlock(), b.addBlock()
+	b.terminate(ir.Terminator{Op: ir.Jump, Target: test, Source: source})
+	b.current = test
+	cond := b.emit(ir.Instruction{Op: ir.Lt, Type: ir.Bool, Args: []int{load(indexSlot), load(lengthSlot)}, Source: source})
+	b.terminate(ir.Terminator{Op: ir.Branch, Value: cond, Target: body, Else: exit, Source: source})
+	b.current = body
+	item := b.emit(ir.Instruction{Op: ir.ListAt, Type: elementKind, Args: []int{load(listSlot), load(indexSlot)}, Source: source})
+	store(bindingSlot, item)
+	if err := b.lowerBlock(stmt.Body); err != nil {
+		return err
+	}
+	if b.current >= 0 {
+		one := b.emit(ir.Instruction{Op: ir.Const, Type: ir.Int, Int: 1, Source: source})
+		next := b.emit(ir.Instruction{Op: ir.Add, Type: ir.Int, Args: []int{load(indexSlot), one}, Source: source})
+		store(indexSlot, next)
+		b.terminate(ir.Terminator{Op: ir.Jump, Target: test, Source: source})
+	}
+	b.current = exit
+	return nil
+}
+
+// valueAs admits scalar-to-optional injection only at a typed boundary.
+// A zero expected kind leaves the expression's checked type unchanged.
+func (b *functionBuilder) valueAs(expr ast.Expr, expected ir.Kind) (int, error) {
 	kind := valueKind(b.module.Types[expr], b.records)
-	if kind == ir.Void || kind == 0 {
+	if kind == ir.Void {
 		return -1, unsupported(expr.Pos(), "VM requires a resolved value type in the supported subset")
 	}
-	return b.expression(expr)
+	payload := ir.OptionalPayload(expected)
+	if expected != 0 && kind != expected && (ir.ListElement(expected) != 0 || ir.ListElement(kind) != 0) {
+		return -1, unsupported(expr.Pos(), fmt.Sprintf("list value boundary requires %s", expected))
+	}
+	if expected != 0 && kind != expected && (payload == 0 || kind != payload) &&
+		(payload != 0 || ir.OptionalPayload(kind) != 0) {
+		return -1, unsupported(expr.Pos(), fmt.Sprintf("optional value boundary requires %s", expected))
+	}
+	value, err := b.expression(expr)
+	if err == nil && payload != 0 && kind == payload {
+		value = b.emit(ir.Instruction{Op: ir.Some, Type: expected, Args: []int{value}, Source: expr.Pos()})
+	}
+	return value, err
 }
 
 func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 	op := ir.Instruction{Type: valueKind(b.module.Types[expr], b.records), Source: expr.Pos()}
+	switch expr := expr.(type) {
+	case *ast.NoneLiteral:
+		if ir.OptionalPayload(op.Type) == 0 {
+			return -1, unsupported(expr.Pos(), "none requires a supported optional type")
+		}
+		op.Op = ir.None
+		return b.emit(op), nil
+	case *ast.NullCoalesceExpr:
+		return b.coalesce(expr, op.Type)
+	case *ast.MemberExpr:
+		if expr.Optional {
+			return -1, unsupported(expr.Pos(), "VM does not support optional member access")
+		}
+	}
 	if op.Type == 0 {
-		return -1, unsupported(expr.Pos(), "expression has no supported resolved type")
+		return -1, unsupported(expr.Pos(), "VM requires a resolved value type in the supported subset")
 	}
 	switch e := expr.(type) {
 	case *ast.IntLiteral:
@@ -334,38 +464,71 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		if !ok {
 			return -1, unsupported(e.Pos(), "unary operation is outside the VM subset")
 		}
-		arg, err := b.value(e.Operand)
+		expected := ir.Int
+		if op.Op == ir.Not {
+			expected = ir.Bool
+		}
+		arg, err := b.valueAs(e.Operand, expected)
 		if err != nil {
 			return -1, err
 		}
 		op.Args = []int{arg}
 	case *ast.BinaryExpr:
+		if e.Op == token.AND_AND || e.Op == token.OR_OR {
+			return b.shortCircuit(e)
+		}
 		var ok bool
 		op.Op, ok = binaryOps[e.Op]
 		if !ok {
 			return -1, unsupported(e.Pos(), "binary operation is outside the VM subset")
 		}
-		left, err := b.value(e.Left)
+		leftKind := valueKind(b.module.Types[e.Left], b.records)
+		rightKind := valueKind(b.module.Types[e.Right], b.records)
+		if ir.OptionalPayload(leftKind) != 0 || ir.OptionalPayload(rightKind) != 0 {
+			return -1, unsupported(e.Pos(), "VM does not support binary operators on optionals other than coalescing")
+		}
+		if ir.ListElement(leftKind) != 0 || ir.ListElement(rightKind) != 0 {
+			return -1, unsupported(e.Pos(), "VM does not support binary operators on lists")
+		}
+		left, err := b.capture(e.Left, 0)
 		if err != nil {
 			return -1, err
 		}
-		right, err := b.value(e.Right)
+		right, err := b.valueAs(e.Right, 0)
 		if err != nil {
 			return -1, err
 		}
-		op.Args = []int{left, right}
+		op.Args = []int{b.use(left), right}
 	case *ast.StructLiteral:
 		return b.constructRecord(e, op)
+	case *ast.ListLiteral:
+		return b.constructList(e, op)
+	case *ast.IndexExpr:
+		list, err := b.capture(e.Object, 0)
+		if err != nil {
+			return -1, err
+		}
+		if ir.ListElement(list.kind) != op.Type {
+			return -1, unsupported(e.Pos(), "VM requires a resolved list element type for indexing")
+		}
+		if b.module.Types[e.Index] != types.Int {
+			return -1, unsupported(e.Index.Pos(), "VM list index must be Int")
+		}
+		index, err := b.valueAs(e.Index, ir.Int)
+		if err != nil {
+			return -1, err
+		}
+		op.Op, op.Args = ir.ListAt, []int{b.use(list), index}
 	case *ast.MemberExpr:
 		named, ok := b.module.Types[e.Object].(*types.NamedType)
-		if e.Optional || !ok || b.records[named.Declaration] == 0 {
+		if !ok || b.records[named.Declaration] == 0 {
 			return -1, unsupported(e.Pos(), "VM requires a resolved record field projection")
 		}
 		field := slices.IndexFunc(named.Declaration.Fields, func(field ast.FieldDecl) bool { return field.Name == e.Member })
 		if field < 0 {
 			return -1, unsupported(e.Pos(), "VM requires a declared record field")
 		}
-		object, err := b.value(e.Object)
+		object, err := b.valueAs(e.Object, 0)
 		if err != nil {
 			return -1, err
 		}
@@ -378,6 +541,104 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 	return b.emit(op), nil
 }
 
+type operand struct {
+	value, block int
+	kind         ir.Kind
+	source       token.Position
+}
+
+func (b *functionBuilder) capture(expr ast.Expr, expected ir.Kind) (operand, error) {
+	value, err := b.valueAs(expr, expected)
+	kind := valueKind(b.module.Types[expr], b.records)
+	if ir.OptionalPayload(expected) != 0 {
+		kind = expected // valueAs injects a scalar when needed.
+	}
+	return operand{value: value, block: b.current, kind: kind, source: expr.Pos()}, err
+}
+
+// Temporaries are block-local. If a later operand introduced control flow,
+// carry the earlier value through an initialized local.
+func (b *functionBuilder) use(arg operand) int {
+	if arg.block == b.current {
+		return arg.value
+	}
+	slot := len(b.fn.Locals)
+	b.fn.Locals = append(b.fn.Locals, arg.kind)
+	block := &b.fn.Blocks[arg.block]
+	block.Ops = append(block.Ops, ir.Instruction{
+		Op: ir.Store, Type: ir.Void, Dest: -1, Index: slot, Args: []int{arg.value}, Source: arg.source,
+	})
+	return b.emit(ir.Instruction{Op: ir.Load, Type: arg.kind, Index: slot, Source: arg.source})
+}
+
+func (b *functionBuilder) coalesce(expr *ast.NullCoalesceExpr, result ir.Kind) (int, error) {
+	leftKind := valueKind(b.module.Types[expr.Left], b.records)
+	payload := ir.OptionalPayload(leftKind)
+	if payload == 0 || payload != result {
+		if member, ok := expr.Left.(*ast.MemberExpr); ok && member.Optional {
+			return -1, unsupported(member.Pos(), "VM does not support optional member access")
+		}
+		return -1, unsupported(expr.Left.Pos(), "coalescing requires a typed optional left operand")
+	}
+	if valueKind(b.module.Types[expr.Right], b.records) != payload {
+		return -1, unsupported(expr.Right.Pos(), "coalescing fallback must have the payload type")
+	}
+	left, err := b.capture(expr.Left, leftKind)
+	if err != nil {
+		return -1, err
+	}
+	source := expr.Pos()
+	present := b.emit(ir.Instruction{Op: ir.IsPresent, Type: ir.Bool, Args: []int{left.value}, Source: source})
+	some, none := b.addBlock(), b.addBlock()
+	b.terminate(ir.Terminator{Op: ir.Branch, Value: present, Target: some, Else: none, Source: source})
+
+	slot := len(b.fn.Locals)
+	b.fn.Locals = append(b.fn.Locals, payload)
+	b.current = some
+	unwrapped := b.emit(ir.Instruction{Op: ir.Unwrap, Type: payload, Args: []int{b.use(left)}, Source: source})
+	b.emit(ir.Instruction{Op: ir.Store, Type: ir.Void, Index: slot, Args: []int{unwrapped}, Source: source})
+
+	b.current = none
+	fallback, err := b.valueAs(expr.Right, payload)
+	if err != nil {
+		return -1, err
+	}
+	b.emit(ir.Instruction{Op: ir.Store, Type: ir.Void, Index: slot, Args: []int{fallback}, Source: source})
+	join := b.addBlock()
+	b.terminate(ir.Terminator{Op: ir.Jump, Target: join, Source: source})
+	b.fn.Blocks[some].End = ir.Terminator{Op: ir.Jump, Target: join, Source: source}
+	b.current = join
+	return b.emit(ir.Instruction{Op: ir.Load, Type: payload, Index: slot, Source: source}), nil
+}
+
+func (b *functionBuilder) shortCircuit(expr *ast.BinaryExpr) (int, error) {
+	if b.module.Types[expr.Left] != types.Bool || b.module.Types[expr.Right] != types.Bool {
+		return -1, unsupported(expr.Pos(), "short-circuit operators require Bool operands")
+	}
+	left, err := b.valueAs(expr.Left, ir.Bool)
+	if err != nil {
+		return -1, err
+	}
+	result := len(b.fn.Locals)
+	b.fn.Locals = append(b.fn.Locals, ir.Bool)
+	b.emit(ir.Instruction{Op: ir.Store, Type: ir.Void, Index: result, Args: []int{left}, Source: expr.Pos()})
+	readRight, join := b.addBlock(), b.addBlock()
+	branch := ir.Terminator{Op: ir.Branch, Value: left, Target: readRight, Else: join, Source: expr.Pos()}
+	if expr.Op == token.OR_OR {
+		branch.Target, branch.Else = branch.Else, branch.Target
+	}
+	b.terminate(branch)
+	b.current = readRight
+	right, err := b.valueAs(expr.Right, ir.Bool)
+	if err != nil {
+		return -1, err
+	}
+	b.emit(ir.Instruction{Op: ir.Store, Type: ir.Void, Index: result, Args: []int{right}, Source: expr.Pos()})
+	b.terminate(ir.Terminator{Op: ir.Jump, Target: join, Source: expr.Pos()})
+	b.current = join
+	return b.emit(ir.Instruction{Op: ir.Load, Type: ir.Bool, Index: result, Source: expr.Pos()}), nil
+}
+
 func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruction) (int, error) {
 	named, ok := b.module.Types[expr].(*types.NamedType)
 	if !ok || b.records[named.Declaration] == 0 {
@@ -387,15 +648,21 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 	if len(expr.Fields) != len(declaration.Fields) {
 		return -1, unsupported(expr.Pos(), "VM requires one initializer for each record field")
 	}
-	values := make(map[string]int, len(expr.Fields))
+	values := make(map[string]operand, len(expr.Fields))
 	// Capture temporaries in source order before packing fields by slot.
 	for _, field := range expr.Fields {
 		if _, exists := values[field.Name]; exists {
 			return -1, unsupported(field.Pos, "duplicate record field initializer")
 		}
-		value, err := b.value(field.Value)
+		value, err := b.capture(field.Value, 0)
 		if err != nil {
 			return -1, err
+		}
+		if ir.OptionalPayload(value.kind) != 0 {
+			return -1, unsupported(field.Pos, "VM does not support optional record field values")
+		}
+		if ir.ListElement(value.kind) != 0 {
+			return -1, unsupported(field.Pos, "VM does not support list record field values")
 		}
 		values[field.Name] = value
 	}
@@ -404,9 +671,32 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 		if !ok {
 			return -1, unsupported(expr.Pos(), fmt.Sprintf("missing initializer for record field %q", field.Name))
 		}
-		op.Args = append(op.Args, value)
+		op.Args = append(op.Args, b.use(value))
 	}
 	op.Op = ir.MakeRecord
+	return b.emit(op), nil
+}
+
+func (b *functionBuilder) constructList(expr *ast.ListLiteral, op ir.Instruction) (int, error) {
+	element := ir.ListElement(op.Type)
+	if len(expr.Elements) > ir.MaxListElements {
+		return -1, unsupported(expr.Pos(), fmt.Sprintf("VM lists support at most %d elements", ir.MaxListElements))
+	}
+	values := make([]operand, 0, len(expr.Elements))
+	for _, expr := range expr.Elements {
+		value, err := b.capture(expr, element)
+		if err != nil {
+			return -1, err
+		}
+		if value.kind != element {
+			return -1, unsupported(expr.Pos(), "VM list construction requires the declared element type")
+		}
+		values = append(values, value)
+	}
+	for _, value := range values {
+		op.Args = append(op.Args, b.use(value))
+	}
+	op.Op = ir.MakeList
 	return b.emit(op), nil
 }
 
@@ -422,24 +712,52 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 	if len(call.TypeArgs) != 0 {
 		return -1, unsupported(call.Pos(), "VM does not support explicit type arguments")
 	}
+	var params []ir.Kind
 	if b.module.PrintlnCalls[call] {
 		if len(call.Args) != 1 || op.Type != ir.Void {
 			return -1, unsupported(call.Pos(), "VM requires builtin println with one argument")
 		}
 		op.Op = ir.Print
+		argumentKind := valueKind(b.module.Types[call.Args[0]], b.records)
+		if ir.OptionalPayload(argumentKind) != 0 {
+			return -1, unsupported(call.Args[0].Pos(), "VM does not support printing optional values")
+		}
+		if ir.ListElement(argumentKind) != 0 {
+			return -1, unsupported(call.Args[0].Pos(), "VM does not support printing list values")
+		}
 	} else {
 		id, ok := b.targets[b.module.FunctionReferences[call.Callee]]
 		if !ok || op.Type != b.functions[id].Result {
 			return -1, unsupported(call.Pos(), "VM requires a resolved call to an admitted named function")
 		}
 		op.Op, op.Index = ir.Call, id
+		params = b.functions[id].Params
+		if len(call.Args) != len(params) {
+			hasListParam := slices.ContainsFunc(params, func(kind ir.Kind) bool {
+				return ir.ListElement(kind) != 0
+			})
+			hasListArg := slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
+				return ir.ListElement(valueKind(b.module.Types[arg], b.records)) != 0
+			})
+			if hasListParam || hasListArg {
+				return -1, unsupported(call.Pos(), "VM call argument count must match the checked signature")
+			}
+		}
 	}
-	for _, arg := range call.Args {
-		value, err := b.value(arg)
+	args := make([]operand, 0, len(call.Args))
+	for i, arg := range call.Args {
+		var expected ir.Kind
+		if i < len(params) {
+			expected = params[i]
+		}
+		value, err := b.capture(arg, expected)
 		if err != nil {
 			return -1, err
 		}
-		op.Args = append(op.Args, value)
+		args = append(args, value)
+	}
+	for _, arg := range args {
+		op.Args = append(op.Args, b.use(arg))
 	}
 	return b.emit(op), nil
 }

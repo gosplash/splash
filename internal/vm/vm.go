@@ -25,6 +25,8 @@ const (
 	OutputError       ErrorCode = "SPLASH_VM_OUTPUT_ERROR"
 	IntegerOverflow   ErrorCode = "SPLASH_RUNTIME_INTEGER_OVERFLOW"
 	DivisionByZero    ErrorCode = "SPLASH_RUNTIME_DIVISION_BY_ZERO"
+	AbsentOptional    ErrorCode = "SPLASH_RUNTIME_ABSENT_OPTIONAL"
+	ListIndexBounds   ErrorCode = "SPLASH_RUNTIME_LIST_INDEX_OUT_OF_BOUNDS"
 )
 
 type Error struct {
@@ -49,18 +51,23 @@ type Limits struct {
 }
 
 type Value struct {
-	Kind   ir.Kind
-	Int    int64
-	Bool   bool
-	Text   string
-	record *recordValue
+	Kind ir.Kind
+	// Retain the original kind independently of Kind, which callers can
+	// change on their copy of a returned value.
+	optionalKind ir.Kind
+
+	Int       int64
+	Bool      bool
+	present   bool
+	Text      string
+	aggregate *aggregateValue
 }
 
-// Records own their fields and share only an immutable handle when copied.
-type recordValue struct {
+// Records and lists own their values and share an immutable handle when copied.
+type aggregateValue struct {
 	owner  *Runtime
 	kind   ir.Kind
-	fields []Value
+	values []Value
 }
 
 // Runtime owns a validated program snapshot and the host-provided output
@@ -127,12 +134,16 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 		if argument.Kind != fn.Params[index] {
 			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument type does not match function signature"}
 		}
-		if argument.Kind == ir.String && !utf8.ValidString(argument.Text) {
+		payload := ir.OptionalPayload(argument.Kind)
+		if payload != 0 && argument.optionalKind != argument.Kind || payload == 0 && argument.optionalKind != 0 {
+			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument requires a value of the expected optional type"}
+		}
+		if (argument.Kind == ir.String || payload == ir.String && argument.present) && !utf8.ValidString(argument.Text) {
 			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "string argument must be valid UTF-8"}
 		}
-		if (argument.record != nil || argument.Kind >= ir.RecordBase) &&
-			(argument.record == nil || argument.record.owner != runtime || argument.record.kind != argument.Kind) {
-			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "record argument requires a value of this runtime and record type"}
+		if (argument.aggregate != nil || argument.Kind >= ir.RecordBase) &&
+			(argument.aggregate == nil || argument.aggregate.owner != runtime || argument.aggregate.kind != argument.Kind) {
+			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "record or list argument requires a value of this runtime and type"}
 		}
 	}
 	if runtime.limits.Frames < 1 {
@@ -158,6 +169,22 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 		switch instruction.Op {
 		case bytecode.Const:
 			current.stack = append(current.stack, Value{Kind: instruction.Kind, Int: instruction.Int, Bool: instruction.Bool, Text: instruction.Text})
+		case bytecode.None:
+			current.stack = append(current.stack, Value{Kind: instruction.Kind, optionalKind: instruction.Kind})
+		case bytecode.Some:
+			value := current.pop()
+			value.Kind, value.optionalKind, value.present = instruction.Kind, instruction.Kind, true
+			current.stack = append(current.stack, value)
+		case bytecode.IsPresent:
+			value := current.pop()
+			current.stack = append(current.stack, Value{Kind: ir.Bool, Bool: value.present})
+		case bytecode.Unwrap:
+			value := current.pop()
+			if !value.present {
+				return fail(AbsentOptional, "cannot unwrap an absent optional")
+			}
+			value.Kind, value.optionalKind, value.present = ir.OptionalPayload(instruction.Kind), 0, false
+			current.stack = append(current.stack, value)
 		case bytecode.Load:
 			current.stack = append(current.stack, current.locals[instruction.Index])
 		case bytecode.Store:
@@ -196,16 +223,30 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 			if written != len(line) {
 				return fail(OutputError, io.ErrShortWrite.Error())
 			}
-		case bytecode.MakeRecord:
-			record, _ := ir.RecordFor(runtime.program.Records, instruction.Kind)
-			base := len(current.stack) - len(record.Fields)
-			fields := slices.Clone(current.stack[base:])
+		case bytecode.MakeRecord, bytecode.MakeList:
+			count := instruction.Index
+			if instruction.Op == bytecode.MakeRecord {
+				record, _ := ir.RecordFor(runtime.program.Records, instruction.Kind)
+				count = len(record.Fields)
+			}
+			base := len(current.stack) - count
+			values := slices.Clone(current.stack[base:])
 			clear(current.stack[base:])
-			value := Value{Kind: instruction.Kind, record: &recordValue{owner: runtime, kind: instruction.Kind, fields: fields}}
+			value := Value{Kind: instruction.Kind, aggregate: &aggregateValue{owner: runtime, kind: instruction.Kind, values: values}}
 			current.stack = append(current.stack[:base], value)
 		case bytecode.GetField:
-			value := current.pop().record.fields[instruction.Index]
+			value := current.pop().aggregate.values[instruction.Index]
 			current.stack = append(current.stack, value)
+		case bytecode.ListAt:
+			index := current.pop().Int
+			items := current.pop().aggregate.values
+			if index < 0 || index >= int64(len(items)) {
+				return fail(ListIndexBounds, fmt.Sprintf("index %d out of bounds for list of length %d", index, len(items)))
+			}
+			current.stack = append(current.stack, items[index])
+		case bytecode.ListLength:
+			length := len(current.pop().aggregate.values)
+			current.stack = append(current.stack, Value{Kind: ir.Int, Int: int64(length)})
 		case bytecode.Jump:
 			current.pc = instruction.Index
 		case bytecode.JumpIfFalse:

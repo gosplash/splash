@@ -519,6 +519,7 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 		if s.Type != nil {
 			declType := tc.resolveTypeExpr(s.Type, typeParamEnv, true)
 			typed.Types[s.Type] = declType
+			valType = contextualizeLiteral(typed, s.Value, valType, declType)
 			if declType == types.Unknown {
 				tc.errorf(s.Type.Pos(), "unknown type %q", s.Type.String())
 			} else if !valType.IsAssignableTo(declType) {
@@ -531,6 +532,7 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 	case *ast.ReturnStmt:
 		if s.Value != nil {
 			valType := tc.checkExpr(s.Value, env, typed, typeParamEnv)
+			valType = contextualizeLiteral(typed, s.Value, valType, returnType)
 			if returnType != types.Void && returnType != types.Unknown && valType != types.Unknown && !valType.IsAssignableTo(returnType) {
 				tc.typeMismatch(s.Pos(), returnType, valType, "cannot return %s from function returning %s")
 			}
@@ -553,11 +555,11 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 		typed.LocalNames[s.Binding] = true
 		iterType := tc.checkExpr(s.Iter, env, typed, typeParamEnv)
 		inner := NewEnv(env)
+		element := types.Type(types.Unknown)
 		if lt, ok := iterType.(*types.ListType); ok {
-			inner.Set(s.Binding, lt.Element)
-		} else {
-			inner.Set(s.Binding, types.Unknown)
+			element = lt.Element
 		}
+		inner.symbols[s.Binding] = binding{typ: element, local: LocalBinding{For: s}}
 		tc.checkBlock(s.Body, inner, typed, typeParamEnv, returnType)
 	case *ast.AssignStmt:
 		tc.checkExpr(s.Target, env, typed, typeParamEnv)
@@ -565,6 +567,24 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 	default:
 		tc.markEffectGap(stmt.Pos(), "unsupported statement")
 	}
+}
+
+// A direct none or empty list literal gets its type from an already resolved
+// context. Other expressions retain the type established by checkExpr.
+func contextualizeLiteral(typed *TypedFile, expr ast.Expr, actual, expected types.Type) types.Type {
+	switch literal := expr.(type) {
+	case *ast.NoneLiteral:
+		if opt, optional := expected.(*types.OptionalType); optional && opt.Inner != types.Unknown {
+			typed.Types[expr] = expected
+			return expected
+		}
+	case *ast.ListLiteral:
+		if list, isList := expected.(*types.ListType); isList && len(literal.Elements) == 0 && list.Element != types.Unknown {
+			typed.Types[expr] = expected
+			return expected
+		}
+	}
+	return actual
 }
 
 func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type) types.Type {
@@ -658,9 +678,22 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 		}
 	case *ast.StructLiteral:
 		result = types.Unknown
+		var recordFieldTypes map[string]types.Type
 		if nt, ok := tc.resolveTypeName(e.TypeName, e.Pos(), true).(*types.NamedType); ok && nt.Declaration != nil {
 			result = nt
+			owner := tc.recordOwners[nt.Declaration]
 			for _, field := range nt.Declaration.Fields {
+				// Use checked declaration identity for plain record fields.
+				// Generic type applications do not have instantiated field types yet.
+				fieldType, isRecord := owner.Types[field.Type].(*types.NamedType)
+				annotation, isNamed := field.Type.(*ast.NamedTypeExpr)
+				if isRecord && fieldType.Declaration != nil && len(fieldType.Declaration.TypeParams) == 0 &&
+					isNamed && len(annotation.TypeArgs) == 0 {
+					if recordFieldTypes == nil {
+						recordFieldTypes = make(map[string]types.Type)
+					}
+					recordFieldTypes[field.Name] = fieldType
+				}
 				if field.Default != nil && !literalDefault(field.Default) {
 					supplied := slices.ContainsFunc(e.Fields, func(value ast.StructField) bool {
 						return value.Name == field.Name
@@ -674,7 +707,10 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 			tc.markEffectGap(e.Pos(), "record constructor was not resolved")
 		}
 		for _, f := range e.Fields {
-			tc.checkExpr(f.Value, env, typed, typeParamEnv)
+			actual := tc.checkExpr(f.Value, env, typed, typeParamEnv)
+			if expected := recordFieldTypes[f.Name]; expected != nil && actual != nil && actual != types.Unknown && !actual.IsAssignableTo(expected) {
+				tc.typeMismatch(f.Value.Pos(), expected, actual, "cannot use %s as record field of type %s")
+			}
 		}
 	default:
 		tc.markEffectGap(expr.Pos(), "unsupported expression")
@@ -738,6 +774,7 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 	// Generic call signatures are not instantiated by this checker.
 	if fnDecl == nil || len(fnDecl.TypeParams) == 0 {
 		for i, param := range ft.Params[:min(len(ft.Params), len(argTypes))] {
+			argTypes[i] = contextualizeLiteral(typed, e.Args[i], argTypes[i], param)
 			if record, ok := param.(*types.NamedType); ok && record.Declaration != nil &&
 				argTypes[i] != types.Unknown && !argTypes[i].IsAssignableTo(param) {
 				tc.errorf(e.Args[i].Pos(), "cannot pass %s as argument %d of type %s", argTypes[i].TypeName(), i+1, param.TypeName())
