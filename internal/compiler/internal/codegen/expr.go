@@ -38,9 +38,6 @@ func (e *Emitter) emitExprStr(expr ast.Expr) string {
 	case *ast.CallExpr:
 		return e.emitCallExpr(ex)
 	case *ast.MemberExpr:
-		if e.enumVariants[ex] {
-			return e.unsupportedExpr(ex, "unit enum constructors")
-		}
 		if id, ok := ex.Object.(*ast.Ident); ok && e.functionReferences == nil && e.moduleNamespaces[id.Name] && !ex.Optional {
 			return ex.Member
 		}
@@ -57,16 +54,10 @@ func (e *Emitter) emitExprStr(expr ast.Expr) string {
 	case *ast.ClosureExpr:
 		return e.emitClosureExpr(ex)
 	case *ast.MatchExpr:
-		return e.unsupportedExpr(ex, "match expressions")
+		// v0.1: match not supported in codegen
+		return `(func() any { panic("match: not supported in v0.1 codegen") })()`
 	}
 	return "nil"
-}
-
-func (e *Emitter) unsupportedExpr(expr ast.Expr, form string) string {
-	if e.unsupported == nil {
-		e.unsupported = fmt.Errorf("%s: SPLASH_GO_UNSUPPORTED_SOURCE: Go backend does not support %s", expr.Pos(), form)
-	}
-	return "nil" // The complete output is discarded by Backend.Emit.
 }
 
 var binaryOpMap = map[token.Kind]string{

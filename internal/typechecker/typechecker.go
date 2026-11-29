@@ -25,6 +25,7 @@ type TypedFile struct {
 	FunctionReferences map[ast.Expr]*ast.FunctionDecl
 	EnumVariants       map[*ast.MemberExpr]EnumVariantRef
 	ExhaustiveMatches  map[*ast.MatchExpr]*ast.EnumDecl
+	FirstUnitEnumExpr  ast.Expr
 	LocalReferences    map[*ast.Ident]LocalBinding
 	PrintlnCalls       map[*ast.CallExpr]bool
 	UnresolvedCalls    map[*ast.CallExpr]bool
@@ -116,7 +117,14 @@ func (tc *TypeChecker) Check(file *ast.File) (*TypedFile, []diagnostic.Diagnosti
 		tc.constraintDecls[name] = decl
 	}
 	tc.moduleFunctions = make(map[*types.ModuleType]map[string]*ast.FunctionDecl)
-	typed := &TypedFile{
+	typed := newTypedFile(file)
+	tc.pass1(file, typed)
+	tc.pass2(file, typed)
+	return typed, tc.diags
+}
+
+func newTypedFile(file *ast.File) *TypedFile {
+	return &TypedFile{
 		File:               file,
 		Types:              make(map[ast.Node]types.Type),
 		FunctionReferences: make(map[ast.Expr]*ast.FunctionDecl),
@@ -125,9 +133,6 @@ func (tc *TypeChecker) Check(file *ast.File) (*TypedFile, []diagnostic.Diagnosti
 		UnresolvedCalls:    make(map[*ast.CallExpr]bool),
 		LocalNames:         make(map[string]bool),
 	}
-	tc.pass1(file, typed)
-	tc.pass2(file, typed)
-	return typed, tc.diags
 }
 
 // pass1: register all top-level declarations (handles forward references).
@@ -420,7 +425,12 @@ func (tc *TypeChecker) pass2(file *ast.File, typed *TypedFile) {
 		}
 	}
 	for _, decl := range file.Declarations {
-		if d, ok := decl.(*ast.FunctionDecl); ok {
+		switch d := decl.(type) {
+		case *ast.TypeDecl:
+			for _, field := range d.Fields {
+				tc.inspectEnumDefault(field.Default, tc.globals, typed, nil)
+			}
+		case *ast.FunctionDecl:
 			tc.checkFunction(d, typed)
 		}
 	}
@@ -460,6 +470,7 @@ func (tc *TypeChecker) checkFunction(d *ast.FunctionDecl, typed *TypedFile) {
 	for i := range d.Params {
 		p := &d.Params[i]
 		if p.Default != nil && !literalDefault(p.Default) {
+			tc.inspectEnumDefault(p.Default, env, typed, typeParamEnv)
 			tc.markEffectGap(p.Default.Pos(), "parameter default was not analyzed")
 		}
 		paramType := tc.resolveTypeExpr(p.Type, typeParamEnv, true)
@@ -614,6 +625,10 @@ func contextualizeLiteral(typed *TypedFile, expr ast.Expr, actual, expected type
 }
 
 func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type) types.Type {
+	return tc.checkExprInContext(expr, env, typed, typeParamEnv, false)
+}
+
+func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type, allowEnumNamespace bool) types.Type {
 	var result types.Type
 	switch e := expr.(type) {
 	case *ast.IntLiteral:
@@ -647,8 +662,8 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 	case *ast.CallExpr:
 		result = tc.checkCallExpr(e, env, typed, typeParamEnv)
 	case *ast.MemberExpr:
-		objType := tc.checkExpr(e.Object, env, typed, typeParamEnv)
-		if enum := enumNamespace(e.Object, env, typed); enum != nil {
+		objType := tc.checkExprInContext(e.Object, env, typed, typeParamEnv, true)
+		if enum := enumNamespace(e.Object, objType, env, typed); enum != nil {
 			result = tc.checkEnumVariant(e, enum, typed)
 			break
 		}
@@ -773,6 +788,12 @@ func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, type
 	default:
 		tc.markEffectGap(expr.Pos(), "unsupported expression")
 		result = types.Unknown
+	}
+	if !allowEnumNamespace {
+		if enum := enumNamespace(expr, result, env, typed); enum != nil {
+			tc.errorf(expr.Pos(), "enum type %s is not a value", enum.TypeName())
+			result = types.Unknown
+		}
 	}
 	if result != nil {
 		typed.Types[expr] = result

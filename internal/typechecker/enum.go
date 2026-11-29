@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"gosplash.dev/splash/internal/ast"
+	"gosplash.dev/splash/internal/effects"
 	"gosplash.dev/splash/internal/types"
 )
 
@@ -11,6 +12,29 @@ import (
 type EnumVariantRef struct {
 	Declaration *ast.EnumDecl
 	Index       int
+}
+
+func (typed *TypedFile) noteUnitEnumExpr(expr ast.Expr) {
+	if typed.FirstUnitEnumExpr == nil || expr.Pos().Offset < typed.FirstUnitEnumExpr.Pos().Offset {
+		typed.FirstUnitEnumExpr = expr
+	}
+}
+
+// Defaults have no executable semantics in the current backends. Inspect them
+// for checked enum constructs without changing their effect coverage or
+// treating any default expression as part of an executable function.
+func (tc *TypeChecker) inspectEnumDefault(expr ast.Expr, env *Env, typed *TypedFile, typeParams map[string]types.Type) {
+	if expr == nil || literalDefault(expr) {
+		return
+	}
+	inspection := *tc
+	inspection.diags = nil
+	inspection.currentFacts = &effects.FunctionFacts{}
+	capture := newTypedFile(typed.File)
+	inspection.checkExpr(expr, env, capture, typeParams)
+	if capture.FirstUnitEnumExpr != nil {
+		typed.noteUnitEnumExpr(capture.FirstUnitEnumExpr)
+	}
 }
 
 // The transitional Go representation accepts nil as an interface value.
@@ -22,8 +46,8 @@ func acceptsGoNilEnum(expr ast.Expr, expected types.Type) bool {
 }
 
 // enumNamespace distinguishes a type reference from a value of that type.
-func enumNamespace(expr ast.Expr, env *Env, typed *TypedFile) *types.EnumType {
-	enum, ok := typed.Types[expr].(*types.EnumType)
+func enumNamespace(expr ast.Expr, typ types.Type, env *Env, typed *TypedFile) *types.EnumType {
+	enum, ok := typ.(*types.EnumType)
 	if !ok {
 		return nil
 	}
@@ -60,6 +84,7 @@ func (tc *TypeChecker) checkEnumVariant(expr *ast.MemberExpr, enum *types.EnumTy
 			typed.EnumVariants = make(map[*ast.MemberExpr]EnumVariantRef)
 		}
 		typed.EnumVariants[expr] = EnumVariantRef{Declaration: enum.Declaration, Index: index}
+		typed.noteUnitEnumExpr(expr)
 		return enum
 	}
 	return types.Unknown
@@ -73,9 +98,6 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 	var seen []bool
 	if unitEnum {
 		seen = make([]bool, len(enum.Declaration.Variants))
-		if enumNamespace(expr.Subject, env, typed) != nil {
-			tc.errorf(expr.Subject.Pos(), "match subject must be an enum value")
-		}
 	} else {
 		tc.markEffectGap(expr.Pos(), "unsupported expression")
 	}
@@ -128,5 +150,6 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		typed.ExhaustiveMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
 	}
 	typed.ExhaustiveMatches[expr] = enum.Declaration
+	typed.noteUnitEnumExpr(expr)
 	return result
 }

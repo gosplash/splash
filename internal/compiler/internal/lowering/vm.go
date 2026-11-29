@@ -812,17 +812,17 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 		op.Op, op.Index = ir.Call, id
 		params = b.functions[id].Params
 		if len(call.Args) != len(params) {
-			listType := func(kind ir.Kind) bool {
+			listOrEnum := func(kind ir.Kind) bool {
 				if payload := b.kinds.composites.OptionalPayload(kind); payload != 0 {
 					kind = payload
 				}
-				return b.kinds.composites.ListElement(kind) != 0
+				return ir.IsEnumKind(kind) || b.kinds.composites.ListElement(kind) != 0
 			}
-			hasListParam := slices.ContainsFunc(params, listType)
-			hasListArg := slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
-				return listType(b.kinds.value(b.module.Types[arg]))
+			hasListOrEnumParam := slices.ContainsFunc(params, listOrEnum)
+			hasListOrEnumArg := slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
+				return listOrEnum(b.kinds.value(b.module.Types[arg]))
 			})
-			if hasListParam || hasListArg {
+			if hasListOrEnumParam || hasListOrEnumArg {
 				return -1, unsupported(call.Pos(), "VM call argument count must match the checked signature")
 			}
 		}

@@ -22,7 +22,6 @@ type Options struct {
 	// FunctionKey and FunctionReferences are produced by analyzed compilation.
 	FunctionKey        func(*ast.FunctionDecl) string
 	FunctionReferences map[ast.Expr]*ast.FunctionDecl
-	EnumVariants       map[*ast.MemberExpr]bool
 	PrintlnCalls       map[*ast.CallExpr]bool
 	LocalNames         map[string]bool
 	Entry              *ast.File
@@ -30,7 +29,7 @@ type Options struct {
 
 // Backend emits source text for the existing Go build path.
 type Backend interface {
-	Emit(f *ast.File, opts Options) (string, error)
+	Emit(f *ast.File, opts Options) string
 }
 
 // NewGoBackend returns the default Go source backend.
@@ -38,21 +37,16 @@ func NewGoBackend() Backend { return &goBackend{} }
 
 type goBackend struct{}
 
-func (b *goBackend) Emit(f *ast.File, opts Options) (string, error) {
+func (b *goBackend) Emit(f *ast.File, opts Options) string {
 	e := New()
 	e.SetApprovalCallers(opts.ApprovalCallers)
 	e.declarationKey = opts.FunctionKey
 	e.functionReferences = opts.FunctionReferences
-	e.enumVariants = opts.EnumVariants
 	e.printlnCalls = opts.PrintlnCalls
 	if opts.FunctionKey != nil {
 		e.prepareFunctionNames(f, opts.Entry, opts.LocalNames)
 	}
-	source := e.EmitFile(f)
-	if e.unsupported != nil {
-		return "", e.unsupported
-	}
-	return source, nil
+	return e.EmitFile(f)
 }
 
 // Emitter accumulates Go source for a single Splash file.
@@ -67,10 +61,8 @@ type Emitter struct {
 	declarationKey     func(*ast.FunctionDecl) string
 	functionNames      map[*ast.FunctionDecl]string
 	functionReferences map[ast.Expr]*ast.FunctionDecl
-	enumVariants       map[*ast.MemberExpr]bool
 	printlnCalls       map[*ast.CallExpr]bool
 	mainFunction       *ast.FunctionDecl
-	unsupported        error
 
 	// Phase 4b: approval cascade
 	approveFns     map[string]bool              // approval-gated function names (built in EmitFile pre-pass)

@@ -34,6 +34,7 @@ fn cents(order: Order) -> Int {
 }
 fn main() {
     println(match Local.Ready { Local.Paused => fault(), Local.Ready => 13 })
+    println(match Local.Paused { Local.Paused => 7, Local.Ready => fault() })
     let shipment = Order { cents: 21, state: stock.Status.Packed }
     println(cents(shipment))
 }
@@ -41,7 +42,7 @@ fn main() {
 	command := exec.Command(buildSplashCLI(t), "run", entry, "--backend", "vm", "--max-aggregate-slots", "3")
 	command.Env = append(os.Environ(), "PATH="+t.TempDir())
 	output, err := command.CombinedOutput()
-	if want := "13\nsubject\n21\n"; err != nil || string(output) != want {
+	if want := "13\n7\nsubject\n21\n"; err != nil || string(output) != want {
 		t.Fatalf("VM returned %q, %v, want %q", output, err, want)
 	}
 }
@@ -121,12 +122,18 @@ func TestUnitEnumMatchRejectsInvalidArms(t *testing.T) {
 		{"payload constructor", "state", "Status.Other(1) => 1, State.Held => 2", `enum variant "Other" has a payload`},
 		{"dynamic pattern", "state", "state => 1, State.Held => 2", "match pattern must name a unit enum variant"},
 		{"incompatible result", "state", "State.Ready => 1, State.Held => true", "as match arm result of type Int"},
-		{"type as subject", "State", "State.Ready => 1, State.Held => 2", "match subject must be an enum value"},
+		{"type as subject", "State", "State.Ready => 1, State.Held => 2", "enum type State is not a value"},
+		{"type as arm", "state", "State.Ready => State, State.Held => state", "enum type State is not a value"},
+		{"empty constructor match", "State.Ready", "", "nonexhaustive match, missing State.Ready"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			result := "Int"
+			if test.name == "type as arm" {
+				result = "State"
+			}
 			entry := writeSplashFile(t, dir, "main.splash", "module app\nuse other as alternate\n"+
 				"enum State { Ready Held }\nenum Status { Other(Int) }\n"+
-				"fn value(state: State) -> Int { return match "+test.subject+" { "+test.arms+" } }\nfn main() {}\n")
+				"fn value(state: State) -> "+result+" { return match "+test.subject+" { "+test.arms+" } }\nfn main() {}\n")
 			out, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
 			if err == nil || out != "" || !strings.Contains(diag, test.diagnostic) {
 				t.Fatalf("check returned %v, stdout %q and stderr %q, want %q", err, out, diag, test.diagnostic)
@@ -187,5 +194,66 @@ fn main() {
 	var admission *compiler.VMAdmissionError
 	if !errors.As(err, &admission) || output.Len() != 0 {
 		t.Fatalf("VM returned %q, %v, want admission rejection before output", output.String(), err)
+	}
+}
+
+func TestVMUnitEnumCallArityFailsAdmission(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\nfn consume(value: State) {}\nfn main() { println(42) consume() }\n")
+	program, err := analyzeProgram(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	err = requireVerified(t, program).RunVM(&output, vm.Limits{Instructions: 500, Frames: 4})
+	var admission *compiler.VMAdmissionError
+	if !errors.As(err, &admission) || output.Len() != 0 || !strings.Contains(admission.Detail, "call argument count must match") {
+		t.Fatalf("VM returned %q, %v, want enum call arity admission failure before output", output.String(), err)
+	}
+}
+
+func TestVMUnitEnumMatchPreservesEmptyRecordArgument(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\ntype Empty {}\nfn inspect(input: Empty) -> State { return State.Ready }\nfn main() { println(match inspect(Empty{}) { State.Ready => 42 }) }\n")
+	program, err := analyzeProgram(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	err = requireVerified(t, program).RunVM(&output, vm.Limits{Instructions: 500, Frames: 4})
+	if err != nil || output.String() != "42\n" {
+		t.Fatalf("VM returned %q, %v, want 42", output.String(), err)
+	}
+}
+
+func TestGoArtifactPreservesDormantLegacyMatch(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nfn dormant() { match 0 { 0 => 1 } }\nfn main() { println(42) }\n")
+	program, err := analyzeProgram(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output := runVM003GeneratedGo(t, requireVerified(t, program)); output != "42\n" {
+		t.Fatalf("native Go returned %q, want 42", output)
+	}
+}
+
+func TestGoArtifactRejectsCheckedEnumFormsInDefaults(t *testing.T) {
+	for _, test := range []struct{ name, declaration, diagnostic string }{
+		{"record field", "type Order { state: Int = match State.Ready { State.Ready => 1 } }", "match expressions"},
+		{"parameter", "fn process(state: State = State.Ready) {}", "unit enum constructors"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\n"+test.declaration+"\nfn main() {}\n")
+			out, err := captureStdout(t, func() error { return runEmit(entry) })
+			if err == nil || out != "" || !strings.Contains(err.Error(), "Go backend does not support "+test.diagnostic) {
+				t.Fatalf("Go emit returned %q, %v, want unsupported %s in the captured default", out, err, test.diagnostic)
+			}
+		})
+	}
+}
+
+func TestUnitEnumRejectsDuplicateVariantDeclaration(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready Ready }\nfn main() {}\n")
+	_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+	if err == nil || !strings.Contains(diag, `duplicate enum variant "Ready" in State`) {
+		t.Fatalf("check returned %v and %q, want duplicate variant declaration", err, diag)
 	}
 }

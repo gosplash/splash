@@ -919,7 +919,11 @@ func (p *Parser) parseExprOrAssignStmt() ast.Stmt {
 
 // parseExpr implements Pratt (top-down operator precedence) parsing.
 func (p *Parser) parseExpr(minPrec precedence) ast.Expr {
-	left := p.parsePrefix()
+	return p.parseExprInContext(minPrec, false)
+}
+
+func (p *Parser) parseExprInContext(minPrec precedence, matchSubject bool) ast.Expr {
+	left := p.parsePrefix(matchSubject)
 
 	for {
 		cur := p.current()
@@ -936,11 +940,11 @@ func (p *Parser) parseExpr(minPrec precedence) ast.Expr {
 		case token.LBRACKET:
 			left = p.parseIndexExpr(left)
 		case token.NULL_COAL:
-			left = p.parseNullCoalesceExpr(left)
+			left = p.parseNullCoalesceExpr(left, matchSubject)
 		case token.ASSIGN:
 			// assignment handled at statement level; treat as right-assoc binary
 			p.advance()
-			right := p.parseExpr(prec - 1)
+			right := p.parseExprInContext(prec-1, matchSubject)
 			left = &ast.BinaryExpr{Left: left, Op: cur.Kind, Right: right, Position: cur.Pos}
 		case token.LT:
 			if p.isGenericCallAhead() {
@@ -959,13 +963,13 @@ func (p *Parser) parseExpr(minPrec precedence) ast.Expr {
 			} else {
 				// Comparison: left < right
 				p.advance()
-				right := p.parseExpr(prec)
+				right := p.parseExprInContext(prec, matchSubject)
 				left = &ast.BinaryExpr{Left: left, Op: cur.Kind, Right: right, Position: cur.Pos}
 			}
 		default:
 			p.advance()
 			// The Pratt loop already stops at equal precedence.
-			right := p.parseExpr(prec)
+			right := p.parseExprInContext(prec, matchSubject)
 			left = &ast.BinaryExpr{Left: left, Op: cur.Kind, Right: right, Position: cur.Pos}
 		}
 	}
@@ -974,7 +978,7 @@ func (p *Parser) parseExpr(minPrec precedence) ast.Expr {
 }
 
 // parsePrefix parses a prefix expression (literal, ident, unary op, grouped).
-func (p *Parser) parsePrefix() ast.Expr {
+func (p *Parser) parsePrefix(matchSubject bool) ast.Expr {
 	cur := p.current()
 	switch cur.Kind {
 	case token.INT:
@@ -1013,7 +1017,7 @@ func (p *Parser) parsePrefix() ast.Expr {
 
 	case token.IDENT, token.TOOL, token.APPROVE, token.AGENT:
 		// Struct literal: TypeName { field: expr, ... }
-		if p.isStructLiteralAhead() {
+		if p.isStructLiteralAhead(matchSubject) {
 			return p.parseStructLiteral()
 		}
 		p.advance()
@@ -1028,7 +1032,7 @@ func (p *Parser) parsePrefix() ast.Expr {
 			p.advance()
 			return &ast.IntLiteral{Value: -1 << 63, Position: cur.Pos}
 		}
-		operand := p.parseExpr(precUnary)
+		operand := p.parseExprInContext(precUnary, matchSubject)
 		return &ast.UnaryExpr{Op: cur.Kind, Operand: operand, Position: cur.Pos}
 
 	case token.LPAREN:
@@ -1129,10 +1133,10 @@ func (p *Parser) parseIndexExpr(obj ast.Expr) ast.Expr {
 	return &ast.IndexExpr{Object: obj, Index: idx, Position: pos}
 }
 
-func (p *Parser) parseNullCoalesceExpr(left ast.Expr) ast.Expr {
+func (p *Parser) parseNullCoalesceExpr(left ast.Expr, matchSubject bool) ast.Expr {
 	pos := p.current().Pos
 	p.advance() // consume ??
-	right := p.parseExpr(precAdd - 1)
+	right := p.parseExprInContext(precAdd-1, matchSubject)
 	return &ast.NullCoalesceExpr{Left: left, Right: right, Position: pos}
 }
 
@@ -1165,7 +1169,7 @@ func (p *Parser) parseQualifiedIdent() string {
 	return name
 }
 
-func (p *Parser) isStructLiteralAhead() bool {
+func (p *Parser) isStructLiteralAhead(matchSubject bool) bool {
 	name := p.pos
 	if p.peek().Kind == token.DOT && name+2 < len(p.tokens) && isNameKind(p.tokens[name+2].Kind) {
 		name += 2
@@ -1177,6 +1181,16 @@ func (p *Parser) isStructLiteralAhead() bool {
 	// A nonempty record literal starts with a field and colon. Match arms
 	// can follow a qualified constructor without being part of it.
 	first := p.tokens[brace+1].Kind
+	if first == token.RBRACE && matchSubject {
+		// An empty record subject has a separate arm block, possibly
+		// after a postfix or operator continues the subject expression.
+		if brace+2 >= len(p.tokens) {
+			return false
+		}
+		following := p.tokens[brace+2].Kind
+		_, continues := tokenPrecedence[following]
+		return following == token.LBRACE || continues
+	}
 	return first == token.RBRACE ||
 		isNameKind(first) && brace+2 < len(p.tokens) && p.tokens[brace+2].Kind == token.COLON
 }
@@ -1206,7 +1220,7 @@ func (p *Parser) parseListLiteral() *ast.ListLiteral {
 func (p *Parser) parseMatchExpr() *ast.MatchExpr {
 	pos := p.current().Pos
 	p.eat(token.MATCH)
-	subject := p.parseExpr(precLowest)
+	subject := p.parseExprInContext(precLowest, true)
 	p.eat(token.LBRACE)
 	var arms []ast.MatchArm
 	for !p.check(token.RBRACE) && !p.check(token.EOF) {
