@@ -822,7 +822,7 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 			hasListOrEnumArg := slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
 				return listOrEnum(b.kinds.value(b.module.Types[arg]))
 			})
-			if hasListOrEnumParam || hasListOrEnumArg {
+			if ir.IsEnumKind(op.Type) || hasListOrEnumParam || hasListOrEnumArg {
 				return -1, unsupported(call.Pos(), "VM call argument count must match the checked signature")
 			}
 		}

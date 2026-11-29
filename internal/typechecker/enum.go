@@ -14,15 +14,9 @@ type EnumVariantRef struct {
 	Index       int
 }
 
-func (typed *TypedFile) noteUnitEnumExpr(expr ast.Expr) {
-	if typed.FirstUnitEnumExpr == nil || expr.Pos().Offset < typed.FirstUnitEnumExpr.Pos().Offset {
-		typed.FirstUnitEnumExpr = expr
-	}
-}
-
-// Defaults have no executable semantics in the current backends. Inspect them
-// for checked enum constructs without changing their effect coverage or
-// treating any default expression as part of an executable function.
+// Inspect detached defaults for newly defined match semantics. Keep their
+// ordinary enum references, diagnostics and effects outside the executable
+// capture. Go historically ignored those defaults.
 func (tc *TypeChecker) inspectEnumDefault(expr ast.Expr, env *Env, typed *TypedFile, typeParams map[string]types.Type) {
 	if expr == nil || literalDefault(expr) {
 		return
@@ -32,8 +26,10 @@ func (tc *TypeChecker) inspectEnumDefault(expr ast.Expr, env *Env, typed *TypedF
 	inspection.currentFacts = &effects.FunctionFacts{}
 	capture := newTypedFile(typed.File)
 	inspection.checkExpr(expr, env, capture, typeParams)
-	if capture.FirstUnitEnumExpr != nil {
-		typed.noteUnitEnumExpr(capture.FirstUnitEnumExpr)
+	for match := range capture.ExhaustiveMatches {
+		if typed.FirstDefaultUnitMatch == nil || match.Pos().Offset < typed.FirstDefaultUnitMatch.Pos().Offset {
+			typed.FirstDefaultUnitMatch = match
+		}
 	}
 }
 
@@ -57,7 +53,7 @@ func enumNamespace(expr ast.Expr, typ types.Type, env *Env, typed *TypedFile) *t
 			return enum
 		}
 	case *ast.MemberExpr:
-		if id, ok := ref.Object.(*ast.Ident); ok && !ref.Optional {
+		if id, ok := ref.Object.(*ast.Ident); ok {
 			if _, module := typed.Types[id].(*types.ModuleType); module {
 				if b, ok := env.lookup(id.Name); ok && b.local == (LocalBinding{}) {
 					return enum
@@ -84,23 +80,32 @@ func (tc *TypeChecker) checkEnumVariant(expr *ast.MemberExpr, enum *types.EnumTy
 			typed.EnumVariants = make(map[*ast.MemberExpr]EnumVariantRef)
 		}
 		typed.EnumVariants[expr] = EnumVariantRef{Declaration: enum.Declaration, Index: index}
-		typed.noteUnitEnumExpr(expr)
 		return enum
 	}
-	return types.Unknown
+	// Keep the owning type on the invalid expression so a match can
+	// report the bad constructor without treating it as a legacy subject.
+	return enum
 }
 
 func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFile, typeParams map[string]types.Type) types.Type {
-	subject := tc.checkExpr(expr.Subject, env, typed, typeParams)
+	facts, diagnostics := *tc.currentFacts, len(tc.diags)
+	subject := tc.checkExprInContext(expr.Subject, env, typed, typeParams, true)
 	enum, isEnum := subject.(*types.EnumType)
 	unitEnum := isEnum && len(enum.Declaration.Variants) != 0 &&
 		!slices.ContainsFunc(enum.Declaration.Variants, func(variant ast.EnumVariant) bool { return variant.Payload != nil })
-	var seen []bool
-	if unitEnum {
-		seen = make([]bool, len(enum.Declaration.Variants))
-	} else {
+	if !unitEnum {
+		// The subject probe establishes which match form is supported.
+		// Legacy patterns can introduce bindings, so their arms and
+		// execution remain incomplete for source policy verification.
+		*tc.currentFacts = facts
+		tc.diags = tc.diags[:diagnostics]
 		tc.markEffectGap(expr.Pos(), "unsupported expression")
+		return types.Unknown
 	}
+	if enumNamespace(expr.Subject, subject, env, typed) != nil {
+		tc.errorf(expr.Subject.Pos(), "enum type %s is not a value", enum.TypeName())
+	}
+	seen := make([]bool, len(enum.Declaration.Variants))
 	var result types.Type
 	// Every arm contributes evidence to source verification, regardless of
 	// whether its body can execute in a particular invocation.
@@ -109,9 +114,6 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 			tc.checkExpr(arm.Pattern, env, typed, typeParams)
 		}
 		body := tc.checkExpr(arm.Body, env, typed, typeParams)
-		if !unitEnum {
-			continue
-		}
 		member, _ := arm.Pattern.(*ast.MemberExpr)
 		variant, resolved := typed.EnumVariants[member]
 		switch {
@@ -134,9 +136,6 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 			tc.typeMismatch(arm.Body.Pos(), result, body, "cannot use %s as match arm result of type %s")
 		}
 	}
-	if !unitEnum {
-		return types.Unknown
-	}
 	for index, covered := range seen {
 		if !covered {
 			tc.errorf(expr.Pos(), "nonexhaustive match, missing %s.%s", enum.TypeName(), enum.Declaration.Variants[index].Name)
@@ -150,6 +149,5 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		typed.ExhaustiveMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
 	}
 	typed.ExhaustiveMatches[expr] = enum.Declaration
-	typed.noteUnitEnumExpr(expr)
 	return result
 }

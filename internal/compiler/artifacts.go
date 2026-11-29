@@ -40,23 +40,33 @@ func (v *VerifiedProgram) emitGo(executable bool) (string, error) {
 		return "", ErrUnverifiedProgram
 	}
 	p := v.verified
+	var unitEnumForms map[ast.Expr]bool
 	for _, module := range p.modules {
-		if expr := module.FirstUnitEnumExpr; expr != nil {
-			form := "unit enum constructors"
-			if _, match := expr.(*ast.MatchExpr); match {
-				form = "match expressions"
-			}
-			return "", fmt.Errorf("%s: SPLASH_GO_UNSUPPORTED_SOURCE: Go backend does not support %s", expr.Pos(), form)
+		if match := module.FirstDefaultUnitMatch; match != nil {
+			return "", codegen.UnsupportedUnitEnum(match)
+		}
+		if unitEnumForms == nil && (len(module.EnumVariants) != 0 || len(module.ExhaustiveMatches) != 0) {
+			unitEnumForms = make(map[ast.Expr]bool)
+		}
+		for expr := range module.EnumVariants {
+			unitEnumForms[expr] = true
+		}
+		for expr := range module.ExhaustiveMatches {
+			unitEnumForms[expr] = true
 		}
 	}
-	source := codegen.NewGoBackend().Emit(p.merged, codegen.Options{
+	source, err := codegen.NewGoBackend().Emit(p.merged, codegen.Options{
 		ApprovalCallers:    p.graph.Callers(p.graph.ApprovalFunctions()),
 		FunctionKey:        p.graph.FunctionKey,
 		FunctionReferences: p.functionReferences,
+		UnitEnumForms:      unitEnumForms,
 		PrintlnCalls:       p.printlnCalls,
 		LocalNames:         p.localNames,
 		Entry:              p.modules[len(p.modules)-1].File,
 	})
+	if err != nil {
+		return "", err
+	}
 	if module := p.merged.Module; executable && module != nil && module.Name != "main" {
 		source = strings.Replace(source, "package "+module.Name+"\n", "package main\n", 1)
 	}

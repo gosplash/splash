@@ -21,16 +21,16 @@ type TypedFile struct {
 	Types map[ast.Node]types.Type
 	// GenericSignatures retains declaration-scope types with named parameters.
 	// Call checking uses Types, where uninstantiated parameters are Unknown.
-	GenericSignatures  map[*ast.FunctionDecl]*types.FunctionType
-	FunctionReferences map[ast.Expr]*ast.FunctionDecl
-	EnumVariants       map[*ast.MemberExpr]EnumVariantRef
-	ExhaustiveMatches  map[*ast.MatchExpr]*ast.EnumDecl
-	FirstUnitEnumExpr  ast.Expr
-	LocalReferences    map[*ast.Ident]LocalBinding
-	PrintlnCalls       map[*ast.CallExpr]bool
-	UnresolvedCalls    map[*ast.CallExpr]bool
-	LocalNames         map[string]bool
-	EffectFacts        []effects.FunctionFacts
+	GenericSignatures     map[*ast.FunctionDecl]*types.FunctionType
+	FunctionReferences    map[ast.Expr]*ast.FunctionDecl
+	EnumVariants          map[*ast.MemberExpr]EnumVariantRef
+	ExhaustiveMatches     map[*ast.MatchExpr]*ast.EnumDecl
+	FirstDefaultUnitMatch *ast.MatchExpr
+	LocalReferences       map[*ast.Ident]LocalBinding
+	PrintlnCalls          map[*ast.CallExpr]bool
+	UnresolvedCalls       map[*ast.CallExpr]bool
+	LocalNames            map[string]bool
+	EffectFacts           []effects.FunctionFacts
 }
 
 // moduleState is shared across the entire import chain (main file + all transitive imports).
@@ -380,6 +380,9 @@ func (tc *TypeChecker) buildFunctionType(d *ast.FunctionDecl, retainTypeNames bo
 func (tc *TypeChecker) resolveMemberType(objType types.Type, member string, optional bool, pos token.Position) types.Type {
 	if mod, ok := objType.(*types.ModuleType); ok {
 		if exported, found := mod.Exports[member]; found {
+			if _, enum := exported.(*types.EnumType); optional && enum {
+				tc.errorf(pos, "enum type selection requires a static module member")
+			}
 			return exported
 		}
 		tc.errorf(pos, "module %s has no exported member %q", mod.Name, member)
@@ -828,6 +831,12 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 	argTypes := make([]types.Type, len(e.Args))
 	for i, arg := range e.Args {
 		argTypes[i] = tc.checkExpr(arg, env, typed, typeParamEnv)
+	}
+	if member, ok := e.Callee.(*ast.MemberExpr); ok {
+		if _, variant := typed.EnumVariants[member]; variant {
+			tc.errorf(e.Pos(), "unit enum variant %q is a value and cannot be called", member.Member)
+			return calleeType
+		}
 	}
 
 	var println bool

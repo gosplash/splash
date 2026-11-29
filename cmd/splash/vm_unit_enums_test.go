@@ -198,16 +198,24 @@ fn main() {
 }
 
 func TestVMUnitEnumCallArityFailsAdmission(t *testing.T) {
-	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\nfn consume(value: State) {}\nfn main() { println(42) consume() }\n")
-	program, err := analyzeProgram(entry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var output bytes.Buffer
-	err = requireVerified(t, program).RunVM(&output, vm.Limits{Instructions: 500, Frames: 4})
-	var admission *compiler.VMAdmissionError
-	if !errors.As(err, &admission) || output.Len() != 0 || !strings.Contains(admission.Detail, "call argument count must match") {
-		t.Fatalf("VM returned %q, %v, want enum call arity admission failure before output", output.String(), err)
+	for _, test := range []struct{ declaration, call string }{
+		{"fn consume(value: State) {}", "consume()"},
+		{"fn make() -> State { return State.Ready }", "make(1)"},
+		{"fn make(value: Int) -> State { return State.Ready }", "make()"},
+	} {
+		t.Run(test.call, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\n"+test.declaration+"\nfn main() { println(42) "+test.call+" }\n")
+			program, err := analyzeProgram(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			err = requireVerified(t, program).RunVM(&output, vm.Limits{Instructions: 500, Frames: 4})
+			var admission *compiler.VMAdmissionError
+			if !errors.As(err, &admission) || output.Len() != 0 || !strings.Contains(admission.Detail, "call argument count must match") {
+				t.Fatalf("VM returned %q, %v, want enum call arity admission failure before output", output.String(), err)
+			}
+		})
 	}
 }
 
@@ -225,20 +233,35 @@ func TestVMUnitEnumMatchPreservesEmptyRecordArgument(t *testing.T) {
 }
 
 func TestGoArtifactPreservesDormantLegacyMatch(t *testing.T) {
-	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nfn dormant() { match 0 { 0 => 1 } }\nfn main() { println(42) }\n")
-	program, err := analyzeProgram(entry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if output := runVM003GeneratedGo(t, requireVerified(t, program)); output != "42\n" {
-		t.Fatalf("native Go returned %q, want 42", output)
+	for _, test := range []struct{ name, declaration string }{
+		{"literal pattern", "fn dormant() { match 0 { 0 => 1 } }"},
+		{"scalar binding", "fn dormant() { match 0 { n => n } }"},
+		{"payload binding", "enum Shape { Circle(Int) }\nfn dormant(s: Shape) { match s { Shape.Circle(radius) => radius } }"},
+		{"opaque subject", "fn dormant() { match unknownSubject { n => n } }"},
+		{"omitted enum expression", "enum State { Ready }\nfn zero(state: State) -> Int { return 0 }\nfn dormant() { match zero(State.Ready) { 0 => 1 } }"},
+		{"empty record operands", "type Empty {}\nfn dormant() { match Empty{} == Empty{} { true => 1 } }"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\n"+test.declaration+"\nfn main() { println(42) }\n")
+			program, err := analyzeProgram(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if output := runVM003GeneratedGo(t, requireVerified(t, program)); output != "42\n" {
+				t.Fatalf("native Go returned %q, want 42", output)
+			}
+			facts, err := captureStdout(t, func() error { return runEffects(entry) })
+			if err != nil || !strings.Contains(facts, "unsupported expression") {
+				t.Fatalf("effects returned %q, %v, want incomplete legacy match coverage", facts, err)
+			}
+		})
 	}
 }
 
 func TestGoArtifactRejectsCheckedEnumFormsInDefaults(t *testing.T) {
 	for _, test := range []struct{ name, declaration, diagnostic string }{
 		{"record field", "type Order { state: Int = match State.Ready { State.Ready => 1 } }", "match expressions"},
-		{"parameter", "fn process(state: State = State.Ready) {}", "unit enum constructors"},
+		{"parameter", "fn process(state: State = match State.Ready { State.Ready => State.Ready }) {}", "match expressions"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\n"+test.declaration+"\nfn main() {}\n")
@@ -255,5 +278,86 @@ func TestUnitEnumRejectsDuplicateVariantDeclaration(t *testing.T) {
 	_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
 	if err == nil || !strings.Contains(diag, `duplicate enum variant "Ready" in State`) {
 		t.Fatalf("check returned %v and %q, want duplicate variant declaration", err, diag)
+	}
+}
+
+func TestUnitEnumRejectsOptionalModuleQualification(t *testing.T) {
+	dir := t.TempDir()
+	writeSplashFile(t, dir, "inventory.splash", "module inventory\nenum State { Ready }\n")
+	for _, subject := range []string{"stock?.State", "stock?.State.Ready"} {
+		t.Run(subject, func(t *testing.T) {
+			entry := writeSplashFile(t, dir, "main.splash", "module app\nuse inventory as stock\nfn main() { println(match "+subject+" { stock.State.Ready => 42 }) }\n")
+			_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+			if err == nil || !strings.Contains(diag, "enum type selection requires a static module member") {
+				t.Fatalf("check returned %v and %q, want optional namespace diagnostic", err, diag)
+			}
+		})
+	}
+}
+
+func TestUnitEnumRejectsCallingVariant(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\nfn main() { println(State.Ready(1)) }\n")
+	_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+	if err == nil || !strings.Contains(diag, `unit enum variant "Ready" is a value and cannot be called`) {
+		t.Fatalf("check returned %v and %q, want invalid unit variant call", err, diag)
+	}
+}
+
+func TestUnitEnumQualifierCanBeShadowedByRecord(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\ntype Row { Ready: Int }\nfn main() { let State = Row { Ready: 42 } println(State.Ready) }\n")
+	program, err := analyzeProgram(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	err = requireVerified(t, program).RunVM(&output, vm.Limits{Instructions: 500, Frames: 4})
+	if err != nil || output.String() != "42\n" {
+		t.Fatalf("VM returned %q, %v, want shadowed record field", output.String(), err)
+	}
+}
+
+func TestUnitEnumEmptyMatchBeforeArithmeticReportsNonexhaustive(t *testing.T) {
+	for _, test := range []struct {
+		name, expression string
+		diagnostics      int
+	}{
+		{"before arithmetic", "match State.Ready {} + 1", 1},
+		{"nested call", "identity(match State.Ready {} + 1)", 1},
+		{"nested matches", "match State.Ready {} + (match State.Ready {} + 1)", 2},
+		{"following match arm block", "match State.Ready {} + match State.Ready { State.Ready => 1 }", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready }\nfn identity(n: Int) -> Int { return n }\nfn compute() -> Int { return "+test.expression+" }\nfn main() {}\n")
+			_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+			if err == nil || strings.Count(diag, "nonexhaustive match, missing State.Ready") != test.diagnostics {
+				t.Fatalf("check returned %v and %q, want %d nonexhaustive diagnostics", err, diag, test.diagnostics)
+			}
+		})
+	}
+}
+
+func TestGoArtifactPreservesIgnoredUnitEnumDefaults(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", `module app
+enum State { Ready }
+type Order { state: State = State.Ready }
+fn process(state: State = State.Ready) {}
+fn main() {
+    let shipment = Order { state: none }
+    process(shipment.state)
+    process(none)
+    println(42)
+}
+`)
+	program, err := analyzeProgram(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := requireVerified(t, program)
+	if output := runVM003GeneratedGo(t, verified); output != "42\n" {
+		t.Fatalf("native Go returned %q, want 42", output)
+	}
+	facts, err := captureStdout(t, func() error { return runEffects(entry) })
+	if err != nil || !strings.Contains(facts, "parameter default was not analyzed") {
+		t.Fatalf("effects returned %q, %v, want incomplete default coverage", facts, err)
 	}
 }

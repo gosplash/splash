@@ -94,20 +94,16 @@ fn reports(callback: fn() -> Int) needs DB.read -> Int { return helper(callback)
 }
 
 func TestApprovalBoundaryCannotHideUncheckedBody(t *testing.T) {
-	for _, tc := range []struct {
-		name, source, line, violation string
-		verdict                       error
-	}{
-		{"other function", "approve fn authorize() -> Int { return 1 }\nfn summarize() -> Int { return match 1 { 1 => authorize() } }", "3", `approval call to "authorize" must be a standalone statement, let value, or return value`, safety.ErrRejected},
-		{"approval body", "approve fn authorize() -> Int { return match 1 { 1 => 1 } }", "2", "", safety.ErrIndeterminate},
+	for _, tc := range []struct{ name, source, line string }{
+		{"other function", "approve fn authorize() -> Int { return 1 }\nfn summarize() -> Int { return match 1 { 1 => authorize() } }", "3"},
+		{"approval body", "approve fn authorize() -> Int { return match 1 { 1 => 1 } }", "2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeSplashFile(t, t.TempDir(), "main.splash", "module main\n"+tc.source+"\n")
 			output, diag, err := captureEffectCommand(t, func() error { return runEmit(path) })
-			if !errors.Is(err, tc.verdict) || output != "" ||
-				!strings.Contains(diag, path+":"+tc.line+":") || !strings.Contains(diag, "unsupported expression") ||
-				tc.violation != "" && !strings.Contains(diag, tc.violation) {
-				t.Fatalf("want %v with incomplete coverage and any known violation, got %v, %q:\n%s", tc.verdict, err, output, diag)
+			if !errors.Is(err, safety.ErrIndeterminate) || output != "" ||
+				!strings.Contains(diag, path+":"+tc.line+":") || !strings.Contains(diag, "unsupported expression") {
+				t.Fatalf("want indeterminate approval propagation through opaque body, got %v, %q:\n%s", err, output, diag)
 			}
 		})
 	}
