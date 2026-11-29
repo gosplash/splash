@@ -127,6 +127,8 @@ func TestEnumMatchRejectsMalformedQualifiedCallPatterns(t *testing.T) {
 		{"unknown variant without argument", "enum S { A(Int) B }", "match S.B { S.Missing() => 7, S.B => 0 }", `enum S has no variant "Missing"`},
 		{"unknown variant with literal", "enum S { A(Int) B }", "match S.B { S.Missing(1) => 7, _ => 0 }", `enum S has no variant "Missing"`},
 		{"different enum with literal", "enum S { A(Int) B } enum Other { A(Int) }", "match S.B { Other.A(1) => 7, _ => 0 }", "match pattern belongs to a different enum"},
+		{"nested unit variant call", "enum S { A(Int) B }", "match S.B { S.B()() => 7, S.B => 0 }", `unit enum variant "B" is a value and cannot be called`},
+		{"nested payload variant call", "enum S { A(Int) B }", "match S.B { S.A(n)() => 7, S.B => 0 }", "pattern cannot contain nested calls"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\n"+test.declarations+"\n"+
@@ -134,6 +136,41 @@ func TestEnumMatchRejectsMalformedQualifiedCallPatterns(t *testing.T) {
 			out, diagnostics, err := captureEffectCommand(t, func() error { return runCheck(entry) })
 			if err == nil || out != "" || !strings.Contains(diagnostics, test.diagnostic) {
 				t.Fatalf("check returned %v, stdout %q and stderr %q, want %q", err, out, diagnostics, test.diagnostic)
+			}
+		})
+	}
+}
+
+func TestEmptyEnumMatchRejectsUnknownQualifiedPattern(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", `module app
+enum S {}
+fn dormant(s: S) { match s { S.Missing(1) => 7 } }
+fn main() {}
+`)
+	out, diagnostics, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+	if err == nil || out != "" || !strings.Contains(diagnostics, `enum S has no variant "Missing"`) {
+		t.Fatalf("check returned %v, stdout %q and stderr %q, want unknown variant", err, out, diagnostics)
+	}
+}
+
+func TestLegacyEmptyAndNestedPatternsRetainIncompleteCoverage(t *testing.T) {
+	for _, test := range []struct{ name, declarations string }{
+		{"empty enum", "enum S {}\nfn dormant(s: S) { match s { _ => 7 } }"},
+		{"nested non-enum call", "use outside as legacy\nenum S { A(Int) B }\nfn dormant(s: S) { match s { legacy.choose()() => 7 } }"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeSplashFile(t, dir, "outside.splash", "module outside\nfn choose() -> Int { return 1 }\n")
+			entry := writeSplashFile(t, dir, "main.splash", "module app\n"+test.declarations+"\nfn main() { println(42) }\n")
+			effects, err := captureStdout(t, func() error { return runEffects(entry) })
+			if err != nil || !strings.Contains(effects, "unsupported expression") {
+				t.Fatalf("effects returned %q, %v, want incomplete legacy pattern", effects, err)
+			}
+			cmd := exec.Command(buildSplashCLI(t), "run", entry, "--backend", "vm")
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err == nil || stdout.Len() != 0 || !strings.Contains(stderr.String(), "SPLASH_VM_UNSUPPORTED_SOURCE") {
+				t.Fatalf("run returned %v, stdout %q and stderr %q, want unsupported pattern before output", err, &stdout, &stderr)
 			}
 		})
 	}

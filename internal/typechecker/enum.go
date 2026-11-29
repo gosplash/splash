@@ -143,8 +143,18 @@ func (tc *TypeChecker) checkEnumConstructor(call *ast.CallExpr, member *ast.Memb
 func (tc *TypeChecker) checkEnumPattern(expr ast.Expr, enum *types.EnumType, env *Env, typed *TypedFile, typeParams map[string]types.Type) (EnumPattern, bool) {
 	member, _ := expr.(*ast.MemberExpr)
 	call, called := expr.(*ast.CallExpr)
+	nested := false
 	if called {
-		member, _ = call.Callee.(*ast.MemberExpr)
+		callee := call.Callee
+		for {
+			inner, ok := callee.(*ast.CallExpr)
+			if !ok {
+				break
+			}
+			nested = true
+			callee = inner.Callee
+		}
+		member, _ = callee.(*ast.MemberExpr)
 	}
 	if member == nil {
 		if _, binding := expr.(*ast.Ident); binding || enum.Payloads != nil {
@@ -157,7 +167,7 @@ func (tc *TypeChecker) checkEnumPattern(expr ast.Expr, enum *types.EnumType, env
 	tc.checkExprInContext(member, env, typed, typeParams, patternExpr)
 	variant, resolved := typed.EnumVariants[member]
 	if !resolved {
-		return EnumPattern{}, false
+		return EnumPattern{}, nested && enum.Payloads != nil
 	}
 	if variant.Declaration != enum.Declaration {
 		tc.enumErrorf(expr.Pos(), "match pattern belongs to a different enum")
@@ -172,6 +182,10 @@ func (tc *TypeChecker) checkEnumPattern(expr ast.Expr, enum *types.EnumType, env
 	}
 	if variant.Payload == nil {
 		tc.enumErrorf(expr.Pos(), "unit enum variant %q is a value and cannot be called", member.Member)
+		return EnumPattern{}, false
+	}
+	if nested {
+		tc.enumErrorf(expr.Pos(), "enum variant %q pattern cannot contain nested calls", member.Member)
 		return EnumPattern{}, false
 	}
 	if len(call.Args) != 1 || len(call.TypeArgs) != 0 {
@@ -192,10 +206,10 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 	facts, diagnostics := *tc.currentFacts, len(tc.diags)
 	subject := tc.checkExprInContext(expr.Subject, env, typed, typeParams, namespaceExpr)
 	enum, isEnum := subject.(*types.EnumType)
-	if !isEnum || len(enum.Declaration.Variants) == 0 {
+	if !isEnum {
 		return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
 	}
-	legacy := false
+	legacy := len(enum.Declaration.Variants) == 0
 	for index, payload := range enum.Payloads {
 		if payload != nil && !supportsEnumPayload(enum.Declaration.Variants[index].Payload, payload) {
 			legacy = true
