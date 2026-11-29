@@ -87,6 +87,10 @@ VM-003 admits captured user modules, aliases, declared exports, and resolved cal
 
 The first VM-005 value slice extends record fields to nested immutable nominal records. The lowerer assigns every record ID before it lowers field schemas from checked type references, including forward declarations and qualified imports. IR and bytecode validation reject invalid field kinds and cycles of required record fields, even in unused schemas. Construction copies the immediate field values and retains the immutable handles of nested records. Projection returns the selected value, preserving its nominal kind and runtime owner. This slice covers finite record trees and shared subrecords with primitive leaves.
 
+The immutable list slice adds `List<Int>`, `List<Bool>`, `List<String>`, and lists of admitted nominal records in locals, parameters, and results. Elements evaluate once in source order. An empty literal requires a declared list type at a binding, return, or call. Indexing uses zero-based `Int` indices. Negative indices and indices at or above the length produce `SPLASH_RUNTIME_LIST_INDEX_OUT_OF_BOUNDS`. Source admission, IR, and bytecode enforce a maximum of 4,096 elements before runtime construction copies the element values. Immutable handles preserve the owning runtime and exact list kind.
+
+The shared type checker retains existing Go backend inference for nonempty literals, and VM admission checks that every element has the same admitted kind. Nested lists, optional elements, list fields in records, whole-list printing and binary operators, mutation, and source-level length calls remain outside this slice. The IR and bytecode expose a typed length operation for later iteration lowering.
+
 ### Public VM execution
 
 VM-004 exposes the VM-003 subset through `splash run main.splash --backend vm`. An existing Splash binary analyzes the source and imports, applies the current safety checks, lowers to IR and bytecode, validates both representations, and runs `main` in-process. `splash build` continues to build through Go.

@@ -143,7 +143,7 @@ func recordFor(module *typechecker.TypedFile, decl *ast.TypeDecl, records map[*a
 	seen := make(map[string]bool, len(decl.Fields))
 	for _, field := range decl.Fields {
 		kind := annotationKind(module, field.Type, records)
-		fieldKind := ir.IsPrimitiveValue(kind) || kind >= ir.RecordBase
+		fieldKind := ir.IsPrimitiveValue(kind) || kind >= ir.RecordBase && ir.ListElement(kind) == 0
 		if !fieldKind || field.Default != nil || len(field.Annotations) != 0 {
 			return ir.Record{}, unsupported(field.Pos(), "VM requires supported record field types without defaults or annotations")
 		}
@@ -181,8 +181,17 @@ func annotationKind(module *typechecker.TypedFile, expr ast.TypeExpr, records ma
 		payload = optional.Inner
 	}
 	named, ok := payload.(*ast.NamedTypeExpr)
-	if !ok || len(named.TypeArgs) != 0 {
+	if !ok {
 		return 0
+	}
+	if len(named.TypeArgs) != 0 {
+		if named.Name != "List" || len(named.TypeArgs) != 1 {
+			return 0
+		}
+		element, ok := named.TypeArgs[0].(*ast.NamedTypeExpr)
+		if !ok || len(element.TypeArgs) != 0 {
+			return 0
+		}
 	}
 	return valueKind(module.Types[expr], records)
 }
@@ -200,6 +209,12 @@ func valueKind(typ types.Type, records map[*ast.TypeDecl]ir.Kind) ir.Kind {
 	}
 	if optional, ok := typ.(*types.OptionalType); ok {
 		return ir.OptionalKind(valueKind(optional.Inner, nil))
+	}
+	if list, ok := typ.(*types.ListType); ok {
+		switch list.Element.(type) {
+		case *types.PrimitiveType, *types.NamedType:
+			return ir.ListKind(valueKind(list.Element, records))
+		}
 	}
 	if named, ok := typ.(*types.NamedType); ok {
 		return records[named.Declaration]
@@ -340,6 +355,9 @@ func (b *functionBuilder) valueAs(expr ast.Expr, expected ir.Kind) (int, error) 
 		return -1, unsupported(expr.Pos(), "VM requires a resolved value type in the supported subset")
 	}
 	payload := ir.OptionalPayload(expected)
+	if expected != 0 && kind != expected && (ir.ListElement(expected) != 0 || ir.ListElement(kind) != 0) {
+		return -1, unsupported(expr.Pos(), fmt.Sprintf("list value boundary requires %s", expected))
+	}
 	if expected != 0 && kind != expected && (payload == 0 || kind != payload) &&
 		(payload != 0 || ir.OptionalPayload(kind) != 0) {
 		return -1, unsupported(expr.Pos(), fmt.Sprintf("optional value boundary requires %s", expected))
@@ -407,9 +425,13 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		if !ok {
 			return -1, unsupported(e.Pos(), "binary operation is outside the VM subset")
 		}
-		if ir.OptionalPayload(valueKind(b.module.Types[e.Left], b.records)) != 0 ||
-			ir.OptionalPayload(valueKind(b.module.Types[e.Right], b.records)) != 0 {
+		leftKind := valueKind(b.module.Types[e.Left], b.records)
+		rightKind := valueKind(b.module.Types[e.Right], b.records)
+		if ir.OptionalPayload(leftKind) != 0 || ir.OptionalPayload(rightKind) != 0 {
 			return -1, unsupported(e.Pos(), "VM does not support binary operators on optionals other than coalescing")
+		}
+		if ir.ListElement(leftKind) != 0 || ir.ListElement(rightKind) != 0 {
+			return -1, unsupported(e.Pos(), "VM does not support binary operators on lists")
 		}
 		left, err := b.capture(e.Left, 0)
 		if err != nil {
@@ -422,6 +444,24 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		op.Args = []int{b.use(left), right}
 	case *ast.StructLiteral:
 		return b.constructRecord(e, op)
+	case *ast.ListLiteral:
+		return b.constructList(e, op)
+	case *ast.IndexExpr:
+		list, err := b.capture(e.Object, 0)
+		if err != nil {
+			return -1, err
+		}
+		if ir.ListElement(list.kind) != op.Type {
+			return -1, unsupported(e.Pos(), "VM requires a resolved list element type for indexing")
+		}
+		if b.module.Types[e.Index] != types.Int {
+			return -1, unsupported(e.Index.Pos(), "VM list index must be Int")
+		}
+		index, err := b.valueAs(e.Index, ir.Int)
+		if err != nil {
+			return -1, err
+		}
+		op.Op, op.Args = ir.ListAt, []int{b.use(list), index}
 	case *ast.MemberExpr:
 		named, ok := b.module.Types[e.Object].(*types.NamedType)
 		if !ok || b.records[named.Declaration] == 0 {
@@ -564,6 +604,9 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 		if ir.OptionalPayload(value.kind) != 0 {
 			return -1, unsupported(field.Pos, "VM does not support optional record field values")
 		}
+		if ir.ListElement(value.kind) != 0 {
+			return -1, unsupported(field.Pos, "VM does not support list record field values")
+		}
 		values[field.Name] = value
 	}
 	for _, field := range declaration.Fields {
@@ -574,6 +617,29 @@ func (b *functionBuilder) constructRecord(expr *ast.StructLiteral, op ir.Instruc
 		op.Args = append(op.Args, b.use(value))
 	}
 	op.Op = ir.MakeRecord
+	return b.emit(op), nil
+}
+
+func (b *functionBuilder) constructList(expr *ast.ListLiteral, op ir.Instruction) (int, error) {
+	element := ir.ListElement(op.Type)
+	if len(expr.Elements) > ir.MaxListElements {
+		return -1, unsupported(expr.Pos(), fmt.Sprintf("VM lists support at most %d elements", ir.MaxListElements))
+	}
+	values := make([]operand, 0, len(expr.Elements))
+	for _, expr := range expr.Elements {
+		value, err := b.capture(expr, element)
+		if err != nil {
+			return -1, err
+		}
+		if value.kind != element {
+			return -1, unsupported(expr.Pos(), "VM list construction requires the declared element type")
+		}
+		values = append(values, value)
+	}
+	for _, value := range values {
+		op.Args = append(op.Args, b.use(value))
+	}
+	op.Op = ir.MakeList
 	return b.emit(op), nil
 }
 
@@ -595,8 +661,12 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 			return -1, unsupported(call.Pos(), "VM requires builtin println with one argument")
 		}
 		op.Op = ir.Print
-		if ir.OptionalPayload(valueKind(b.module.Types[call.Args[0]], b.records)) != 0 {
+		argumentKind := valueKind(b.module.Types[call.Args[0]], b.records)
+		if ir.OptionalPayload(argumentKind) != 0 {
 			return -1, unsupported(call.Args[0].Pos(), "VM does not support printing optional values")
+		}
+		if ir.ListElement(argumentKind) != 0 {
+			return -1, unsupported(call.Args[0].Pos(), "VM does not support printing list values")
 		}
 	} else {
 		id, ok := b.targets[b.module.FunctionReferences[call.Callee]]
@@ -605,6 +675,17 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 		}
 		op.Op, op.Index = ir.Call, id
 		params = b.functions[id].Params
+		if len(call.Args) != len(params) {
+			hasListParam := slices.ContainsFunc(params, func(kind ir.Kind) bool {
+				return ir.ListElement(kind) != 0
+			})
+			hasListArg := slices.ContainsFunc(call.Args, func(arg ast.Expr) bool {
+				return ir.ListElement(valueKind(b.module.Types[arg], b.records)) != 0
+			})
+			if hasListParam || hasListArg {
+				return -1, unsupported(call.Pos(), "VM call argument count must match the checked signature")
+			}
+		}
 	}
 	args := make([]operand, 0, len(call.Args))
 	for i, arg := range call.Args {
