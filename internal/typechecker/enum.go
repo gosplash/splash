@@ -79,8 +79,18 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 	enum, isEnum := subject.(*types.EnumType)
 	unitEnum := isEnum && len(enum.Declaration.Variants) != 0 &&
 		!slices.ContainsFunc(enum.Declaration.Variants, func(variant ast.EnumVariant) bool { return variant.Payload != nil })
-	if !unitEnum {
-		// The subject probe establishes which match form is supported.
+	if unitEnum && enumNamespace(expr.Subject, subject, env, typed) != nil {
+		tc.enumErrorf(expr.Subject.Pos(), "enum type %s is not a value", enum.TypeName())
+	}
+	if !unitEnum || slices.ContainsFunc(expr.Arms, func(arm ast.MatchArm) bool {
+		name, ok := arm.Pattern.(*ast.Ident)
+		if !ok {
+			return false
+		}
+		_, defined := env.lookup(name.Name)
+		return name.Name == "_" || !defined
+	}) {
+		// The subject and pattern probes establish which match form is supported.
 		// Legacy patterns can introduce bindings, so their arms and
 		// execution remain incomplete for source policy verification.
 		*tc.currentFacts = facts
@@ -98,17 +108,12 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		typed.UnitMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
 	}
 	typed.UnitMatches[expr] = enum.Declaration
-	if enumNamespace(expr.Subject, subject, env, typed) != nil {
-		tc.enumErrorf(expr.Subject.Pos(), "enum type %s is not a value", enum.TypeName())
-	}
 	seen := make([]bool, len(enum.Declaration.Variants))
 	var result types.Type
 	// Every arm contributes evidence to source verification, regardless of
 	// whether its body can execute in a particular invocation.
 	for _, arm := range expr.Arms {
-		if id, ok := arm.Pattern.(*ast.Ident); !ok || id.Name != "_" {
-			tc.checkExpr(arm.Pattern, env, typed, typeParams)
-		}
+		tc.checkExpr(arm.Pattern, env, typed, typeParams)
 		body := tc.checkExpr(arm.Body, env, typed, typeParams)
 		member, _ := arm.Pattern.(*ast.MemberExpr)
 		variant, resolved := typed.EnumVariants[member]
@@ -129,7 +134,7 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		} else if result == nil {
 			result = body
 		} else if !body.IsAssignableTo(result) || !result.IsAssignableTo(body) {
-			tc.typeMismatch(arm.Body.Pos(), result, body, "cannot use %s as match arm result of type %s")
+			tc.enumErrorf(arm.Body.Pos(), "cannot use %s as match arm result of type %s", body.TypeName(), result.TypeName())
 		}
 	}
 	for index, covered := range seen {

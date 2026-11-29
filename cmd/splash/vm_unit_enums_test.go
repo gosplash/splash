@@ -259,6 +259,38 @@ func TestGoArtifactPreservesDormantLegacyMatch(t *testing.T) {
 	}
 }
 
+func TestGoArtifactPreservesDormantUnitEnumBindingMatch(t *testing.T) {
+	for _, pattern := range []string{"_ => 1", "value => value"} {
+		t.Run(pattern, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready Held }\n"+
+				"fn dormant(state: State) { match state { "+pattern+" } }\nfn main() { println(42) }\n")
+			program, err := analyzeProgram(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			verified := requireVerified(t, program)
+			if output := runVM003GeneratedGo(t, verified); output != "42\n" {
+				t.Fatalf("Go returned %q, want 42", output)
+			}
+			var output bytes.Buffer
+			err = verified.RunVM(&output, vm.Limits{Instructions: 500, Frames: 4})
+			var admission *compiler.VMAdmissionError
+			if !errors.As(err, &admission) || output.Len() != 0 {
+				t.Fatalf("VM returned %q, %v, want admission rejection before output", output.String(), err)
+			}
+		})
+	}
+}
+
+func TestLegacyUnitEnumBindingMatchRemainsIncompleteInPolicyScope(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nenum State { Ready Held }\n"+
+		"agent fn decide(state: State) { match state { _ => 1 } }\nfn main() {}\n")
+	out, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+	if !errors.Is(err, safety.ErrIndeterminate) || out != "" || !strings.Contains(diag, "unsupported expression") {
+		t.Fatalf("check returned %v, stdout %q and stderr %q, want incomplete required match coverage", err, out, diag)
+	}
+}
+
 func TestGoArtifactPreservesIgnoredEnumMatchDefaults(t *testing.T) {
 	for _, test := range []struct{ name, declaration, expression string }{
 		{"checked field default", "type Order { price: Int = match (State.Ready) { State.Ready => 1 } }", "(Order { price: 42 }).price"},
@@ -369,6 +401,22 @@ func TestOpaqueMatchPreservesSpecificUnitEnumDiagnostics(t *testing.T) {
 	_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
 	if err == nil || !strings.Contains(diag, `unit enum variant "Ready" is a value and cannot be called`) {
 		t.Fatalf("check returned %v and %q, want known unit enum violation", err, diag)
+	}
+}
+
+func TestOpaqueMatchPreservesNestedUnitEnumArmMismatch(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", `module app
+enum State { Ready Held }
+fn main() {
+    println(match (match State.Ready {
+        State.Ready => 0,
+        State.Held => true
+    }) { 0 => 42 })
+}
+`)
+	_, diag, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+	if err == nil || !strings.Contains(diag, "cannot use Bool as match arm result of type Int") {
+		t.Fatalf("check returned %v and %q, want inner unit enum arm mismatch", err, diag)
 	}
 }
 
