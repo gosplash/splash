@@ -75,6 +75,7 @@ type AuthorityComparison struct {
 	ApprovalDeclarations   *AuthorityDeclarationMarkerComparison `json:"approvalDeclarations,omitempty"`
 	ToolDeclarations       *AuthorityDeclarationMarkerComparison `json:"toolDeclarations,omitempty"`
 	ToolInputSchemas       *ToolInputSchemaComparison            `json:"toolInputSchemas,omitempty"`
+	RedlineDeclarations    *AuthorityDeclarationMarkerComparison `json:"redlineDeclarations,omitempty"`
 }
 
 type authorityFunctionFacts struct {
@@ -169,6 +170,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	gateFree := &PrivilegedReachabilityComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PrivilegedReachabilityChange{}}
 	approvals := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
 	tools := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
+	redlines := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
 	toolSchemas := &ToolInputSchemaComparison{
 		Status: ComparisonUnchanged, Complete: true,
 		Changes: []ToolInputSchemaChange{}, Uncertainties: []ToolInputSchemaUncertainty{},
@@ -178,6 +180,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 		inferred.add(base.verified, head.verified, id, before[id].effects, after[id].effects)
 		approvals.add(id, oldGraph.approvals[oldGraph.privileged[id]], newGraph.approvals[newGraph.privileged[id]])
 		tools.add(id, oldGraph.tools[id], newGraph.tools[id])
+		redlines.add(id, oldGraph.redlines[id], newGraph.redlines[id])
 		if oldGraph.tools[id] || newGraph.tools[id] {
 			toolSchemas.add(id, before[id], oldGraph.tools[id], after[id], newGraph.tools[id])
 		}
@@ -211,6 +214,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	comparison.ApprovalDeclarations = approvals
 	comparison.ToolDeclarations = tools
 	comparison.ToolInputSchemas = toolSchemas
+	comparison.RedlineDeclarations = redlines
 	return comparison, nil
 }
 

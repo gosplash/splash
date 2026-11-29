@@ -51,6 +51,7 @@ type sourceAuthorityGraph struct {
 	privileged map[AuthorityFunctionID]string
 	approvals  map[string]bool
 	tools      map[AuthorityFunctionID]bool
+	redlines   map[AuthorityFunctionID]bool
 }
 
 func (a *analysis) authorityGraph(facts map[AuthorityFunctionID]authorityFunctionFacts) sourceAuthorityGraph {
@@ -58,6 +59,7 @@ func (a *analysis) authorityGraph(facts map[AuthorityFunctionID]authorityFunctio
 		graph: a.graph, ids: make(map[string]AuthorityFunctionID, len(facts)),
 		roots: make(map[AuthorityFunctionID]string), privileged: make(map[AuthorityFunctionID]string),
 		approvals: make(map[string]bool), tools: make(map[AuthorityFunctionID]bool),
+		redlines: make(map[AuthorityFunctionID]bool),
 	}
 	for id, fact := range facts {
 		key := a.graph.FunctionKey(fact.effects.Function)
@@ -65,6 +67,9 @@ func (a *analysis) authorityGraph(facts map[AuthorityFunctionID]authorityFunctio
 		node := a.graph.Node(key)
 		if node.HasAnnotation(ast.AnnotTool) {
 			view.tools[id] = true
+		}
+		if node.HasAnnotation(ast.AnnotRedline) {
+			view.redlines[id] = true
 		}
 		approval := node.HasAnnotation(ast.AnnotApprove)
 		if approval {
