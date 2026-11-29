@@ -67,18 +67,19 @@ type PublicSignatureComparison struct {
 
 // AuthorityComparison describes differences in modeled source properties.
 type AuthorityComparison struct {
-	DeclaredAuthority      DeclaredAuthorityComparison           `json:"declaredAuthority"`
-	PublicSignatures       PublicSignatureComparison             `json:"publicSignatures"`
-	InferredEffects        *InferredEffectsComparison            `json:"inferredEffects,omitempty"`
-	PrivilegedReachability *PrivilegedReachabilityComparison     `json:"privilegedReachability,omitempty"`
-	GateFreeReachability   *PrivilegedReachabilityComparison     `json:"gateFreeReachability,omitempty"`
-	ApprovalDeclarations   *AuthorityDeclarationMarkerComparison `json:"approvalDeclarations,omitempty"`
-	ToolDeclarations       *AuthorityDeclarationMarkerComparison `json:"toolDeclarations,omitempty"`
-	ToolInputSchemas       *ToolInputSchemaComparison            `json:"toolInputSchemas,omitempty"`
-	RedlineDeclarations    *AuthorityDeclarationMarkerComparison `json:"redlineDeclarations,omitempty"`
-	ModuleContainment      *ModuleContainmentComparison          `json:"moduleContainment,omitempty"`
-	SandboxPolicies        *SandboxPolicyComparison              `json:"sandboxPolicies,omitempty"`
-	FieldClassifications   *FieldClassificationComparison        `json:"fieldClassifications,omitempty"`
+	DeclaredAuthority        DeclaredAuthorityComparison           `json:"declaredAuthority"`
+	PublicSignatures         PublicSignatureComparison             `json:"publicSignatures"`
+	InferredEffects          *InferredEffectsComparison            `json:"inferredEffects,omitempty"`
+	PrivilegedReachability   *PrivilegedReachabilityComparison     `json:"privilegedReachability,omitempty"`
+	GateFreeReachability     *PrivilegedReachabilityComparison     `json:"gateFreeReachability,omitempty"`
+	ApprovalDeclarations     *AuthorityDeclarationMarkerComparison `json:"approvalDeclarations,omitempty"`
+	ToolDeclarations         *AuthorityDeclarationMarkerComparison `json:"toolDeclarations,omitempty"`
+	ToolInputSchemas         *ToolInputSchemaComparison            `json:"toolInputSchemas,omitempty"`
+	RedlineDeclarations      *AuthorityDeclarationMarkerComparison `json:"redlineDeclarations,omitempty"`
+	ModuleContainment        *ModuleContainmentComparison          `json:"moduleContainment,omitempty"`
+	SandboxPolicies          *SandboxPolicyComparison              `json:"sandboxPolicies,omitempty"`
+	FieldClassifications     *FieldClassificationComparison        `json:"fieldClassifications,omitempty"`
+	AgentAllowedDeclarations *AuthorityDeclarationMarkerComparison `json:"agentAllowedDeclarations,omitempty"`
 }
 
 type authorityFunctionFacts struct {
@@ -178,6 +179,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	approvals := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
 	tools := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
 	redlines := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
+	allowed := &AuthorityDeclarationMarkerComparison{Status: ComparisonUnchanged, Changes: []AuthorityDeclarationMarkerChange{}}
 	toolSchemas := &ToolInputSchemaComparison{
 		Status: ComparisonUnchanged, Complete: true,
 		Changes: []ToolInputSchemaChange{}, Uncertainties: []ToolInputSchemaUncertainty{},
@@ -189,6 +191,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 		approvals.add(id, oldGraph.approvals[oldGraph.privileged[id]], newGraph.approvals[newGraph.privileged[id]])
 		tools.add(id, oldGraph.tools[id], newGraph.tools[id])
 		redlines.add(id, oldGraph.redlines[id], newGraph.redlines[id])
+		allowed.add(id, oldGraph.agentAllowed[id], newGraph.agentAllowed[id])
 		if err := sandboxes.add(id, before[id], after[id]); err != nil {
 			return AuthorityComparison{}, err
 		}
@@ -229,6 +232,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	comparison.ModuleContainment = containment
 	comparison.SandboxPolicies = sandboxes
 	comparison.FieldClassifications = compareFieldClassifications(base.verified, head.verified)
+	comparison.AgentAllowedDeclarations = allowed
 	return comparison, nil
 }
 
