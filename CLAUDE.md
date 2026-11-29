@@ -116,7 +116,7 @@ Tests check that generated Go source contains expected substrings. Use `contains
 
 **Source policy precedes lowering.** Go emission, VM lowering, and tool export take a `VerifiedProgram`. Native builds, VM admission, and runtime checks keep their own failure modes.
 
-**No escape hatches yet.** There is no `@unsafe` or `@suppress`. `@bypass` is on the v0.2 roadmap with required justification and audit logging.
+**Policy exceptions.** See [roadmap constraints](ROADMAP.md#non-negotiable-constraints) when planning a policy exception, including the deferred `@bypass` proposal.
 
 **`@approve` widens return types.** An `@approve` function gets `(T, error)` in Go. This cascades through all transitive callers. `main()` is the exception — it calls `os.Exit(1)` instead of returning error.
 
@@ -141,7 +141,7 @@ Use the [specified vocabulary](SPEC.md#52-effect-vocabulary). The type checker v
 - `std/db`, `std/cache`, `std/http` stdlib adapters — not started
 - Runtime `@budget` enforcement — compile-time type validation is done; counter injection in `ai.prompt` calls requires `std/ai` runtime
 - `SlackApproval`, `WebhookApproval` non-blocking adapters — not started
-- `@bypass` auditable escape hatch — not started
+- `@bypass` proposal — deferred pending explicit design review
 - LLVM backend — `Backend` interface is the extension point; Go is the only current implementation
 - `splash deploy` with capability manifest diffing — not started
 
