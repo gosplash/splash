@@ -2,7 +2,9 @@
 
 **Designed for machines to write and humans to trust.**
 
-Splash is an early statically typed language for backend and control-plane software. It compiles to Go, and an experimental VM executes a subset directly. Splash is designed around explicit contracts, fast deterministic feedback and verifiable authority boundaries. Coding agents can write conventional Splash software. Software that runs agents can also declare tool, reachability and approval boundaries.
+Splash is a statically typed programming language, semantic compiler, and independent execution environment designed for autonomous software engineering. It combines fast deterministic feedback, machine-queryable program semantics, explicit authority contracts, and verifiable changes.
+
+Software development was built around the constraints of human authorship. As machines increasingly write software, the systems surrounding them must evolve. Splash aims to reduce not just the time it takes to write code, but the time between human intent and trustworthy software in production.
 
 ## Implementation status
 
