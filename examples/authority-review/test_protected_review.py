@@ -238,6 +238,11 @@ class ProtectedReviewTests(unittest.TestCase):
         self.assertEqual(blocked["verdict"], "indeterminate")
         self.assertFalse(no_request.exists())
 
+        signers.write_text("")
+        removed_signer = self.run_review(head, review_args=arguments)
+        self.assertEqual(removed_signer["verdict"], "review_required")
+        self.assertEqual(removed_signer["reason"], "invalid_review_signature")
+
     def test_signature_requires_an_authorized_key_and_exact_request(self):
         head = self.reviewable_candidate()
         request = self.root / "request.json"
@@ -259,6 +264,29 @@ class ProtectedReviewTests(unittest.TestCase):
                 ))
                 self.assertEqual(report["verdict"], "review_required")
                 self.assertEqual(report["reason"], "invalid_review_signature")
+
+    def test_incomplete_selected_property_cannot_be_authorized(self):
+        head = self.commit({"app/inventory.splash": self.files["app/inventory.splash"] +
+                            "fn maintenance() needs DB.write {}\n"
+                            "fn helper(cb: fn() -> Int) -> Int { return cb() }\n"})
+        request = self.root / "narrow-request.json"
+        self.run_review(head, review_args=("--review-request", request))
+        signature, public_key = self.authorize_test_request(request, "reviewer")
+        signers = self.allow_reviewer(public_key)
+
+        self.policy["preserve"].append("inferredEffects")
+        self.policy_path.write_text(json.dumps(self.policy))
+        wider_request = self.root / "wider-request.json"
+        report = self.run_review(head, review_args=(
+            "--review-request", wider_request, "--review-signature", signature, "--allowed-signers", signers,
+        ))
+        self.assertEqual(report["verdict"], "indeterminate")
+        self.assertEqual(report["preservation"]["reason"], "incomplete_evidence")
+        self.assertEqual(report["preservation"]["base"]["verdict"], "verified")
+        self.assertEqual(report["preservation"]["head"]["verdict"], "verified")
+        self.assertEqual(report["preservation"]["properties"][0]["status"], "changed")
+        self.assertFalse(wider_request.exists())
+        self.assertNotIn("reviewAuthorization", report)
 
     def test_success_without_bound_evidence_is_rejected(self):
         import protected_review
