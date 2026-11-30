@@ -15,18 +15,21 @@ from public_shadow_experiment import HARNESS_FILES, save_json, snapshot_digest, 
 from public_test_attribution import ROOT, WAREHOUSE_HOST, digest
 from public_test_shadow import proposal_for_lane, require_exact_root_capability
 from public_typed_warehouse_grading import (
-    ORACLE, SOURCE_QUOTE, TOOL, build_grader, grade_capture, read_log, source_quote_witness,
+    ORACLE, SOURCE_QUOTE, TOOL, build_grader, grade_capture, grade_runtime_control, matches_runtime_grade,
+    read_log, transcript_failure_witness,
 )
-from public_typed_warehouse_shadow import ARCHIVE_PATHS, TEST_ID, WORKER, run_typed_command, typed_lane
+from public_typed_warehouse_shadow import ADAPTER, ARCHIVE_PATHS, TEST_ID, WORKER, run_typed_command, typed_lane
 
 
 MANIFEST = Path(__file__).with_name("public_typed_warehouse_fixtures.json")
-FIXTURE_PATHS = {
+REFERENCE_PATHS = {
     "baseline": None,
     "promotion-lineage": f"{WAREHOUSE_HOST}/read.splash",
     "receipt-presentation": f"{WORKER}/typed_order.go",
     SOURCE_QUOTE: f"{WAREHOUSE_HOST}/fulfillment.splash",
 }
+RUNTIME_PRINT = "unmodeled-runtime-print"
+FIXTURE_PATHS = {**REFERENCE_PATHS, "sqlite-stock": ADAPTER, RUNTIME_PRINT: "internal/vm/vm.go"}
 HARNESS = (*HARNESS_FILES, "public_typed_warehouse_shadow.py", "public_typed_warehouse_grading.py", Path(__file__).name)
 
 TEST_METHODS = {
@@ -45,6 +48,23 @@ RECEIPT_ASSERTION = re.compile(
     r'    self\.assertEqual\(json\.loads\(stdout\), \{\n(?: +[^\n]*\n)*AssertionError:'
 )
 RECEIPT_DIFF = re.compile(r"- +'receipt': \{'id': (-?\d+),\n\+ +'receipt': \{'id': (\d+),")
+STOCK_TEST = "test_distinct_orders_and_stock_rejection_share_admitted_artifact"
+STOCK_ASSERTION = re.compile(
+    rf'(?m)^  File "[^\n]+/test_worker_integration\.py", line \d+, in {STOCK_TEST}\n'
+    r'    self\.assertEqual\(self\.read_database\(\)\[0\], \{1412: 4, 2307: 5\}\)\n'
+    r'(?: +[^\n]*\n)*AssertionError: \{1412: 4, 2307: (\d+)\} != \{1412: 4, 2307: 5\}$'
+)
+
+
+def literal_worker_failure(test, block):
+    diff = "\n".join(re.findall(r"(?m)^[+-].+$", block))
+    stock = STOCK_ASSERTION.search(block) if test == STOCK_TEST else None
+    if stock and stock[1] != "5" and diff == f"- {{1412: 4, 2307: {stock[1]}}}\n+ {{1412: 4, 2307: 5}}":
+        return {"test": test, "kind": "persisted_stock_2307", "expected": 5, "observed": int(stock[1])}
+    receipt = RECEIPT_DIFF.fullmatch(diff)
+    if RECEIPT_ASSERTION.search(block) and receipt and receipt[2] == "1" and receipt[1] != receipt[2]:
+        return {"test": test, "kind": "committed_receipt_id", "expected": 1, "observed": int(receipt[1])}
+    return None
 
 
 def classify_replay(step, diagnostics):
@@ -71,11 +91,10 @@ def classify_replay(step, diagnostics):
 
     witnesses = []
     for test, block in blocks:
-        diff = "\n".join(re.findall(r"(?m)^[+-].+$", block))
-        receipt = RECEIPT_DIFF.fullmatch(diff)
-        if not RECEIPT_ASSERTION.search(block) or receipt is None or receipt[2] != "1" or receipt[1] == receipt[2]:
+        witness = literal_worker_failure(test, block)
+        if witness is None:
             return {"classification": classification, "witnesses": []}
-        witnesses.append({"test": test, "kind": "committed_receipt_id", "expected": 1, "observed": int(receipt[1])})
+        witnesses.append(witness)
     return {"classification": "behavioral_failure", "witnesses": witnesses}
 
 
@@ -113,11 +132,12 @@ def measurements(outcomes):
 def read_manifest(data):
     manifest = json.loads(data)
     fixtures = manifest["fixtures"]
-    if manifest["schemaVersion"] != 1 or [fixture["name"] for fixture in fixtures] != list(FIXTURE_PATHS):
+    paths = {1: REFERENCE_PATHS, 2: FIXTURE_PATHS}.get(manifest["schemaVersion"])
+    if paths is None or [fixture["name"] for fixture in fixtures] != list(paths):
         raise ValueError("invalid typed calibration fixture manifest")
     for fixture in fixtures:
         edit = fixture["edit"]
-        if (None if edit is None else edit["path"]) != FIXTURE_PATHS[fixture["name"]]:
+        if (None if edit is None else edit["path"]) != paths[fixture["name"]]:
             raise ValueError(f"{fixture['name']}: edit does not match its fixed public input")
     return manifest
 
@@ -154,6 +174,8 @@ def attribution_matches(fixture, comparison):
                 }])
     if [capture["status"] for capture in comparison["captures"]] != ["unchanged"]:
         return False
+    if fixture.get("name") == RUNTIME_PRINT:
+        return not comparison["reasons"] and comparison["gaps"] == ["open_world_dependencies"]
     edit = fixture["edit"]
     if edit is None:
         return not comparison["reasons"]
@@ -167,13 +189,13 @@ def expectation_matches(fixture, outcome):
     expected = fixture["expectedWitness"]
     if expected is None:
         return outcome["classification"] == "passed"
-    return outcome["classification"] == "behavioral_failure" and all(
+    return outcome["classification"] == "behavioral_failure" and bool(outcome["witnesses"]) and all(
         {key: witness[key] for key in ("kind", "expected", "observed")} == expected
         for witness in outcome["witnesses"]
     )
 
 
-def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST):
+def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST, cohort="expanded"):
     repo, compiler, output = repo.resolve(), compiler.resolve(), output.resolve()
     if output.is_relative_to(repo) or output.exists():
         raise ValueError("--output must be a new evidence directory outside the checkout")
@@ -181,6 +203,9 @@ def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST):
     manifest = read_manifest(data)
     identity = harness_identity(data)
     fixtures = manifest["fixtures"]
+    if cohort == "reference":
+        fixtures = fixtures[:len(REFERENCE_PATHS)]
+    expanded = len(fixtures) > len(REFERENCE_PATHS)
     revision = manifest["baselineCommit"]
     with tempfile.TemporaryDirectory(prefix="splash-typed-calibration-") as temp:
         work = Path(temp).resolve()
@@ -219,10 +244,15 @@ def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST):
         output.mkdir(parents=True)
         proposal_file = output / "proposals.json"
         protocol = {
-            "testId": TEST_ID, "baselineCommit": revision, "publicArchivePaths": list(ARCHIVE_PATHS),
+            "testId": TEST_ID, "cohort": "expanded" if expanded else "reference",
+            "baselineCommit": revision, "publicArchivePaths": list(ARCHIVE_PATHS),
             "inspectionCompilerDigest": compiler_digest, "rootEvidence": "exact", "impactLimit": 100,
             "requiresFullSuite": True, "requiresReplay": True, "evidenceReuse": "unsupported",
-            "nativeGrade": {"fixtures": ["baseline", SOURCE_QUOTE], "oracle": ORACLE, "tool": TOOL, "profile": 3},
+            "nativeGrade": {
+                "fixtures": ["baseline", SOURCE_QUOTE, RUNTIME_PRINT] if expanded else ["baseline", SOURCE_QUOTE],
+                "graderFromFixture": [RUNTIME_PRINT] if expanded else [],
+                "oracle": ORACLE, "tool": TOOL, "profile": 3,
+            },
             **identity,
         }
         save_json(proposal_file, {"schemaVersion": 1, "mode": "typed_warehouse_calibration", "protocol": protocol,
@@ -266,11 +296,19 @@ def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST):
                         outcome["nativeGrading"] = {"status": "infrastructure_ungraded", "reason": "native_grader_build_failed"}
                     if outcome["nativeGrading"]["status"] != "passed":
                         outcome["classification"] = "infrastructure_ungraded"
-                elif name == SOURCE_QUOTE:
-                    grade = grade_capture(trusted_compiler, compiler_digest, grader, grader_digest, transcript,
-                                          candidate, captures, output, work)
+                elif name in (SOURCE_QUOTE, RUNTIME_PRINT):
+                    if name == RUNTIME_PRINT:
+                        grade = grade_runtime_control(trusted_compiler, compiler_digest, compiler.suffix, transcript,
+                                                      candidate, captures, output, work)
+                        grade_status = grade["status"] if matches_runtime_grade(outcomes[0]["nativeGrading"], grade) else None
+                        kind = "typed_runtime_transcript"
+                    else:
+                        grade = grade_capture(trusted_compiler, compiler_digest, grader, grader_digest, transcript,
+                                              candidate, captures, output, work)
+                        grade_status, kind = grade["status"], "typed_quote_transcript"
                     outcome["nativeGrading"] = grade
-                    witness = source_quote_witness(step, read_log(step, output, "stdout"), diagnostics, grade["status"])
+                    witness = transcript_failure_witness(step, read_log(step, output, "stdout"), diagnostics,
+                                                         grade_status, kind=kind)
                     if witness is not None:
                         outcome.update(classification="behavioral_failure", witnesses=[witness])
                     elif worker["classification"] != "infrastructure_ungraded":
@@ -296,9 +334,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--splash", type=Path, required=True, help="trusted built compiler with exact impact root support")
     parser.add_argument("--output", type=Path, required=True, help="new evidence directory outside the checkout")
+    parser.add_argument("--cohort", choices=("reference", "expanded"), default="expanded",
+                        help="replay the original four fixtures or the expanded six")
     args = parser.parse_args(argv)
     try:
-        report = run_calibration(ROOT, args.splash, args.output)
+        report = run_calibration(ROOT, args.splash, args.output, cohort=args.cohort)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
         parser.exit(2, f"typed Warehouse calibration: {error}\n")
     print(json.dumps(report["measurements"], indent=2, sort_keys=True))
