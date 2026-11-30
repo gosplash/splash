@@ -100,7 +100,7 @@ def link_build(bundle, review, policy, profile_digest, review_repository, revisi
                 or files["decision.sig"] != "sha256:" + link["reviewSignatureSha256"]):
             raise ReviewFailure("review_decision_mismatch")
     link["integrationId"] = "splash-integration-v1:sha256:" + sha256(canonical_json(link))
-    (bundle / "integration-receipt.json").write_bytes(canonical_json(link))
+    return link
 
 
 def create_integration(review_objects, revision, review_repository, objects, expected, verifier, archive, output):
@@ -148,7 +148,8 @@ def create_integration(review_objects, revision, review_repository, objects, exp
         if review["verdict"] == "authorized":
             request.rename(bundle / "review-request.json")
             signature.rename(bundle / "decision.sig")
-        link_build(bundle, review, policy, profile_digest, review_repository, revision, ref, signer_digest)
+        link = link_build(bundle, review, policy, profile_digest, review_repository, revision, ref, signer_digest)
+        (bundle / "integration-receipt.json").write_bytes(canonical_json(link))
         shutil.rmtree(workspace)
         if os.path.lexists(output):
             raise ReviewFailure("integration_output_exists")

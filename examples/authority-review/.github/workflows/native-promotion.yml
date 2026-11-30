@@ -1,0 +1,89 @@
+name: Protected Splash native promotion
+
+on:
+  workflow_dispatch:
+    inputs:
+      integration_run_id:
+        description: ID of the successful protected integration run
+        required: true
+        type: string
+      integration_artifact_id:
+        description: ID of the integration artifact uploaded by that run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REVIEW_RUN_ID: ${{ inputs.integration_run_id }}
+      REVIEW_ARTIFACT_ID: ${{ inputs.integration_artifact_id }}
+      PROMOTION_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Check out the protected promotion revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate the promotion checkout and prepare the oracle
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/$PROMOTION_BRANCH" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$REVIEW_RUN_ID" =~ ^[1-9][0-9]*$ && "$REVIEW_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api --hostname github.com -H 'Cache-Control: no-cache' "repos/$GITHUB_REPOSITORY" \
+            | jq -e --arg branch "$PROMOTION_BRANCH" --arg id "$GITHUB_REPOSITORY_ID" \
+                '.default_branch == $branch and (.id | tostring) == $id' >/dev/null
+          branch_path="$(jq -rn --arg branch "$PROMOTION_BRANCH" '$branch | @uri')"
+          gh api --hostname github.com -H 'Cache-Control: no-cache' \
+            "repos/$GITHUB_REPOSITORY/branches/$branch_path" \
+            | jq -e --arg sha "$GITHUB_SHA" '.protected == true and .commit.sha == $sha' >/dev/null
+          reviewer="$(jq -er '.reviewRepository | strings' promotion.json)"
+          candidate="$(jq -er '.candidateRepository | strings' promotion.json)"
+          [[ "${reviewer,,}" != "${GITHUB_REPOSITORY,,}" ]]
+          [[ "${candidate,,}" != "https://github.com/${GITHUB_REPOSITORY,,}" &&
+             "${candidate,,}" != "https://github.com/${GITHUB_REPOSITORY,,}.git" ]]
+          image="$(jq -er '.oracleImage | strings' promotion.json)"
+          [[ "$image" =~ ^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$ ]]
+          docker pull --platform linux/amd64 "$image"
+
+      - name: Authenticate and grade the native integration artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.REVIEW_EVIDENCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ -n "$GH_TOKEN" ]]
+          python3 -B protected_promotion.py --policy promotion.json --oracle oracle.json \
+            --run-id "$REVIEW_RUN_ID" --artifact-id "$REVIEW_ARTIFACT_ID" \
+            --output "$RUNNER_TEMP/splash-promoted"
+
+      - name: Recheck the current promotion policy revision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --hostname github.com -H 'Cache-Control: no-cache' "repos/$GITHUB_REPOSITORY" \
+            | jq -e --arg branch "$PROMOTION_BRANCH" --arg id "$GITHUB_REPOSITORY_ID" \
+                '.default_branch == $branch and (.id | tostring) == $id' >/dev/null
+          branch_path="$(jq -rn --arg branch "$PROMOTION_BRANCH" '$branch | @uri')"
+          gh api --hostname github.com -H 'Cache-Control: no-cache' \
+            "repos/$GITHUB_REPOSITORY/branches/$branch_path" \
+            | jq -e --arg sha "$GITHUB_SHA" '.protected == true and .commit.sha == $sha' >/dev/null
+
+      - name: Store the promoted executable and verification receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: splash-promoted-native
+          path: ${{ runner.temp }}/splash-promoted/
+          if-no-files-found: error

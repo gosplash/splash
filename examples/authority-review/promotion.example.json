@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "reviewRepository": "example/warehouse-review",
+  "reviewRepositoryId": 1001,
+  "reviewBranch": "main",
+  "reviewRevision": "1111111111111111111111111111111111111111",
+  "workflowId": 1002,
+  "candidateRepository": "https://github.com/example/warehouse",
+  "candidateRepositoryId": 1003,
+  "candidateRef": "refs/heads/main",
+  "oracleImage": "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+  "oracleSha256": "e7acb9b635fc25f27eb2f32838c72c648d4fa7369051fee14a07b23696eb03f8"
+}

@@ -163,6 +163,16 @@ class ProtectedIntegrationTests(NativeBuildFixture):
             self.assertEqual(digest, "sha256:" + sha256((self.output / name).read_bytes()))
         self.assertEqual(link["files"]["splash-app"], native["artifact"]["digest"])
         self.assertEqual(subprocess.check_output([self.output / "splash-app"]), value)
+        from promotion_evidence import verify_bundle
+
+        config = {
+            "reviewRevision": revision, "reviewRepository": "example/reviewer",
+            "candidateRepository": link["candidateRepository"], "candidateRef": "refs/heads/integration",
+        }
+        self.assertEqual(
+            verify_bundle(self.output, config, candidate, self.review_repo / ".git", self.root / "promotion-controls"),
+            link,
+        )
         identity = link.pop("integrationId")
         self.assertEqual(identity, "splash-integration-v1:sha256:" + sha256(canonical_json(link)))
         return link, review
