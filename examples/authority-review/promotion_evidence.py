@@ -52,19 +52,19 @@ def canonical_object(path):
     return value
 
 
-def unpack_archive(path, bundle):
+def unpack_archive(path, bundle, *, required_files=REQUIRED_FILES, file_limits=FILE_LIMITS):
     try:
         with ZipFile(path) as archive:
             members = archive.infolist()
             names = {member.filename for member in members}
-            if len(names) != len(members) or names not in (REQUIRED_FILES, REQUIRED_FILES | DECISION_FILES):
+            if len(names) != len(members) or names not in (required_files, required_files | DECISION_FILES):
                 raise ReviewFailure("invalid_bundle_inventory")
             for member in members:
                 unix_kind = stat.S_IFMT(member.external_attr >> 16)
                 if (member.filename != member.orig_filename or member.is_dir()
                         or unix_kind not in (0, stat.S_IFREG)
                         or member.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
-                        or member.file_size > FILE_LIMITS.get(member.filename, 16 * MIB)):
+                        or member.file_size > file_limits.get(member.filename, 16 * MIB)):
                     raise ReviewFailure("invalid_bundle_member")
                 with archive.open(member) as source, (bundle / member.filename).open("xb") as output:
                     shutil.copyfileobj(source, output)
