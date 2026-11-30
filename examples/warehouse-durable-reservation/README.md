@@ -28,7 +28,7 @@ Follow the [protected build and promotion setup](../authority-review/README.md#r
 - `promotionRepository`, `promotionRepositoryId`, `promotionBranch` and `promotionRevision`
 - `roles.commit` with `reviewRepository`, `reviewRepositoryId`, `reviewBranch`, `reviewRevision` and `workflowId`
 
-Use `owner/name` for repositories, numeric IDs, a full `refs/heads/...` candidate ref, short reviewer and promotion branch names, and full commit SHAs. The workflow's promotion template contains grader configuration and uses a different schema.
+Use an exact `https://github.com/owner/name` candidate URL and `owner/name` for reviewer and promotion repositories. Use numeric IDs, a full `refs/heads/...` candidate ref, short reviewer and promotion branch names, and full commit SHAs. The workflow's promotion template contains grader configuration and uses a different schema.
 
 Stage the result from the checkout root. Use a supervisor-controlled parent directory and a GitHub CLI credential that can read the required repositories, runs and artifacts. The supervisor supplies the approved policy and numeric promotion workflow ID independently of the selected run and artifact.
 
