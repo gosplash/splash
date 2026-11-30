@@ -313,7 +313,7 @@ fn keep() -> Int { return 42 }
 	entry := writeSplashFile(t, dir, "main.splash", `module app
 use legacy as old
 fn dormant(value: Result<Int, String>) {
-    match value { Result.Ok(42) => 42, Result.Err(_) => 0 }
+    println(match value { Result.Ok(42) => 42, Result.Err(_) => 0 })
 }
 fn main() { println(old.keep()) }
 `)
@@ -328,7 +328,7 @@ fn main() { println(old.keep()) }
 	if _, report := makeCheckReport(entry); report.EffectCoverage == nil || report.EffectCoverage.Status != "incomplete" {
 		t.Fatalf("check report did not retain incomplete literal match coverage: %+v", report)
 	}
-	if _, err := verified.LowerVM(); err == nil || !strings.Contains(err.Error(), "SPLASH_VM_UNSUPPORTED_SOURCE") {
+	if _, err := verified.LowerVM(); err == nil || !strings.Contains(err.Error(), "VM requires a checked exhaustive variant match") {
 		t.Fatalf("VM lowering returned %v, want unsupported literal match", err)
 	}
 }
