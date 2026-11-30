@@ -125,21 +125,15 @@ def report(status, state, consumption, *, receipt=0, rejection=0, code=""):
             "receipt": receipt, "callbackCount": 1, "code": code, "lines": lines}
 
 
-def verify_swift(root, runtime, client, envelope, issued, digest):
+def verify_durable_host(root, runtime, client, envelope, issued, digest, *, label, adapter, race_adapter):
     target = issued["target"]
     args = [client, envelope, target["receiptSha256"], target["artifactSha256"], digest,
-            Path(sys.executable).resolve(), DURABLE / "reservation_store.py"]
+            Path(sys.executable).resolve(), adapter]
     committed = report(0, 1, 1, receipt=1)
     denied = report(4, 0, 0, code="SPLASH_VM_HOST_OPERATION_DENIED")
     fail_after_commit = report(4, 1, 1, receipt=1, code="SPLASH_VM_OUTPUT_LIMIT")
     lost = report(4, 3, 2, code="SPLASH_VM_HOST_UNAVAILABLE")
     shortage = report(0, 2, 1, rejection=1)
-    race_adapter = root / "race_adapter.py"
-    race_adapter.write_text(
-        f"import sys\nsys.path.insert(0, {str(DURABLE)!r})\n"
-        "from test_worker_integration import run_adapter\nrun_adapter('race')\n",
-        encoding="utf-8",
-    )
     for name, mode, stock, remaining, outcome, expected in (
         ("race", "commit", OPENING, CLOSING, "committed", committed),
         ("lost", "lost", OPENING, CLOSING, "committed", lost),
@@ -162,12 +156,12 @@ def verify_swift(root, runtime, client, envelope, issued, digest):
                 for process in processes:
                     stdout, stderr = process.communicate(timeout=30)
                     if process.returncode or stderr:
-                        raise ValueError(f"Swift worker failed: {stderr.decode('utf-8', errors='replace')}")
+                        raise ValueError(f"{label} worker failed: {stderr.decode('utf-8', errors='replace')}")
                     replies.append(json.loads(stdout))
                 if len(list(root.glob("arrived-*"))) != 2:
-                    raise ValueError("both Swift workers must reach the store barrier")
+                    raise ValueError(f"both {label} workers must reach the store barrier")
                 if replies.count(committed) != 1 or replies.count(denied) != 1:
-                    raise ValueError(f"Swift workers returned {replies!r}, expected one commit and one denial")
+                    raise ValueError(f"{label} workers returned {replies!r}, expected one commit and one denial")
             finally:
                 for process in processes:
                     if process.poll() is None:
@@ -178,7 +172,7 @@ def verify_swift(root, runtime, client, envelope, issued, digest):
         if actual != expected:
             raise ValueError(f"{name}: expected {expected!r}, got {actual!r}")
         verify_store(database, issued, remaining, outcome)
-        print(f"Swift {name} matched the durable disposition and SQLite oracle")
+        print(f"{label} {name} matched the durable disposition and SQLite oracle")
 
 
 def main(argv=None):
@@ -200,7 +194,14 @@ def main(argv=None):
                                 cwd=runtime, env=NO_PATH)
             print(stdout.decode("utf-8").strip())
             if swift_client is not None:
-                verify_swift(root, runtime, swift_client, envelope, issued, digest)
+                race_adapter = root / "race_adapter.py"
+                race_adapter.write_text(
+                    f"import sys\nsys.path.insert(0, {str(DURABLE)!r})\n"
+                    "from test_worker_integration import run_adapter\nrun_adapter('race')\n",
+                    encoding="utf-8",
+                )
+                verify_durable_host(root, runtime, swift_client, envelope, issued, digest, label="Swift",
+                                    adapter=DURABLE / "reservation_store.py", race_adapter=race_adapter)
             if any(runtime.iterdir()):
                 raise ValueError("the empty runtime directory acquired files during replay")
     except (AssertionError, OSError, ValueError, subprocess.SubprocessError) as error:
