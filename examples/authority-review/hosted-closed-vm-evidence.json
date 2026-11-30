@@ -1,0 +1,617 @@
+{
+  "baseline": {
+    "commit": "8c1474c81f5a221ffa1be59f2e00b192ae2aadf6",
+    "tree": "daec016f707a784f6831fc572901d04045c740d4"
+  },
+  "date": "2026-11-30",
+  "expected": {
+    "cases": [
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidateCase": "outside-only",
+        "candidateSourceStatus": "captured",
+        "confirmedUnaffected": true,
+        "decision": "unaffected",
+        "evidenceStatus": "matched",
+        "launchAttempted": true,
+        "name": "outside-only",
+        "reasons": [
+          "identical_closed_inputs"
+        ],
+        "reviewerProfile": "standard"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidateCase": "equivalent-arithmetic",
+        "candidateSourceStatus": "captured",
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "evidenceStatus": "matched",
+        "launchAttempted": true,
+        "name": "equivalent-arithmetic",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "reviewerProfile": "standard"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "41\n",
+          "reason": "literal_oracle_mismatch",
+          "status": "failed"
+        },
+        "candidateCase": "changed-literal",
+        "candidateSourceStatus": "captured",
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "evidenceStatus": "matched",
+        "launchAttempted": true,
+        "name": "changed-literal",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "reviewerProfile": "standard"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": null,
+          "reason": "source_analysis_failed",
+          "status": "not_run"
+        },
+        "candidateCase": "unsupported-import",
+        "candidateSourceStatus": "captured",
+        "confirmedUnaffected": false,
+        "decision": "fallback",
+        "evidenceStatus": "matched",
+        "launchAttempted": true,
+        "name": "unsupported-import",
+        "reasons": [
+          "candidate:source_analysis_failed"
+        ],
+        "reviewerProfile": "standard"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": null,
+          "reason": "outside_vm_subset",
+          "status": "not_run"
+        },
+        "candidateCase": "unsupported-declaration",
+        "candidateSourceStatus": "captured",
+        "confirmedUnaffected": false,
+        "decision": "fallback",
+        "evidenceStatus": "matched",
+        "launchAttempted": true,
+        "name": "unsupported-declaration",
+        "reasons": [
+          "candidate:outside_vm_subset"
+        ],
+        "reviewerProfile": "standard"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": null,
+          "reason": "source_unavailable",
+          "status": "not_run"
+        },
+        "candidateCase": "missing-source",
+        "candidateSourceStatus": "missing",
+        "confirmedUnaffected": false,
+        "decision": "fallback",
+        "evidenceStatus": "matched",
+        "launchAttempted": true,
+        "name": "missing-source",
+        "reasons": [
+          "candidate:source_unavailable"
+        ],
+        "reviewerProfile": "standard"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": null,
+          "reason": "source_unavailable",
+          "status": "not_run"
+        },
+        "candidateCase": "nonregular-source",
+        "candidateSourceStatus": "nonregular",
+        "confirmedUnaffected": false,
+        "decision": "fallback",
+        "evidenceStatus": "matched",
+        "launchAttempted": true,
+        "name": "nonregular-source",
+        "reasons": [
+          "candidate:source_unavailable"
+        ],
+        "reviewerProfile": "standard"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidateCase": "outside-only",
+        "candidateSourceStatus": "captured",
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "evidenceStatus": "matched",
+        "launchAttempted": true,
+        "name": "mandatory-obligation",
+        "reasons": [
+          "mandatory_obligation"
+        ],
+        "reviewerProfile": "mandatory"
+      },
+      {
+        "base": {
+          "output": "",
+          "reason": "output_limit",
+          "status": "failed"
+        },
+        "candidate": {
+          "output": "",
+          "reason": "output_limit",
+          "status": "failed"
+        },
+        "candidateCase": "outside-only",
+        "candidateSourceStatus": "captured",
+        "confirmedUnaffected": false,
+        "decision": "fallback",
+        "evidenceStatus": "matched",
+        "launchAttempted": true,
+        "name": "tight-output-config",
+        "reasons": [
+          "base:limits_outside_closed_profile",
+          "candidate:limits_outside_closed_profile"
+        ],
+        "reviewerProfile": "tight-output"
+      },
+      {
+        "base": {
+          "output": null,
+          "reason": null,
+          "status": "not_run"
+        },
+        "candidate": {
+          "output": null,
+          "reason": null,
+          "status": "not_run"
+        },
+        "candidateCase": "outside-only",
+        "candidateSourceStatus": "captured",
+        "confirmedUnaffected": false,
+        "decision": "fallback",
+        "evidenceStatus": "unavailable",
+        "launchAttempted": false,
+        "name": "worker-pin-mismatch",
+        "reasons": [
+          "worker_digest_mismatch"
+        ],
+        "reviewerProfile": "wrong-worker-pin"
+      },
+      {
+        "base": {
+          "output": null,
+          "reason": null,
+          "status": "unavailable"
+        },
+        "candidate": {
+          "output": null,
+          "reason": null,
+          "status": "unavailable"
+        },
+        "candidateCase": "outside-only",
+        "candidateSourceStatus": "captured",
+        "confirmedUnaffected": false,
+        "decision": "fallback",
+        "evidenceStatus": "unavailable",
+        "launchAttempted": true,
+        "name": "analysis-pin-mismatch",
+        "reasons": [
+          "invalid_worker_evidence"
+        ],
+        "reviewerProfile": "wrong-analysis-pin"
+      }
+    ],
+    "literal": "42\n",
+    "requiredFullSuite": true
+  },
+  "implementationRevision": "392993e7202c8ae872cf5127ed9cfbd9363c34eb",
+  "mode": "shadow",
+  "predeclaredMatrixDigest": "sha256:ee4a0d5816c3e27812b31927eccf0bdfba012419fd32455e4b88ce401d2975f4",
+  "repositories": {
+    "candidate": {
+      "id": 1477282883,
+      "name": "gosplash/splash-release-candidate-fixture"
+    },
+    "reviewer": {
+      "id": 1477576027,
+      "name": "gosplash/splash-cv004-review-fixture",
+      "protectedBranch": "main"
+    }
+  },
+  "restoredProfile": {
+    "artifact": {
+      "digest": "sha256:82f047bdd8cba68d29e16583d99fd458e1ef6c05832881efa9df97f28c6ab673",
+      "id": 15359802587,
+      "name": "splash-closed-vm-shadow",
+      "size": 4233,
+      "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46384092069/artifacts/15359802587"
+    },
+    "baseReplay": "passed",
+    "candidateCommit": "91854aaf887c22e06ab5d6f6aeb6d8aab07f8cc2",
+    "candidateRef": "refs/heads/cv004-outside-only",
+    "candidateReplay": "passed",
+    "decision": "unaffected",
+    "revision": "83626b2c5a6247ac2676936c8892a9853825082e",
+    "runId": 46384092069,
+    "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46384092069"
+  },
+  "results": {
+    "candidateReplay": {
+      "failed": 2,
+      "not_run": 5,
+      "passed": 3,
+      "unavailable": 1
+    },
+    "caseCount": 11,
+    "cases": [
+      {
+        "artifact": {
+          "digest": "sha256:f6a54e052ff7681b00f848372d02b9db4ebc2a0e5b289323625fac656aa188ca",
+          "id": 15359086586,
+          "name": "splash-closed-vm-shadow",
+          "size": 4229,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46382785332/artifacts/15359086586"
+        },
+        "baseReplay": "passed",
+        "candidateCommit": "91854aaf887c22e06ab5d6f6aeb6d8aab07f8cc2",
+        "candidateRef": "refs/heads/cv004-integration",
+        "candidateReplay": "passed",
+        "candidateTree": "31e53a4289ac9f520c98d531d119d357bb0ebd57",
+        "case": "outside-only",
+        "decision": "unaffected",
+        "evidenceStatus": "matched",
+        "preparationAndReplayStepSeconds": 22,
+        "profileDigest": "sha256:d61881db6ad67886ff412cba1bd463052b6452f553530c76c6299debd271bfc3",
+        "reviewerRevision": "fa0697039076ae9c72923cbf34bbc60818d5f3cc",
+        "runAttempt": 1,
+        "runId": 46382785332,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46382785332"
+      },
+      {
+        "artifact": {
+          "digest": "sha256:3dec3c18bf880d1edef54387eaf608d8d3705c66c7e309486e327cecf6ea9e3b",
+          "id": 15359676156,
+          "name": "splash-closed-vm-shadow",
+          "size": 4582,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46382921642/artifacts/15359676156"
+        },
+        "baseReplay": "passed",
+        "candidateCommit": "4559ce91d8ad4a8ab0c6d243a2a303d8663849a2",
+        "candidateRef": "refs/heads/cv004-integration",
+        "candidateReplay": "passed",
+        "candidateTree": "3b74501c82f3279ce678befb340e09b6e8642510",
+        "case": "equivalent-arithmetic",
+        "decision": "required",
+        "evidenceStatus": "matched",
+        "preparationAndReplayStepSeconds": 17,
+        "profileDigest": "sha256:d61881db6ad67886ff412cba1bd463052b6452f553530c76c6299debd271bfc3",
+        "reviewerRevision": "fa0697039076ae9c72923cbf34bbc60818d5f3cc",
+        "runAttempt": 1,
+        "runId": 46382921642,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46382921642"
+      },
+      {
+        "artifact": {
+          "digest": "sha256:6cc85f0be0cb03d4099bdec76ef730a11929afd4bec296f47caea83ecdcc9085",
+          "id": 15360030450,
+          "name": "splash-closed-vm-shadow",
+          "size": 4706,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383039304/artifacts/15360030450"
+        },
+        "baseReplay": "passed",
+        "candidateCommit": "5ea1d0521bda4630b68638821bf80ff67ce7308e",
+        "candidateRef": "refs/heads/cv004-integration",
+        "candidateReplay": "failed",
+        "candidateTree": "4c5187d684a5808461bac77a4e1f378460bb550b",
+        "case": "changed-literal",
+        "decision": "required",
+        "evidenceStatus": "matched",
+        "preparationAndReplayStepSeconds": 22,
+        "profileDigest": "sha256:d61881db6ad67886ff412cba1bd463052b6452f553530c76c6299debd271bfc3",
+        "reviewerRevision": "fa0697039076ae9c72923cbf34bbc60818d5f3cc",
+        "runAttempt": 1,
+        "runId": 46383039304,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383039304"
+      },
+      {
+        "artifact": {
+          "digest": "sha256:29ddfdecc5c35036b03d93017cf253c5187714fb20a20de6a602e3fe45251f15",
+          "id": 15360090468,
+          "name": "splash-closed-vm-shadow",
+          "size": 4631,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383175981/artifacts/15360090468"
+        },
+        "baseReplay": "passed",
+        "candidateCommit": "2cd96ea6d147eafb6b1b0b5490906ee1060af91c",
+        "candidateRef": "refs/heads/cv004-integration",
+        "candidateReplay": "not_run",
+        "candidateTree": "670e9f67f55f10204b73b2c021324f70cf0f3a1e",
+        "case": "unsupported-import",
+        "decision": "fallback",
+        "evidenceStatus": "matched",
+        "preparationAndReplayStepSeconds": 21,
+        "profileDigest": "sha256:d61881db6ad67886ff412cba1bd463052b6452f553530c76c6299debd271bfc3",
+        "reviewerRevision": "fa0697039076ae9c72923cbf34bbc60818d5f3cc",
+        "runAttempt": 1,
+        "runId": 46383175981,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383175981"
+      },
+      {
+        "artifact": {
+          "digest": "sha256:03887850340764d37907eb35e98421292406c0f3d5f1de5569bc8fc92d154ec8",
+          "id": 15360020931,
+          "name": "splash-closed-vm-shadow",
+          "size": 4553,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383291650/artifacts/15360020931"
+        },
+        "baseReplay": "passed",
+        "candidateCommit": "f7e0ef2b3d365726aa32af7a0264b0f4878d8b41",
+        "candidateRef": "refs/heads/cv004-integration",
+        "candidateReplay": "not_run",
+        "candidateTree": "92aed2d570dfae695b96898c9c6d0a890a68570f",
+        "case": "unsupported-declaration",
+        "decision": "fallback",
+        "evidenceStatus": "matched",
+        "preparationAndReplayStepSeconds": 17,
+        "profileDigest": "sha256:d61881db6ad67886ff412cba1bd463052b6452f553530c76c6299debd271bfc3",
+        "reviewerRevision": "fa0697039076ae9c72923cbf34bbc60818d5f3cc",
+        "runAttempt": 1,
+        "runId": 46383291650,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383291650"
+      },
+      {
+        "artifact": {
+          "digest": "sha256:062299241b9eb39d89ed57318671e7b9f9c0d56fb1e99eba5f8a5509cb02fa1b",
+          "id": 15359017953,
+          "name": "splash-closed-vm-shadow",
+          "size": 4379,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383393106/artifacts/15359017953"
+        },
+        "baseReplay": "passed",
+        "candidateCommit": "e131ba7a16a5be89e483910c51512b8e33100a8a",
+        "candidateRef": "refs/heads/cv004-integration",
+        "candidateReplay": "not_run",
+        "candidateTree": "400273d3c85f389a16b235a2584a015042523a45",
+        "case": "missing-source",
+        "decision": "fallback",
+        "evidenceStatus": "matched",
+        "preparationAndReplayStepSeconds": 19,
+        "profileDigest": "sha256:d61881db6ad67886ff412cba1bd463052b6452f553530c76c6299debd271bfc3",
+        "reviewerRevision": "fa0697039076ae9c72923cbf34bbc60818d5f3cc",
+        "runAttempt": 1,
+        "runId": 46383393106,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383393106"
+      },
+      {
+        "artifact": {
+          "digest": "sha256:18fd1cb33ea6147df2befc8c973be664a3a523c97a5dd467eeba9290dc9b5afb",
+          "id": 15358963312,
+          "name": "splash-closed-vm-shadow",
+          "size": 4411,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383504915/artifacts/15358963312"
+        },
+        "baseReplay": "passed",
+        "candidateCommit": "17ee7a74e1f54662fd78d49488b21bcce9f06dc8",
+        "candidateRef": "refs/heads/cv004-integration",
+        "candidateReplay": "not_run",
+        "candidateTree": "b786a3d4e1684db0cbaafa90e8ebc530f6aa2b1f",
+        "case": "nonregular-source",
+        "decision": "fallback",
+        "evidenceStatus": "matched",
+        "preparationAndReplayStepSeconds": 20,
+        "profileDigest": "sha256:d61881db6ad67886ff412cba1bd463052b6452f553530c76c6299debd271bfc3",
+        "reviewerRevision": "fa0697039076ae9c72923cbf34bbc60818d5f3cc",
+        "runAttempt": 1,
+        "runId": 46383504915,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383504915"
+      },
+      {
+        "artifact": {
+          "digest": "sha256:f62142218b35a291d67bf46a6e359c77adbc14a4e64c43ff9cc658f7362b1f50",
+          "id": 15359058212,
+          "name": "splash-closed-vm-shadow",
+          "size": 4229,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383615219/artifacts/15359058212"
+        },
+        "baseReplay": "passed",
+        "candidateCommit": "91854aaf887c22e06ab5d6f6aeb6d8aab07f8cc2",
+        "candidateRef": "refs/heads/cv004-outside-only",
+        "candidateReplay": "passed",
+        "candidateTree": "31e53a4289ac9f520c98d531d119d357bb0ebd57",
+        "case": "mandatory-obligation",
+        "decision": "required",
+        "evidenceStatus": "matched",
+        "preparationAndReplayStepSeconds": 19,
+        "profileDigest": "sha256:769fedbef2fd372233b9e7e04b85c7d99b7605eab077319e0fd3cbea5b4bc196",
+        "reviewerRevision": "fa190d9b368e5e9d4d557c395632a8233f94de1b",
+        "runAttempt": 1,
+        "runId": 46383615219,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383615219"
+      },
+      {
+        "artifact": {
+          "digest": "sha256:dd935ca1ed32740c2f47983882b9e2eda2b38b3a630d1d5badb720e0cfee4946",
+          "id": 15358884239,
+          "name": "splash-closed-vm-shadow",
+          "size": 4320,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383736777/artifacts/15358884239"
+        },
+        "baseReplay": "failed",
+        "candidateCommit": "91854aaf887c22e06ab5d6f6aeb6d8aab07f8cc2",
+        "candidateRef": "refs/heads/cv004-outside-only",
+        "candidateReplay": "failed",
+        "candidateTree": "31e53a4289ac9f520c98d531d119d357bb0ebd57",
+        "case": "tight-output-config",
+        "decision": "fallback",
+        "evidenceStatus": "matched",
+        "preparationAndReplayStepSeconds": 19,
+        "profileDigest": "sha256:bcb156c233248619dd5e622acfeb30cde4f328696f02802e882a8bc17740eb56",
+        "reviewerRevision": "611211c82069d066b3a7a693bc79c7cad3d90078",
+        "runAttempt": 1,
+        "runId": 46383736777,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383736777"
+      },
+      {
+        "artifact": {
+          "digest": "sha256:8f4645dc3f608144c15e9991fe778f04cd3457a90fb5f9b23a6ec5f61d8a9208",
+          "id": 15359597876,
+          "name": "splash-closed-vm-shadow",
+          "size": 2397,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383849804/artifacts/15359597876"
+        },
+        "baseReplay": "not_run",
+        "candidateCommit": "91854aaf887c22e06ab5d6f6aeb6d8aab07f8cc2",
+        "candidateRef": "refs/heads/cv004-outside-only",
+        "candidateReplay": "not_run",
+        "candidateTree": "31e53a4289ac9f520c98d531d119d357bb0ebd57",
+        "case": "worker-pin-mismatch",
+        "decision": "fallback",
+        "evidenceStatus": "unavailable",
+        "preparationAndReplayStepSeconds": 12,
+        "profileDigest": "sha256:e012e652a6a422738c92e2ce919bcb2230393e54879ab19384b53a8b3aeb180a",
+        "reviewerRevision": "3d6a474d6b78f8fba29278df041f1692efd5814a",
+        "runAttempt": 1,
+        "runId": 46383849804,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383849804"
+      },
+      {
+        "artifact": {
+          "digest": "sha256:9a24f7fd21fb04d87c99115a5c73c6793b922e4905660edcb69249733b29d0b2",
+          "id": 15359486978,
+          "name": "splash-closed-vm-shadow",
+          "size": 2361,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383950407/artifacts/15359486978"
+        },
+        "baseReplay": "unavailable",
+        "candidateCommit": "91854aaf887c22e06ab5d6f6aeb6d8aab07f8cc2",
+        "candidateRef": "refs/heads/cv004-outside-only",
+        "candidateReplay": "unavailable",
+        "candidateTree": "31e53a4289ac9f520c98d531d119d357bb0ebd57",
+        "case": "analysis-pin-mismatch",
+        "decision": "fallback",
+        "evidenceStatus": "unavailable",
+        "preparationAndReplayStepSeconds": 20,
+        "profileDigest": "sha256:66ff21e190f81e34308eff3bf4d31a53517b23fa63776e300e3ab101517ae663",
+        "reviewerRevision": "ed53e69f5cc0f9080519aaceeb7d19935c084bf6",
+        "runAttempt": 1,
+        "runId": 46383950407,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383950407"
+      }
+    ],
+    "decisions": {
+      "fallback": 7,
+      "required": 3,
+      "unaffected": 1
+    },
+    "guardControls": {
+      "unknown-candidate": {
+        "artifact": {
+          "digest": "sha256:2edb9912b6198f7f757988ccd3387137e050bc5d781072d8c5ae0a9d4be80d8a",
+          "id": 15359402010,
+          "name": "splash-closed-vm-shadow",
+          "size": 1054,
+          "url": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383027389/artifacts/15359402010"
+        },
+        "artifacts": 1,
+        "candidateCommit": "8c1474c81f5a221ffa1be59f2e00b192ae2aadf6",
+        "conclusion": "success",
+        "preparation": "candidate_commit_mismatch",
+        "reviewerRevision": "fa0697039076ae9c72923cbf34bbc60818d5f3cc",
+        "runId": 46383027389,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383027389"
+      },
+      "unprotected-ref": {
+        "artifacts": 0,
+        "candidateCommit": "91854aaf887c22e06ab5d6f6aeb6d8aab07f8cc2",
+        "conclusion": "failure",
+        "reviewerRevision": "fa0697039076ae9c72923cbf34bbc60818d5f3cc",
+        "runId": 46383246779,
+        "runUrl": "https://github.com/gosplash/splash-cv004-review-fixture/actions/runs/46383246779"
+      }
+    },
+    "medianPreparationAndReplayStepSeconds": 19,
+    "ordinaryFullCIRequired": true
+  },
+  "schemaVersion": 1,
+  "sourcePath": "probe/main.splash",
+  "toolchain": {
+    "goArchiveSha256": "2b2cfc7148493da5e73981bffbf3353af381d5f93e789c82c79aff64962eb556",
+    "goArchiveUrl": "https://go.dev/dl/go1.26.3.linux-amd64.tar.gz",
+    "goVersion": "go1.26.3",
+    "profileDigest": "sha256:d7697e7687b1c9de894c9dd58206b686ae7ba7e63c3a8d305e5801d5feadbff9",
+    "schemaVersion": 1
+  },
+  "worker": {
+    "analysisRulesVersion": "9",
+    "digest": "sha256:202b371c05055434b39dca5362e5f40c3fecabb1ecb53fd6aa039518a878acea",
+    "image": "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+    "platform": "linux/amd64",
+    "revision": "9c81550cd4914d0f4a5995fd921a89bb88cd16e7"
+  },
+  "workflow": {
+    "artifactName": "splash-closed-vm-shadow",
+    "id": 435418312,
+    "path": ".github/workflows/closed-vm-shadow.yml",
+    "runAttempt": 1
+  }
+}
