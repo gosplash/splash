@@ -120,10 +120,12 @@ func (r *registry) beginRun(instanceID, invocationID handle) (*instanceEntry, *i
 	return instance, invocation, nil
 }
 
-func (r *registry) run(instanceID, invocationID handle) ([]byte, error) {
+// runWithResult holds the active lease until the caller has finalized its result.
+func (r *registry) runWithResult(instanceID, invocationID handle, project func([]byte, error)) {
 	instance, invocation, err := r.beginRun(instanceID, invocationID)
 	if err != nil {
-		return nil, err
+		project(nil, err)
+		return
 	}
 	defer func() {
 		r.mu.Lock()
@@ -131,7 +133,7 @@ func (r *registry) run(instanceID, invocationID handle) ([]byte, error) {
 		invocation.active = false
 		r.mu.Unlock()
 	}()
-	return instance.run(invocation.context)
+	project(instance.run(invocation.context))
 }
 
 func (r *registry) release(id handle) error {

@@ -103,8 +103,11 @@ func splash_vm_v1_instance_run(instance, invocation C.splash_vm_v1_handle, resul
 		return C.SPLASH_VM_V1_INVALID_ARGUMENT
 	}
 	zeroResult(result)
-	out, err := handles.run(handle(instance), handle(invocation))
-	return recordResult(result, out, err)
+	var returned C.splash_vm_v1_status
+	handles.runWithResult(handle(instance), handle(invocation), func(out []byte, err error) {
+		returned = recordResult(result, out, err)
+	})
+	return returned
 }
 
 //export splash_vm_v1_handle_release

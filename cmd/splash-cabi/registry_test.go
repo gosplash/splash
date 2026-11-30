@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +46,53 @@ func registryInvocation(t *testing.T, r *registry) handle {
 		t.Fatal(err)
 	}
 	return id
+}
+
+func (r *registry) run(instance, invocation handle) ([]byte, error) {
+	var output []byte
+	var err error
+	r.runWithResult(instance, invocation, func(data []byte, fault error) {
+		output, err = data, fault
+	})
+	return output, err
+}
+
+func TestRegistryRemainsBusyWhileReturningResult(t *testing.T) {
+	var r registry
+	instance, err := r.createInstance(registryApplication(t, &r), vm.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := registryInvocation(t, &r)
+	fresh := registryInvocation(t, &r)
+	projecting := make(chan struct{})
+	releaseProjection := make(chan struct{})
+	finished := make(chan struct{})
+	unblock := sync.OnceFunc(func() {
+		close(releaseProjection)
+		<-finished
+	})
+	defer unblock()
+	go func() {
+		defer close(finished)
+		r.runWithResult(instance, active, func([]byte, error) {
+			close(projecting)
+			<-releaseProjection
+		})
+	}()
+	<-projecting
+	if _, err := r.run(instance, fresh); err != errBusy {
+		t.Fatalf("overlapping run during result projection returned %v", err)
+	}
+	for _, id := range []handle{instance, active} {
+		if err := r.release(id); err != errBusy {
+			t.Fatalf("release of %d during result projection returned %v", id, err)
+		}
+	}
+	unblock()
+	if out, err := r.run(instance, fresh); string(out) != "7\n" || err != nil {
+		t.Fatalf("fresh invocation after result projection returned %q, %v", out, err)
+	}
 }
 
 func TestRegistryHandlesAreTypedMonotonicAndReleasable(t *testing.T) {

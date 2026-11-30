@@ -84,8 +84,8 @@ splash_vm_v1_status splash_vm_v1_invocation_cancel(splash_vm_v1_handle invocatio
 
 /*
  * An accepted run consumes its invocation, including pre-canceled runs.
- * Busy rejection preserves a fresh token. One run per instance can be active.
- * Different instances can run concurrently. result is required.
+ * Busy rejection preserves a fresh token. A run stays active through result
+ * finalization. Different instances can run concurrently. result is required.
  */
 splash_vm_v1_status splash_vm_v1_instance_run(
     splash_vm_v1_handle instance, splash_vm_v1_handle invocation, splash_vm_v1_result *result);
