@@ -1,0 +1,151 @@
+"""Contracts for the opt-in typed Warehouse shadow report."""
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from public_test_attribution import ROOT, canonical_identity, compiler_report
+from public_typed_warehouse_shadow import run_sidecar, typed_lane
+
+
+class TypedWarehouseShadowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        scratch = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(scratch.cleanup)
+        cls.compiler = Path(scratch.name) / "splash"
+        subprocess.run(["go", "build", "-o", cls.compiler, "./cmd/splash"], cwd=ROOT, check=True, timeout=120)
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.checkout = self.root / "checkout"
+        self.checkout.mkdir()
+
+    def git(self, *args):
+        return subprocess.check_output([
+            "git", "-c", "user.name=Shadow fixture", "-c", "user.email=fixture@example.test", *args,
+        ], cwd=self.checkout, text=True).strip()
+
+    def commit(self):
+        self.git("add", "--all")
+        self.git("commit", "-qm", "shadow fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def seed_checkout(self, test_name):
+        files = [
+            "go.mod", "cmd/splash/main.go", "internal/vm/reservation_durable.go", "vm/warehouse_commit.go",
+            "examples/authority-review/test_protected_warehouse_admission_input.py",
+            "examples/warehouse-durable-reservation/reservation_store.py",
+            *(f"examples/warehouse-governed/{name}" for name in (
+                "commit_order.splash", "fulfillment.splash", "planning.splash", "catalog.splash", "read.splash",
+            )),
+        ]
+        for name in files:
+            target = self.checkout / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target)
+        tests = self.checkout / "examples/warehouse-durable-reservation/test_worker_integration.py"
+        tests.write_text(
+            "import unittest\n"
+            f"class TypedDurableWorkerTests(unittest.TestCase):\n    def {test_name}(self): pass\n"
+            "class LegacyWorkerTests(unittest.TestCase):\n    def test_legacy(self): self.fail('legacy ran')\n",
+            encoding="utf-8",
+        )
+        self.git("init", "-q")
+        return self.commit()
+
+    def test_exact_typed_capture_keeps_promotion_tree_separate(self):
+        lane = typed_lane(ROOT, self.compiler, self.root / "staged")
+        capture, = lane["sourceCaptures"]
+        rc, checked = compiler_report(self.compiler, ROOT / "examples/warehouse-governed",
+                                      ["check", "commit_order.splash", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(capture["identity"], canonical_identity(checked))
+        self.assertEqual(capture["root"]["declaration"], {
+            "path": "commit_order.splash", "module": "governed_order", "name": "commit_order",
+        })
+        self.assertEqual(capture["root"]["invocationKind"], "tool")
+        self.assertEqual({item["path"] for item in capture["stagedInputs"]},
+                         {"commit_order.splash", "fulfillment.splash", "planning.splash", "catalog.splash"})
+        inputs = {item["path"]: item["role"] for item in lane["inputs"]}
+        self.assertEqual(inputs["examples/warehouse-governed/read.splash"], "promotion_fixture_source")
+        self.assertEqual(inputs["examples/warehouse-durable-reservation/reservation_store.py"], "sqlite_adapter")
+        self.assertEqual(lane["compilerRole"], "inspection_only")
+        self.assertEqual(lane["dependencies"]["completeness"], "unknown")
+        self.assertIn("sqlite_transaction_state_and_worker_scheduling", lane["dependencies"]["unknowns"])
+        self.assertTrue(all(item["status"] == "declared" for item in lane["generatedArtifacts"]))
+
+    def test_report_only_attributes_lineage_without_touching_checkout(self):
+        baseline = self.seed_checkout("test_typed")
+        outside = self.checkout / "examples/warehouse-governed/read.splash"
+        with outside.open("a", encoding="utf-8") as stream:
+            stream.write("\n// Changes the synthetic Git tree, outside the typed closure.\n")
+        candidate = self.commit()
+        output = self.root / "evidence"
+        proposal, replay = run_sidecar(self.checkout, baseline, candidate, self.compiler, output)
+        self.assertIsNone(replay)
+        self.assertEqual(list(output.iterdir()), [output / "proposal.json"])
+        self.assertEqual(json.loads((output / "proposal.json").read_bytes()), proposal)
+        comparison = proposal["comparison"]
+        self.assertEqual(comparison["captures"][0]["status"], "unchanged")
+        self.assertEqual([item["kind"] for item in comparison["reasons"]], ["declared_input_changed"])
+        self.assertEqual(comparison["reasons"][0]["path"], "examples/warehouse-governed/read.splash")
+        self.assertIn("open_world_dependencies", comparison["gaps"])
+        self.assertTrue(proposal["requiresFullSuite"])
+        self.assertEqual(proposal["evidenceReuse"], "unsupported")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.git("rev-parse", "HEAD"), candidate)
+        self.assertFalse(any(path.name == "__pycache__" for path in self.checkout.rglob("*")))
+
+    def test_replay_runs_full_typed_command_even_without_attributed_changes(self):
+        commit = self.seed_checkout("test_typed")
+        output = self.root / "replay"
+        proposal, replay = run_sidecar(self.checkout, commit, commit, self.compiler, output, replay=True)
+        self.assertEqual(proposal["comparison"]["reasons"], [])
+        self.assertEqual(replay["status"], "passed")
+        self.assertEqual(replay["step"]["exitCode"], 0)
+        self.assertIn("test_typed", (output / "typed-worker.stderr").read_text(encoding="utf-8"))
+        self.assertNotIn("test_legacy", (output / "typed-worker.stderr").read_text(encoding="utf-8"))
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_reached_source_edit_uses_exact_typed_root_evidence(self):
+        baseline = self.seed_checkout("test_typed")
+        source = self.checkout / "examples/warehouse-governed/fulfillment.splash"
+        before = source.read_text(encoding="utf-8")
+        self.assertEqual(before.count('println("quote")'), 1)
+        source.write_text(before.replace('println("quote")', 'println("reviewed_quote")'), encoding="utf-8")
+        candidate = self.commit()
+        proposal, _ = run_sidecar(self.checkout, baseline, candidate, self.compiler, self.root / "root-impact")
+        comparison = proposal["comparison"]
+        self.assertEqual(comparison["captures"][0]["status"], "compared")
+        reason, = comparison["reasons"]
+        self.assertEqual(reason["kind"], "checked_root_affected")
+        self.assertEqual(reason["root"], {
+            "path": "commit_order.splash", "module": "governed_order", "name": "commit_order", "kind": "function",
+        })
+        self.assertEqual(reason["witnesses"], [
+            {"capture": "base", "kind": "call_dependency"},
+            {"capture": "candidate", "kind": "call_dependency"},
+        ])
+        self.assertIn("open_world_dependencies", comparison["gaps"])
+
+    def test_empty_unittest_selection_is_ungraded(self):
+        commit = self.seed_checkout("helper")
+        _, replay = run_sidecar(self.checkout, commit, commit, self.compiler, self.root / "empty", replay=True)
+        self.assertEqual(replay["step"]["exitCode"], 0)
+        self.assertEqual(replay["status"], "infrastructure_ungraded")
+
+    def test_output_refuses_existing_paths_and_checkout_paths(self):
+        for output in (self.checkout / "cannot-write", self.root):
+            with self.subTest(output=output), self.assertRaisesRegex(ValueError, "new evidence directory outside"):
+                run_sidecar(self.checkout, "", "", self.compiler, output)
+        self.assertEqual(list(self.checkout.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
