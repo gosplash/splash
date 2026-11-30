@@ -126,6 +126,12 @@ The governed integration receipt uses the `splash-governed-vm-integration-v1:sha
 
 The verifier captures only the required bounded regular files and the optional review-request and signature pair. It checks the canonical authority report and current authorization, then recomputes the typed governed build and integration linkage. The result has `link` with the checked integration and artifact identities and `artifact_bytes` from the same verified snapshot for later grading. Authenticating the origin of a hosted bundle, grading its behavior, and final promotion are separate stages.
 
+### Run governed integration on GitHub
+
+Install [the governed integration workflow](.github/workflows/governed-integration-build.yml) in the protected reviewer repository with `protected_governed_integration.py`, `protected_governed_build.py`, `protected_integration.py`, `protected_build.py`, and `protected_review.py`. Commit the same source policy, integration configuration, build profile, signer list, and required decisions as for offline linkage. One reviewer configuration builds one exact entry or tool.
+
+Dispatch **Protected Splash governed integration build** from the protected default branch with the full current candidate commit. The workflow requires a first attempt, captures that exact candidate and reviewer revision, and rechecks the current tips before uploading `splash-governed-integration-build`. The independent promotion caller authenticates the uploaded record and verifies its evidence separately.
+
 ### Authenticate governed integration evidence
 
 The protected caller can use `protected_governed_hosted_evidence.collect_governed_evidence` with a trusted expected reviewer repository, revision, workflow ID, candidate repository/ref, and candidate commit. It checks the current refs, validates the exact governed workflow and artifact, bounds and checks the archive, and passes it to the independent local verifier. The returned record holds the verified bytes, their GitHub origin and the original trusted origin policy identity. Call `check_governed_freshness` after grading when publishing a hosted result.
