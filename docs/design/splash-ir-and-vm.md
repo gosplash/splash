@@ -103,6 +103,27 @@ Load the application once and keep the instance for repeated runs. Each instance
 
 `Run` returns caller-owned bytes on success or failure. The output limit counts all bytes, including newlines, and rejects a write in full if it would exceed the limit. Earlier writes remain available. Cancellation is cooperative and returns the context's standard cancellation or deadline error when observed. Execution faults can be inspected with `errors.As` and `*vm.Error`, which carries the code, diagnostic detail, dispatched instruction count, and frame depth.
 
+### Closed C ABI v1
+
+The opt-in C library uses the same closed Go API to load v1 artifacts and run `main`. The first validated host is macOS arm64. Build with Go and the local C toolchain, and include the checked-in [v1 header](../../cmd/splash-cabi/splash_vm.h) from the C caller.
+
+```sh
+build_dir=$(mktemp -d)
+CGO_ENABLED=0 go build -o "$build_dir/splash" ./cmd/splash
+CGO_ENABLED=1 go build -tags=splash_c_abi -buildmode=c-archive \
+  -o "$build_dir/libsplash_vm.a" ./cmd/splash-cabi
+xcrun clang -std=c11 -Icmd/splash-cabi cmd/splash-cabi/testdata/consumer.c \
+  "$build_dir/libsplash_vm.a" -o "$build_dir/consumer"
+"$build_dir/splash" build examples/warehouse-vm2/main.splash --target vm -o "$build_dir/warehouse.spb"
+mkdir "$build_dir/runtime"
+(cd "$build_dir/runtime" && env PATH= "$build_dir/consumer" "$build_dir/warehouse.spb")
+python3 -B cmd/splash-cabi/conformance.py "$build_dir/splash"
+```
+
+Use the `splash_vm_v1_` symbols. The application owns its decoded snapshot, and instances can outlive their application handle. For each run, create a fresh invocation token. Cancellation can happen before or during execution. An accepted run consumes its token, and a busy rejection leaves a fresh token available. Calls on distinct instances can execute concurrently. Release each live handle after its use.
+
+The caller provides valid, live C memory for the borrowed artifact span and each output pointer. The header specifies alignment, disjoint storage, synchronization, and result ownership. Each result holds allocator-owned output and diagnostics until `splash_vm_v1_result_dispose`, even after all handles have been released. Stable status codes distinguish cancellation and VM faults. Fault results include the Go VM code text and execution counters. Run the conformance command to check lifecycle and failure controls and to grade the native C consumer against the existing Warehouse and public invoice oracles.
+
 ## Admission, authority and runtime evidence
 
 VM-001 admitted one parameterless `main` and resolved builtin `println` calls on string literals. VM-002 extends admission to top-level named functions in one unannotated, import-free module, with `Int`, `Bool`, and `String` values and `Void` results. The supported forms are literals, local bindings, `if` and `else`, returns, resolved named calls, builtin `println`, integer arithmetic and ordering, integer and boolean equality, and boolean negation. A statement following a termination in the same block is outside this subset. The application entry has no parameters and can omit its result annotation or spell it `Void`. Use the implicit result spelling `fn main()` for Go differential tests because the Go backend fails to generate the required return when `main` has an explicit `Void` result. Loops, records, and module imports remain outside the subset. The internal entry point runs the existing source checks and validates admitted source forms explicitly before lowering. Reject unknown semantic facts, unresolved calls, unsupported syntax, and policy-bearing annotations or operations. A rejected VM input yields a diagnostic without silently changing targets.
