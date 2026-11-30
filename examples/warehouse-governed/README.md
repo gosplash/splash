@@ -18,11 +18,11 @@ The binary loads Splash files from the argument and runs the compiler and VM in 
 
 Run the prebuilt oracle with `--artifact-fixture` to grade the same Warehouse scenario from governed bytecode. Supply a JSON object on standard input with `read`, `commit`, and `shortage` fields containing the base64 artifact bytes for those three roles. The grader can run in an empty directory with an empty `PATH`.
 
+Use this mode inside the protected promotion environment after it has independently checked the candidate and the three artifact selections. The example revalidates each bytecode frame and uses only its own synthetic roles, approvals, and inventory. On success it writes the same transcript as source grading. On a failed check it returns exit 1 without a success transcript.
+
 Use `--typed-order-fixture` to grade the verified `commit_order` export in governed profile 3. Supply the exact bytes in a compact JSON object with one `commit` field containing standard padded base64. A single trailing newline is allowed. The grader runs with an empty working directory and `PATH`.
 
 The prebuilt host provisions synthetic stock and three independently issued orders. It checks two distinct orders through one artifact, an out-of-order attempt with zero store calls, and an atomic live-stock rejection. Each case checks the application result and quote, exact handoff, full balances, and retained receipts. Standard output contains the fixed transcript only after all checks pass. The store lives within the grading process. [Expected typed order transcript](testdata/typed-order-oracle.txt)
-
-Use this mode inside the protected promotion environment after it has independently checked the candidate and the three artifact selections. The example revalidates each bytecode frame and uses only its own synthetic roles, approvals, and inventory. On success it writes the same transcript as source grading. On a failed check it returns exit 1 without a success transcript.
 
 ## Run a promoted Warehouse snapshot
 

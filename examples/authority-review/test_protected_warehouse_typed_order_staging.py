@@ -1,12 +1,13 @@
 import base64
 from dataclasses import replace
 import json
+import os
 import unittest
 
 import protected_warehouse_staging as staging
 from governed_promotion_evidence import verify_governed_bundle
 from protected_review import ReviewFailure, canonical_json
-from test_protected_governed_build import ORDER_TOOL, sha256
+from test_protected_governed_build import FIXTURE, ORDER_TOOL, sha256
 from test_protected_governed_integration import REVIEW_REPOSITORY
 from test_protected_warehouse_staging import IMAGE, WarehouseStagingFixture
 
@@ -77,6 +78,18 @@ class WarehouseTypedOrderStagingTests(WarehouseStagingFixture):
         }
         expected["promotionId"] = "splash-governed-warehouse-typed-order-promotion-v1:sha256:" + sha256(canonical_json(expected))
         self.assertEqual(receipt, expected)
+
+    @unittest.skipUnless(os.environ.get("SPLASH_TEST_ORACLE_IMAGE") == IMAGE, "requires the pinned local Docker image")
+    def test_pinned_linux_grader_stages_the_checked_order_artifact(self):
+        bundle, candidate = self.verified_order()
+        transcript = (FIXTURE / "testdata" / "typed-order-oracle.txt").read_bytes()
+        oracle = replace(self.oracle, transcript=transcript)
+        receipt = staging.stage_warehouse_typed_order_promotion(
+            {"commit": bundle}, candidate, oracle, self.output, check_freshness=lambda: True,
+        )
+        self.assertEqual((self.output / "commit.spb").read_bytes(), bundle.artifact_bytes)
+        self.assertEqual((self.output / "promotion-receipt.json").read_bytes(), canonical_json(receipt))
+        self.assertEqual(receipt["oracle"]["transcriptDigest"], "sha256:" + sha256(transcript))
 
     def test_profile_2_with_matching_checked_selector_is_refused_before_grading(self):
         app = self.repository / "app"
