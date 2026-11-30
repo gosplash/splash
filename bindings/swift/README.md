@@ -54,3 +54,28 @@ xcrun devicectl device uninstall app --device "$DEVICE_UDID" "$PROBE_BUNDLE_ID"
 The grader reconstructs the expected outputs on the host and checks the reported iPhoneOS build marker and current run ID in each result. Retain the selected test device, OS version, signed app identity, compiler revision, and copied result alongside the grade for a device conformance record.
 
 A development-signed probe built with the iPhoneOS 27.2 SDK passed on a physical iPhone 17 running iOS 27.2.1. All 11 Warehouse orders passed, along with the exact limit, pre-cancellation and governed-profile rejection cases. Both nine-case invoice fixtures passed, and the known rounding defect was rejected. The probe ran without foreground activation, and the dedicated app was removed after grading.
+
+## Governed Warehouse on macOS arm64
+
+The opt-in [Warehouse C interface](../../cmd/splash-cabi/splash_warehouse.h) runs one synchronous profile-3 commit with a trusted store callback. It accepts the [supervisor's exact protected promotion input](../../examples/warehouse-durable-reservation/README.md#stage-and-run-a-hosted-typed-promotion), an independent raw receipt digest, and separate order, grant, and issuance values. The store validates the issued request against its own state and records the decision and stock update together.
+
+Build a static archive and import the header through a Clang module. Use both Go build tags to include the closed and governed interfaces in one archive.
+
+```sh
+build_dir=$(mktemp -d)
+CGO_ENABLED=1 go build -trimpath -tags=splash_c_abi,splash_warehouse_c_abi \
+  -buildmode=c-archive -o "$build_dir/libsplash.a" ./cmd/splash-cabi
+cp cmd/splash-cabi/splash_warehouse.h "$build_dir/"
+printf '%s\n' 'module SplashWarehouseABI { header "splash_warehouse.h" export * }' \
+  > "$build_dir/module.modulemap"
+```
+
+Import `SplashWarehouseABI` from Swift and supply a C-compatible synchronous callback. The [Swift conformance host](testdata/WarehouseGoverned.swift) calls the reference SQLite adapter and passes its checked reply back to the committer. The callback's request and reply storage are borrowed for the call. The C function stores disposition and receipt in the caller-owned result even when it reports a VM fault. Reconcile an unknown outcome through the independently controlled store. The synchronous callback owns its own timeout policy.
+
+Run the C and Swift conformance with the local Go toolchain, Python, Xcode and the Swift compiler.
+
+```sh
+python3 -B cmd/splash-cabi/warehouse_conformance.py
+```
+
+The direct C client checks admission, handoff, limits, and malformed results with a simulated store. The Swift client uses actual SQLite in separate processes to verify one durable commit under competing invocations, replay denial after restart, a rejected order, a lost reply, and a VM output fault after commit. The fixture uses profile-3 bytecode and real locally protected build evidence with simulated GitHub metadata. Physical device, Kotlin/JVM, Android, and independently administered hosted governed replay remain separate validation steps.
