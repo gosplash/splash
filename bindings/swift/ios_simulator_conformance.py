@@ -45,8 +45,8 @@ def booted_ios(device):
     raise ValueError("requested device must be an available, already booted iOS simulator")
 
 
-def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
-    target, platform_name, _ = PROBE_TARGETS[sdk_name]
+def build_runtime_archive(stage, library, sdk_name, tags, *, build_cache=None):
+    target, _, _ = PROBE_TARGETS[sdk_name]
     sdk = host_command(["xcrun", "--sdk", sdk_name, "--show-sdk-path"], stage).decode().strip()
     cc = stage / "clang-ios"
     cc.write_text(
@@ -56,6 +56,36 @@ def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
         encoding="utf-8",
     )
     cc.chmod(0o700)
+    env = {
+        **os.environ, "CGO_ENABLED": "1", "GOOS": "ios", "GOARCH": "arm64", "CC": str(cc),
+        "SPLASH_IOS_SDK": sdk, "GOTOOLCHAIN": "local", "GOENV": "off", "GOFLAGS": "",
+        "GOWORK": "off", "GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off",
+    }
+    if build_cache is not None:
+        env["GOCACHE"] = str(build_cache)
+    host_command(
+        ["go", "build", f"-tags={tags}", "-buildmode=c-archive", "-o", library, "./cmd/splash-cabi"],
+        REPO, env=env, timeout=120,
+    )
+    return [
+        "xcrun", "--sdk", sdk_name, "swiftc", "-sdk", sdk, "-target", target,
+        "-swift-version", "6", "-warnings-as-errors", "-parse-as-library",
+    ]
+
+
+def write_probe_info(app, bundle, sdk_name, executable, name):
+    _, platform_name, _ = PROBE_TARGETS[sdk_name]
+    info = {
+        "CFBundleIdentifier": bundle, "CFBundleExecutable": executable, "CFBundleName": name,
+        "CFBundleDisplayName": name, "CFBundlePackageType": "APPL", "CFBundleVersion": "1",
+        "CFBundleShortVersionString": "1.0", "CFBundleSupportedPlatforms": [platform_name],
+        "DTPlatformName": sdk_name, "MinimumOSVersion": "15.0", "UIDeviceFamily": [1, 2],
+        "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False}, "UILaunchScreen": {},
+    }
+    (app / "Info.plist").write_bytes(plistlib.dumps(info))
+
+
+def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
     module = stage / "module"
     module.mkdir()
     header = REPO / "cmd/splash-cabi/splash_vm.h"
@@ -64,19 +94,7 @@ def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
         encoding="utf-8",
     )
     library = stage / "libsplash_vm.a"
-    env = {
-        **os.environ, "CGO_ENABLED": "1", "GOOS": "ios", "GOARCH": "arm64", "CC": str(cc),
-        "SPLASH_IOS_SDK": sdk, "GOTOOLCHAIN": "local", "GOENV": "off", "GOFLAGS": "",
-        "GOWORK": "off", "GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off",
-    }
-    host_command(
-        ["go", "build", "-tags=splash_c_abi", "-buildmode=c-archive", "-o", library, "./cmd/splash-cabi"],
-        REPO, env=env, timeout=120,
-    )
-    swift = [
-        "xcrun", "--sdk", sdk_name, "swiftc", "-sdk", sdk, "-target", target,
-        "-swift-version", "6", "-warnings-as-errors", "-parse-as-library", "-I", module,
-    ]
+    swift = [*build_runtime_archive(stage, library, sdk_name, "splash_c_abi"), "-I", module]
     binding = stage / "SplashVM.o"
     host_command(
         [*swift, "-emit-module", "-emit-module-path", stage / "SplashVM.swiftmodule", "-emit-object",
@@ -87,14 +105,7 @@ def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
         [*swift, "-I", stage, PACKAGE / "testdata/ios_simulator.swift", binding, library, "-o", app / "VMProbe"],
         stage, timeout=120,
     )
-    info = {
-        "CFBundleIdentifier": bundle, "CFBundleExecutable": "VMProbe", "CFBundleName": "Splash VM Probe",
-        "CFBundleDisplayName": "Splash VM Probe", "CFBundlePackageType": "APPL", "CFBundleVersion": "1",
-        "CFBundleShortVersionString": "1.0", "CFBundleSupportedPlatforms": [platform_name],
-        "DTPlatformName": sdk_name, "MinimumOSVersion": "15.0", "UIDeviceFamily": [1, 2],
-        "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False}, "UILaunchScreen": {},
-    }
-    (app / "Info.plist").write_bytes(plistlib.dumps(info))
+    write_probe_info(app, bundle, sdk_name, "VMProbe", "Splash VM Probe")
 
 
 def invoice_grader():

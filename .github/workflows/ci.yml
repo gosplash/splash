@@ -23,7 +23,7 @@ jobs:
       - name: Test public Go embedding
         run: python3 -B examples/warehouse-vm2/embedding_oracle.py "$RUNNER_TEMP/splash-warehouse-vm2"
       - name: Test Swift iOS probe targets
-        run: python3 -B -m unittest discover -s bindings/swift -p test_ios_probe.py
+        run: python3 -B -m unittest discover -s bindings/swift -p 'test_ios*probe.py'
       - name: Test Android probe host handling
         run: python3 -B -m unittest discover -s bindings/android -p 'test_*conformance.py'
       - name: Test Warehouse Governed without a Go toolchain on PATH

@@ -78,4 +78,16 @@ Run the C and Swift conformance with the local Go toolchain, Python, Xcode and t
 python3 -B cmd/splash-cabi/warehouse_conformance.py
 ```
 
-The direct C client checks admission, handoff, limits, and malformed results with a simulated store. The Swift client uses actual SQLite in separate processes to verify one durable commit under competing invocations, replay denial after restart, a rejected order, a lost reply, and a VM output fault after commit. The fixture uses profile-3 bytecode and real locally protected build evidence with simulated GitHub metadata. Physical device, Kotlin/JVM, Android, and independently administered hosted governed replay remain separate validation steps.
+The direct C client checks admission, handoff, limits, and malformed results with a simulated store. The Swift client uses actual SQLite in separate processes to verify one durable commit under competing invocations, replay denial after restart, a rejected order, a lost reply, and a VM output fault after commit. The fixture uses profile-3 bytecode and real locally protected build evidence with simulated GitHub metadata. See the [desktop Kotlin/JVM replay](../README.md#governed-warehouse-on-kotlinjvm) for the same governed ABI. Physical device, Android, and independently administered hosted governed replay remain separate validation steps.
+
+## Governed Warehouse on iOS Simulator
+
+Use a macOS arm64 host with Xcode, Go, Python and an already booted arm64 iOS simulator. Select its UUID with `xcrun simctl list devices booted`.
+
+```sh
+python3 -B bindings/swift/ios_governed_conformance.py --device "$simulator_uuid"
+```
+
+The Swift 6 probe links the Warehouse C ABI and SQLite into the iOS app. The host stages the exact profile-3 envelope, separate receipt pin, grant, issuance and independently provisioned databases in the private app container after installation. Every launch gets a fresh run ID. The host grades the report and durable state separately, including a successful commit, replay denial after restart, a wrong pin before dispatch, insufficient stock, a lost reply after commit and receipt retention after an output fault.
+
+This probe uses the reference SQLite schema and simulated GitHub promotion metadata. Its in-process adapter is a conformance fixture. The script removes its temporary app after grading.
