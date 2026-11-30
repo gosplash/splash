@@ -20,6 +20,19 @@ Run the prebuilt oracle with `--artifact-fixture` to grade the same Warehouse sc
 
 Use this mode inside the protected promotion environment after it has independently checked the candidate and the three artifact selections. The example revalidates each bytecode frame and uses only its own synthetic roles, approvals, and inventory. On success it writes the same transcript as source grading. On a failed check it returns exit 1 without a success transcript.
 
+## Run a promoted Warehouse snapshot
+
+The trusted supervisor supplies the exact SHA-256 of the raw `hosted-promotion-receipt.json` through a separate, authenticated channel. Pass that pin as 64 lowercase hexadecimal digits.
+
+```sh
+env PATH= "$build_dir/warehouse-governed-oracle" --promoted-fixture \
+  --receipt-sha256 "$protected_receipt_sha256" < "$warehouse_envelope"
+```
+
+The bounded stdin envelope is one JSON object with five standard padded base64 strings. Use `hostedReceipt` and `localReceipt` for the unchanged hosted and local promotion receipt bytes. Use `read`, `commit`, and `shortage` for the three staged `.spb` files. Each receipt is limited to 64 KiB and each artifact to 256 KiB.
+
+The host checks the raw pin, the inner receipt digest and identity, the shared candidate tuple, and each role's integration and artifact identity before decoding any bytecode. It reads the V1 fields needed for this handoff and tolerates additional promotion evidence fields. It passes the exact admitted bytes to the existing synthetic scenario, with the same host-owned roles, per-call grants and approvals. A success transcript is written only after it matches the promotion receipt's transcript digest. The host can run without source files or Go on `PATH`.
+
 ## Source and trust boundaries
 
 - [read.splash](read.splash) captures a read-only closure with the exact `governed_read.stock(Int) -> Int?` tool. The trusted host supplies the authenticated reader role and a fresh grant for the requested SKU. The read adapter takes a separate, exact-SKU snapshot from live transaction state for each call.

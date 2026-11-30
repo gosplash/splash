@@ -1,8 +1,11 @@
+import base64
 from copy import deepcopy
 from dataclasses import replace
 from io import BytesIO
 import json
 import os
+import subprocess
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -156,6 +159,14 @@ class HostedWarehousePromotionTests(WarehouseStagingFixture):
         receipt = create_hosted_warehouse_promotion(policy, selectors, self.oracle, self.output,
                                                     provider=provider, grader=self.local_grade)
         self.assert_publication(receipt, policy, selectors, provider, sources, authorized=True)
+        hosted = (self.output / "hosted-promotion-receipt.json").read_bytes()
+        files = {"hostedReceipt": hosted, "localReceipt": (self.output / "promotion-receipt.json").read_bytes()}
+        files.update({role: (self.output / f"{role}.spb").read_bytes() for role in ("read", "commit", "shortage")})
+        envelope = canonical_json({key: base64.b64encode(value).decode("ascii") for key, value in files.items()})
+        with TemporaryDirectory(dir=self.root) as empty:
+            result = subprocess.run([self.native_grader, "--promoted-fixture", "--receipt-sha256", sha256(hosted)],
+                                    input=envelope, capture_output=True, env={"PATH": ""}, cwd=empty, check=False, timeout=10)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, TRANSCRIPT, b""))
 
     def test_staged_receipt_bytes_must_match_the_grading_result(self):
         policy, selectors, provider, _ = self.hosted_fixture()
