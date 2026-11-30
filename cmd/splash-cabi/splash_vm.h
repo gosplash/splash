@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#define SPLASH_VM_V1_MAX_CLOSED_ARTIFACT_BYTES (256 * 1024)
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -63,7 +65,7 @@ typedef struct splash_vm_v1_result {
 uint32_t splash_vm_v1_abi_version(void);
 splash_vm_v1_status splash_vm_v1_default_limits(splash_vm_v1_limits *out);
 
-/* data, out and result are required. The closed v1 span is at most 256 KiB. */
+/* data, out and result are required. The byte limit includes the frame header. */
 splash_vm_v1_status splash_vm_v1_application_load(
     splash_vm_v1_bytes data, uint64_t size, splash_vm_v1_handle *out, splash_vm_v1_result *result);
 

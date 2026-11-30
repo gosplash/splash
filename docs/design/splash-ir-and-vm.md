@@ -147,7 +147,39 @@ python3 -B bindings/swift/conformance.py "$build_dir/splash"
 
 Import `SplashVM` in the client. Create a `ClosedApplication` from artifact `Data`, instantiate with `Limits.defaults` or explicit limits, and pass a fresh `Invocation` to each synchronous `Instance.run`. Class references own the native handles. The application can be released after instantiation. An invocation can signal cancellation from another thread. An overlapping run returns `.busy` and leaves its fresh token available.
 
-`RunResult` returns Swift-owned `Data` and an optional `Failure`. Inspect the output even if the run fails or is canceled. The failure carries a stable `Status` and the VM code and counters when available. The conformance command checks native lifetime and error behavior and reuses the Warehouse and invoice oracles in an empty directory with an empty `PATH`. iOS device and simulator execution and Kotlin/JVM each require separate runtime validation.
+`RunResult` returns Swift-owned `Data` and an optional `Failure`. Inspect the output even if the run fails or is canceled. The failure carries a stable `Status` and the VM code and counters when available. The conformance command checks native lifetime and error behavior and reuses the Warehouse and invoice oracles in an empty directory with an empty `PATH`. iOS device and simulator execution require separate runtime validation.
+
+### Closed Kotlin/JVM embedding
+
+On macOS arm64, Kotlin/JVM can call the v1 shared library through the JDK Foreign Function and Memory API. The reference profile uses locally provisioned Eclipse Temurin 25.0.5.1+2 and Kotlin 2.4.21. Set the paths below to those tools and run from the repository root.
+
+```sh
+build_dir=$(mktemp -d)
+jdk=/absolute/path/to/jdk-25.0.5.1+2/Contents/Home
+kotlinc=/absolute/path/to/kotlinc/bin/kotlinc
+CGO_ENABLED=0 go build -o "$build_dir/splash" ./cmd/splash
+CGO_ENABLED=1 go build -tags=splash_c_abi -buildmode=c-shared \
+  -o "$build_dir/libsplash_vm.dylib" ./cmd/splash-cabi
+JAVA_HOME="$jdk" "$kotlinc" -jdk-home "$jdk" -jvm-target 25 -module-name SplashVM \
+  bindings/kotlin/SplashVM.kt bindings/kotlin/NativeCalls.kt -d "$build_dir/SplashVM.jar"
+JAVA_HOME="$jdk" "$kotlinc" -jdk-home "$jdk" -jvm-target 25 -include-runtime \
+  -classpath "$build_dir/SplashVM.jar" bindings/kotlin/testdata/Consumer.kt -d "$build_dir/consumer.jar"
+"$build_dir/splash" build examples/warehouse-vm2/main.splash --target vm -o "$build_dir/warehouse.spb"
+mkdir "$build_dir/runtime"
+(cd "$build_dir/runtime" && env PATH= "$jdk/bin/java" \
+  --enable-native-access=ALL-UNNAMED --illegal-native-access=deny \
+  -cp "$build_dir/consumer.jar:$build_dir/SplashVM.jar" dev.gosplash.vm.reference.ConsumerKt \
+  "$build_dir/libsplash_vm.dylib" "$build_dir/warehouse.spb")
+python3 -B bindings/kotlin/conformance.py "$build_dir/splash" --java-home "$jdk" --kotlinc "$kotlinc"
+```
+
+Open the library with `dev.gosplash.vm.SplashVM.open(Path)` and use one `SplashVM` per client. The library stays loaded for the process lifetime. Use Kotlin's `use` for the application returned by `load`, the instance returned by `instantiate`, and each token returned by `invocation`. An instance can outlive its application. `defaultLimits()` reads the Go defaults as unsigned values. A successful `close()` can be repeated. Closing an active instance or token throws a `Failure` with `Status.BUSY`, and the handle can be closed after the run returns.
+
+`Instance.run` accepts one token from the same `SplashVM`. An accepted run consumes its token. `Status.BUSY` leaves a fresh token available, and `Invocation.cancel()` can signal from another thread. Read `RunResult.output` even when `RunResult.failure` is set. Output and diagnostics are copied into Kotlin storage before C result disposal. Because output is a JVM byte array, configure an output limit that fits the client’s memory budget.
+
+`load` rejects empty or oversized input with `Status.INVALID_ARGUMENT` before allocating a native span. `SplashVM.MAX_CLOSED_ARTIFACT_BYTES` includes the frame header, and the reference runner reads at most one byte beyond that limit to detect oversized files.
+
+The conformance command checks the FFM layouts, status values, and artifact cap against the C header, checks native handle and fault behavior, and replays the public Warehouse and invoice oracles with an empty runtime directory and `PATH`. This profile covers macOS arm64 desktop JVM. Android, Kotlin/Native, and physical iOS have separate toolchain and runtime requirements.
 
 ## Admission, authority and runtime evidence
 
