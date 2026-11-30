@@ -187,7 +187,7 @@ func (run *durableReservationInvocation) dispatch(ctx context.Context, operation
 	switch reply.State {
 	case BatchNoDispatch:
 		if err := ctx.Err(); err != nil {
-			auditReservation(access.Audit, operation, ReservationCanceledBeforeDispatch, false)
+			auditReservation(access.Audit, operation, ReservationDenied, false)
 			return 0, nil, err
 		}
 		return fail(HostOperationDenied, "durable reservation was not dispatched", ReservationDenied, false)
@@ -202,7 +202,7 @@ func (run *durableReservationInvocation) dispatch(ctx context.Context, operation
 func (reply DurableReservationBatchReply) valid(request ReservationBatchRequest) bool {
 	switch reply.State {
 	case BatchNoDispatch:
-		return (reply.Consumption == DurableUnconsumed || reply.Consumption == DurableConsumed) && reply.Result == (ReservationBatchResult{})
+		return reply.Consumption == DurableUnconsumed && reply.Result == (ReservationBatchResult{})
 	case BatchUnknown:
 		return (reply.Consumption == DurableConsumptionUnknown || reply.Consumption == DurableConsumed) && reply.Result == (ReservationBatchResult{})
 	case BatchCommitted:

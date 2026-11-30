@@ -200,7 +200,7 @@ func decodeAdapterReply(data []byte) (vm.DurableReservationBatchReply, error) {
 	}
 	switch state {
 	case "no_dispatch":
-		if string(result) != "null" {
+		if reply.Consumption != vm.DurableUnconsumed || string(result) != "null" {
 			return reply, invalid
 		}
 		return reply, nil

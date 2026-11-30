@@ -98,6 +98,7 @@ func TestAdapterReplyPreservesExactReceiptAndRejectsAmbiguity(t *testing.T) {
 		{"duplicate receipt field", strings.Replace(commit, `"id":17`, `"id":19,"id":17`, 1)},
 		{"extra document", commit + "{}"},
 		{"missing null result", `{"requestDigest":"` + digest + `","state":"no_dispatch","consumption":"unconsumed"}`},
+		{"consumed without dispatch", `{"requestDigest":"` + digest + `","state":"no_dispatch","consumption":"consumed","result":null}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := decodeAdapterReply([]byte(test.input)); err == nil {

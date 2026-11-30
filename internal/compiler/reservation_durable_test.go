@@ -91,6 +91,7 @@ func TestDurableReservationChecksAuthorityAndReplySeparately(t *testing.T) {
 		{"commit", vm.BatchCommitted, nil, ""},
 		{"known rejection", vm.BatchRejected, nil, ""},
 		{"durable denial", vm.BatchNoDispatch, nil, vm.HostOperationDenied},
+		{"consumed denial", vm.BatchNoDispatch, func(r *vm.DurableReservationBatchReply) { r.Consumption = vm.DurableConsumed }, vm.HostInvalidResponse},
 		{"known consumption and unknown write", vm.BatchUnknown, nil, vm.HostUnavailable},
 		{"different digest", vm.BatchCommitted, func(r *vm.DurableReservationBatchReply) { r.RequestDigest[0] ^= 1 }, vm.HostInvalidResponse},
 		{"invalid receipt", vm.BatchCommitted, func(r *vm.DurableReservationBatchReply) { r.Result.Receipt.ID = 0 }, vm.HostInvalidResponse},
@@ -137,6 +138,25 @@ func TestDurableReservationChecksAuthorityAndReplySeparately(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDurableReservationCanceledStoreDenialRetainsAudit(t *testing.T) {
+	runtime, access := durableFixture(t, "commit", batchLimits, io.Discard)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var audit []vm.ReservationAudit
+	access.Audit = func(event vm.ReservationAudit) { audit = append(audit, event) }
+	var calls int
+	access.Reserve = func(_ context.Context, request vm.DurableReservationBatchRequest) (vm.DurableReservationBatchReply, error) {
+		calls++
+		cancel()
+		return vm.DurableReservationBatchReply{RequestDigest: request.BindingDigest()}, nil
+	}
+	result, err := runtime.RunMainWithDurableReservationBatchContext(ctx, access)
+	if !errors.Is(err, context.Canceled) || calls != 1 || result != (vm.DurableReservationBatchDisposition{}) {
+		t.Fatalf("canceled store denial returned %+v, %v, after %d calls", result, err, calls)
+	}
+	requireReservationAudit(t, audit, batchAudit(vm.ReservationDenied))
 }
 
 func TestDurableReservationCancellationPreservesAuthoritativeCommit(t *testing.T) {
