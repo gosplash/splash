@@ -51,6 +51,8 @@ The role must equal `vm.WarehouseStockReaderRole`, and the requested SKU must ma
 
 Each lookup has fresh limits. Incidental output counts against the private byte limit and is discarded. A reader and its copies share one active invocation. Independent readers can run concurrently. Cancellation is cooperative, so a synchronous adapter must return for the lookup to finish.
 
+The promoted oracle's internal reservation approvals bind the exact hosted receipt, write role, and admitted bytecode in addition to the invocation and ordered request. The trusted host issues each approval from the prepared write runtime. These approvals are single-use within one process. Durable issuance, replay prevention across workers, and reconciliation of uncertain writes require a separate deployment contract.
+
 ## Source and trust boundaries
 
 - [read.splash](read.splash) captures a read-only closure with the exact `governed_read.stock(Int) -> Int?` tool. The trusted host supplies the authenticated reader role and a fresh grant for the requested SKU. The read adapter takes a separate, exact-SKU snapshot from live transaction state for each call.

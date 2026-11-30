@@ -2,13 +2,16 @@ package vm
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"io"
 	"maps"
 	"math"
 	"slices"
 	"sync"
 	"time"
 
+	"gosplash.dev/splash/internal/bytecode"
 	"gosplash.dev/splash/internal/hostops"
 	"gosplash.dev/splash/internal/ir"
 )
@@ -74,11 +77,46 @@ type ReservationBatchApproval struct {
 
 type reservationBatchApprovalState struct {
 	authorization ReservationBatchAuthorization
+	target        *reservationBatchTarget
 	use           approvalUse
+}
+
+type reservationBatchTarget struct {
+	receiptDigest  [sha256.Size]byte
+	role           string
+	artifactDigest [sha256.Size]byte
 }
 
 func NewReservationBatchApproval(authorization ReservationBatchAuthorization) *ReservationBatchApproval {
 	return &ReservationBatchApproval{state: &reservationBatchApprovalState{authorization: authorization}}
+}
+
+// NewPromotedReservationBatchRuntime prepares a promoted Warehouse batch main.
+// The trusted caller supplies identities measured by protected admission.
+func NewPromotedReservationBatchRuntime(program bytecode.Program, output io.Writer, limits Limits,
+	receiptDigest [sha256.Size]byte, role string, artifactDigest [sha256.Size]byte) (*Runtime, error) {
+	if role != "commit" && role != "shortage" {
+		return nil, &Error{Code: InvalidInvocation, Detail: "invalid promoted Warehouse write role"}
+	}
+	if program.Entry < 0 || len(program.ToolExports) != 0 || program.SourceApprovalCapture != "" ||
+		len(program.SourceApprovalGates) != 0 || len(program.HostImports) != 1 ||
+		program.HostImports[0] != ir.HostImportFor(hostops.InventoryReserveBatch()) {
+		return nil, &Error{Code: InvalidBytecode, Detail: "promoted Warehouse write requires a batch main"}
+	}
+	runtime, err := New(program, output, limits)
+	if err != nil {
+		return nil, err
+	}
+	runtime.batchTarget = &reservationBatchTarget{receiptDigest: receiptDigest, role: role, artifactDigest: artifactDigest}
+	return runtime, nil
+}
+
+// NewReservationBatchApproval issues an independently authorized request for
+// this runtime's admitted target. Copies share consumption within this process.
+func (runtime *Runtime) NewReservationBatchApproval(authorization ReservationBatchAuthorization) *ReservationBatchApproval {
+	return &ReservationBatchApproval{state: &reservationBatchApprovalState{
+		authorization: authorization, target: runtime.batchTarget,
+	}}
 }
 
 type ReservationBatchReceipt struct {
@@ -192,7 +230,8 @@ func (runtime *Runtime) reservationBatchRequest(skus, quantities Value) (Reserva
 	return request, true
 }
 
-func (access InventoryReservationBatchAccess) dispatch(ctx context.Context, operation hostops.Contract, request ReservationBatchRequest, disposition *ReservationBatchDisposition) (int64, *Error, error) {
+func (access InventoryReservationBatchAccess) dispatch(ctx context.Context, operation hostops.Contract, request ReservationBatchRequest,
+	target *reservationBatchTarget, disposition *ReservationBatchDisposition) (int64, *Error, error) {
 	fail := func(code ErrorCode, detail string, outcome ReservationOutcome, unknown bool) (int64, *Error, error) {
 		if unknown && disposition != nil {
 			disposition.State = BatchUnknown
@@ -206,6 +245,9 @@ func (access InventoryReservationBatchAccess) dispatch(ctx context.Context, oper
 		return fail(HostOperationDenied, denied, ReservationDenied, false)
 	}
 	state := access.Approval.state
+	if approved := state.target; approved != target && (approved == nil || target == nil || *approved != *target) {
+		return fail(HostOperationDenied, "inventory.reserve_batch approval does not match the artifact target", ReservationDenied, false)
+	}
 	authorization := state.authorization
 	if authorization.Operation != operation || authorization.Request != request ||
 		authorization.Identity != access.Identity || authorization.ExpiresAt.IsZero() ||

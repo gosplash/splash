@@ -62,8 +62,7 @@ func LoadPromotedWarehouseReader(envelope []byte, trustedReceiptSHA256 string, l
 		return nil, fmt.Errorf("%w: %s", ErrInvalidPromotedWarehouseArtifact, err)
 	}
 	state := &instanceState{output: boundedOutput{limit: limits.OutputBytes}}
-	programs := promoted.Programs()
-	state.machine, err = programs.NewReadRuntime(&state.output, limits.runtimeLimits())
+	state.machine, err = promoted.NewReadRuntime(&state.output, limits.runtimeLimits())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidPromotedWarehouseArtifact, err)
 	}

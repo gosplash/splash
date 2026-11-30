@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"gosplash.dev/splash/internal/bytecode"
+	"gosplash.dev/splash/internal/vm"
 )
 
 const (
@@ -25,13 +26,28 @@ const (
 // PromotedFixture owns the role-checked programs and expected transcript digest
 // of one receipt-bound snapshot. Its zero value is invalid.
 type PromotedFixture struct {
-	programs         FixturePrograms
-	transcriptDigest string
+	programs            FixturePrograms
+	transcriptDigest    string
+	hostedReceiptDigest [sha256.Size]byte
+	commitDigest        [sha256.Size]byte
+	shortageDigest      [sha256.Size]byte
 }
 
-// Programs returns the fixture programs without supplying any host grants.
-func (fixture *PromotedFixture) Programs() FixturePrograms {
-	return fixture.programs
+// NewReadRuntime creates an isolated runtime for the promoted stock tool.
+func (fixture *PromotedFixture) NewReadRuntime(output io.Writer, limits vm.Limits) (*vm.Runtime, error) {
+	return fixture.programs.NewReadRuntime(output, limits)
+}
+
+// NewCommitRuntime creates a runtime that requires an approval for this commit target.
+func (fixture *PromotedFixture) NewCommitRuntime(output io.Writer, limits vm.Limits) (*vm.Runtime, error) {
+	return vm.NewPromotedReservationBatchRuntime(fixture.programs.commit, output, limits,
+		fixture.hostedReceiptDigest, "commit", fixture.commitDigest)
+}
+
+// NewShortageRuntime creates a runtime that requires an approval for this shortage target.
+func (fixture *PromotedFixture) NewShortageRuntime(output io.Writer, limits vm.Limits) (*vm.Runtime, error) {
+	return vm.NewPromotedReservationBatchRuntime(fixture.programs.shortage, output, limits,
+		fixture.hostedReceiptDigest, "shortage", fixture.shortageDigest)
 }
 
 // TranscriptDigest returns the recorded SHA-256 with its sha256: prefix.
@@ -57,7 +73,8 @@ func LoadPromotedFixture(input io.Reader, expectedReceipt string) (*PromotedFixt
 	if err != nil {
 		return nil, err
 	}
-	if digestText(hostedBytes) != expectedReceipt {
+	hostedReceiptDigest := sha256.Sum256(hostedBytes)
+	if fmt.Sprintf("%x", hostedReceiptDigest) != expectedReceipt {
 		return nil, errors.New("hosted promotion receipt digest mismatch")
 	}
 	transcriptDigest, err := admitPromotedArtifacts(hostedBytes, localBytes, artifacts)
@@ -68,7 +85,10 @@ func LoadPromotedFixture(input io.Reader, expectedReceipt string) (*PromotedFixt
 	if err != nil {
 		return nil, err
 	}
-	return &PromotedFixture{programs: *programs, transcriptDigest: transcriptDigest}, nil
+	return &PromotedFixture{
+		programs: *programs, transcriptDigest: transcriptDigest, hostedReceiptDigest: hostedReceiptDigest,
+		commitDigest: sha256.Sum256(artifacts.Commit), shortageDigest: sha256.Sum256(artifacts.Shortage),
+	}, nil
 }
 
 func readPromotedEnvelope(data []byte) ([]byte, []byte, fixtureArtifacts, error) {

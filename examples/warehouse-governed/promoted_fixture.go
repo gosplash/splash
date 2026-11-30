@@ -16,7 +16,7 @@ func runPromotedFixture(input io.Reader, output io.Writer, expectedReceipt strin
 		return err
 	}
 	var evidence bytes.Buffer
-	if err := gradeArtifactPrograms(fixture.Programs(), &evidence); err != nil {
+	if err := gradeArtifactPrograms(fixture, &evidence); err != nil {
 		return err
 	}
 	if fmt.Sprintf("sha256:%x", sha256.Sum256(evidence.Bytes())) != fixture.TranscriptDigest() {

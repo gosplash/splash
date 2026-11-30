@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -14,6 +16,7 @@ import (
 	"testing"
 
 	"gosplash.dev/splash/internal/compiler"
+	"gosplash.dev/splash/internal/vm"
 	"gosplash.dev/splash/internal/warehouse"
 )
 
@@ -142,12 +145,77 @@ func TestPromotedFixtureOwnsPreparedPrograms(t *testing.T) {
 	}
 	for range 2 {
 		var output bytes.Buffer
-		if err := gradeArtifactPrograms(promoted.Programs(), &output); err != nil {
+		if err := gradeArtifactPrograms(promoted, &output); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(output.Bytes(), source.Bytes()) {
 			t.Fatalf("prepared fixture output = %q, want %q", &output, &source)
 		}
+	}
+}
+
+func TestPromotedFixtureReservationTargets(t *testing.T) {
+	artifacts := compilePromotedArtifacts(t)
+	load := func(revision string) *warehouse.PromotedFixture {
+		t.Helper()
+		files, pin := promotedTestEnvelope(t, artifacts, []byte("fixture transcript"), func(hosted, _ map[string]any) {
+			hosted["promotionRevision"] = revision
+		})
+		envelope, err := json.Marshal(files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture, err := warehouse.LoadPromotedFixture(bytes.NewReader(envelope), pin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fixture
+	}
+	revision := strings.Repeat("c", 40)
+	fixture := load(revision)
+	commit, err := fixture.NewCommitRuntime(io.Discard, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortage, err := fixture.NewShortageRuntime(io.Discard, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := load(strings.Repeat("d", 40)).NewCommitRuntime(io.Discard, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []vm.ReservationRequest{{SKU: 2307, Quantity: 3}, {SKU: 1412, Quantity: 4}}
+	access, err := authorize(commit, lines, []int64{2307, 1412}, "fixture-invocation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stock, err := vm.NewReservationBatchStock(map[int64]int64{2307: 9, 1412: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	access.Reserve = func(request vm.ReservationBatchRequest) (vm.ReservationBatchResult, error) {
+		calls++
+		return stock.Reserve(request)
+	}
+	for _, runtime := range []*vm.Runtime{shortage, other} {
+		var fault *vm.Error
+		if err := runtime.RunMainWithHost(vm.HostAccess{ReservationBatch: access}); !errors.As(err, &fault) ||
+			fault.Code != vm.HostOperationDenied || fault.Detail != "inventory.reserve_batch approval does not match the artifact target" || calls != 0 {
+			t.Fatalf("different promoted target: calls = %d, error = %v", calls, err)
+		}
+	}
+	reloaded, err := load(revision).NewCommitRuntime(io.Discard, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reloaded.RunMainWithHost(vm.HostAccess{ReservationBatch: access}); err != nil {
+		t.Fatal(err)
+	}
+	quantities, receipt := stock.Snapshot()
+	if calls != 1 || receipt.ID != 1 || quantities[2307] != 6 || quantities[1412] != 6 {
+		t.Fatalf("matching promoted target: calls = %d, receipt = %+v, stock = %v", calls, receipt, quantities)
 	}
 }
 
