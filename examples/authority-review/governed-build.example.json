@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "formatVersion": 1,
+  "profile": 2,
+  "tool": {
+    "path": "read.splash",
+    "module": "governed_read",
+    "name": "stock"
+  }
+}
