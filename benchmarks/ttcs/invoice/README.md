@@ -114,6 +114,41 @@ for source in splash/invoice.splash edited/splash/invoice.splash; do
 done
 ```
 
+### Extended Apple M5 scaling
+
+The follow-up measured 900 and 1,800 cases on the same host and used the same compiler executable, benchmark revision and toolchain versions. The 900-case repeat used the same oracle digest. Each cell below reports the median of 12 oracle-graded samples in milliseconds. [Raw timing records](../../../site/assets/research/invoice-scaling-extension-apple-m5-2026-11-30.json)
+
+**Incremental edit to result**
+
+| Invoice cases | Rust dev | Native Go | Splash through Go | Splash VM | Rust release |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 900 | 259.00 | 354.63 | 370.74 | 17.72 | 741.17 |
+| 1,800 | 310.34 | 544.79 | 577.55 | 30.61 | 1,678.69 |
+
+**Prebuilt native launch and output**
+
+| Invoice cases | Rust dev | Native Go | Splash through Go | Rust release |
+| --- | ---: | ---: | ---: | ---: |
+| 900 | 3.75 | 4.92 | 5.14 | 3.42 |
+| 1,800 | 5.58 | 6.17 | 6.36 | 4.69 |
+
+Each prebuilt measurement launches a native reference executable after one untimed verified launch. Edit measurements include the first launch after replacing the function with the equivalent edited implementation. Both workflows capture output. The VM figures in the edit table include source analysis, lowering, validation and execution. The generated probe grows the source and output with each added case. The 3,600-case Rust dev build exited on `SIGBUS`. The harness published zero matched timing records for that size.
+
+Use the pinned checkout from the earlier sweep. The commands below download and verify the measured executable from its CI run. The source build above is a reproduction of the compiler revision. This extension keeps the 90-second build limit and 30-second launch limit.
+
+```bash
+gh run download 46469096549 --repo gosplash/splash --name splash-darwin-arm64 --dir "$scratch/bin" || exit 1
+binary="$scratch/bin/splash-darwin-arm64"
+printf '%s  %s\n' 2a5f4a5dc2e96124d923770d67ee0437d52304586d45f6f74a2938d27eb9659b "$binary" | shasum -a 256 --check || exit 1
+chmod u+x "$binary"
+for cases in 900 1800 3600; do
+  python3 -B benchmarks/ttcs/invoice/benchmark.py --splash "$binary" \
+    --splash-revision "$revision" --workflow edit --workflow prebuilt --samples 12 \
+    --hardware "Apple M5 (10 cores, 32 GiB)" --case-count "$cases" \
+    > "$scratch/invoice-extension-$cases.json"
+done
+```
+
 ## Apple M5 results
 
 The [raw comparison report](results/rust-comparison-apple-m5.json) contains all 348 timing records, method settings, compiler versions, source revisions, and the oracle SHA-256 digest. Every executable timing passed the nine-case oracle. The run used a 10-core Apple M5 with 32 GiB of memory under ordinary host load, without CPU isolation or OS cache flushing.

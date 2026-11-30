@@ -1,0 +1,1308 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-30",
+  "buildRun": "https://github.com/gosplash/splash/actions/runs/46469096549",
+  "previousReportSha256": "ad5a30e53ec69191650e95df0336ec6f2ccd0b6d34633b0e4f82ff94a73e16eb",
+  "buildTimeoutSeconds": 90,
+  "launchTimeoutSeconds": 30,
+  "unavailableAttempts": [
+    {
+      "cases": 3600,
+      "status": "rustc_signal",
+      "condition": "rust",
+      "command": [
+        "cargo",
+        "build",
+        "--offline",
+        "--locked",
+        "--quiet"
+      ],
+      "signal": "SIGBUS",
+      "timedRecords": 0
+    }
+  ],
+  "reports": [
+    {
+      "host": "macOS-27.0.1-arm64-arm-64bit",
+      "hardware": "Apple M5 (10 cores, 32 GiB)",
+      "samples_per_workflow": 12,
+      "cache_conditions": {
+        "cold": "fresh GOCACHE or Cargo target directory; inherited OS caches and preinstalled Rust standard library",
+        "warm": "same source and workspace after preparation; final native output removed, intermediates retained",
+        "edit": "same prepared workspace and caches; source replaced with quotient-and-remainder rounding",
+        "unchanged": "same workspace, source and caches; prime and time the same language-appropriate rerun command",
+        "prebuilt": "previously built and launched artifact; fresh process",
+        "static": "fresh workspace; warm shared per-lane Go cache or fresh Cargo target directory"
+      },
+      "tool_configuration": "isolated Cargo home, target and build directories; compiler/profile overrides cleared; Go persisted config and external cache disabled; tool path and OS settings inherited",
+      "python": "3.9.6",
+      "versions": {
+        "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.5",
+        "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)\nrelease: 1.100.1\ncommit-hash: 3acc79c0c841844675bc53a605922dbfc441e750\ncommit-date: 2026-11-05\nhost: aarch64-apple-darwin\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.7.1 (sys:0.4.90+curl-8.21.0 system ssl:(SecureTransport) LibreSSL/3.3.6)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Mac OS 27.0.1 [64-bit]",
+        "go": "go version go1.26.3 darwin/arm64",
+        "splash_build_info": "/tmp/splash-v02-next-preview.yZkbnJU9/verified-artifacts/splash-darwin-arm64: go1.26.2\n\tpath\tgosplash.dev/splash/cmd/splash\n\tmod\tgosplash.dev/splash\tv0.0.0-20261130170410-643d0efe4f9c\t\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=arm64\n\tbuild\tGOOS=darwin\n\tbuild\tGOARM64=v8.0\n\tbuild\tvcs=git\n\tbuild\tvcs.revision=643d0efe4f9ccfe01bc803fc0bed1cc0d62db922\n\tbuild\tvcs.time=2026-11-30T17:04:10Z\n\tbuild\tvcs.modified=false",
+        "splash_revision": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
+        "splash_revision_source": "Go build metadata",
+        "splash_sha256": "2a5f4a5dc2e96124d923770d67ee0437d52304586d45f6f74a2938d27eb9659b",
+        "benchmark_revision": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
+        "benchmark_dirty": false
+      },
+      "cases": 900,
+      "oracle_sha256": "469abea7fb16090d4a60c53ce65910a126a4d3b182717aca6f4e10698725aa1d",
+      "ordering": "rotate starting condition each sample within a workflow",
+      "conditions": {
+        "rust": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 278.721666,
+                "build": 141.821708,
+                "execute": 136.899958
+              },
+              {
+                "total": 256.932375,
+                "build": 120.971041,
+                "execute": 135.961334
+              },
+              {
+                "total": 253.497584,
+                "build": 123.200042,
+                "execute": 130.297542
+              },
+              {
+                "total": 263.541916,
+                "build": 123.57225,
+                "execute": 139.969666
+              },
+              {
+                "total": 259.28875,
+                "build": 123.732416,
+                "execute": 135.556334
+              },
+              {
+                "total": 254.923042,
+                "build": 120.317417,
+                "execute": 134.605625
+              },
+              {
+                "total": 248.187542,
+                "build": 122.810375,
+                "execute": 125.377167
+              },
+              {
+                "total": 264.607,
+                "build": 129.869375,
+                "execute": 134.737625
+              },
+              {
+                "total": 267.036625,
+                "build": 120.722333,
+                "execute": 146.314292
+              },
+              {
+                "total": 259.541333,
+                "build": 121.665458,
+                "execute": 137.875875
+              },
+              {
+                "total": 257.116417,
+                "build": 122.967458,
+                "execute": 134.148959
+              },
+              {
+                "total": 258.721209,
+                "build": 124.431209,
+                "execute": 134.29
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 259.0049795,
+                "p95": 278.721666,
+                "min": 248.187542,
+                "max": 278.721666
+              },
+              "build": {
+                "samples": 12,
+                "median": 123.08375,
+                "p95": 141.821708,
+                "min": 120.317417,
+                "max": 141.821708
+              },
+              "execute": {
+                "samples": 12,
+                "median": 135.1469795,
+                "p95": 146.314292,
+                "min": 125.377167,
+                "max": 146.314292
+              }
+            }
+          },
+          "prebuilt": {
+            "samples_ms": [
+              {
+                "total": 3.573167
+              },
+              {
+                "total": 3.486916
+              },
+              {
+                "total": 3.959417
+              },
+              {
+                "total": 3.971709
+              },
+              {
+                "total": 3.577041
+              },
+              {
+                "total": 4.337541
+              },
+              {
+                "total": 3.961375
+              },
+              {
+                "total": 3.960625
+              },
+              {
+                "total": 3.885042
+              },
+              {
+                "total": 3.611417
+              },
+              {
+                "total": 3.611166
+              },
+              {
+                "total": 3.576875
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 3.7482295,
+                "p95": 4.337541,
+                "min": 3.486916,
+                "max": 4.337541
+              }
+            }
+          }
+        },
+        "go": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 345.920292,
+                "build": 205.811625,
+                "execute": 140.108667
+              },
+              {
+                "total": 359.423208,
+                "build": 205.6085,
+                "execute": 153.814708
+              },
+              {
+                "total": 366.229334,
+                "build": 206.212417,
+                "execute": 160.016917
+              },
+              {
+                "total": 348.016667,
+                "build": 202.508084,
+                "execute": 145.508583
+              },
+              {
+                "total": 359.539917,
+                "build": 201.602584,
+                "execute": 157.937333
+              },
+              {
+                "total": 357.185541,
+                "build": 204.185375,
+                "execute": 153.000166
+              },
+              {
+                "total": 349.2835,
+                "build": 204.734583,
+                "execute": 144.548917
+              },
+              {
+                "total": 346.427708,
+                "build": 205.117625,
+                "execute": 141.310083
+              },
+              {
+                "total": 350.140583,
+                "build": 205.953666,
+                "execute": 144.186917
+              },
+              {
+                "total": 352.083667,
+                "build": 211.257667,
+                "execute": 140.826
+              },
+              {
+                "total": 363.819291,
+                "build": 213.407625,
+                "execute": 150.411666
+              },
+              {
+                "total": 361.979875,
+                "build": 213.490125,
+                "execute": 148.48975
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 354.63460399999997,
+                "p95": 366.229334,
+                "min": 345.920292,
+                "max": 366.229334
+              },
+              "build": {
+                "samples": 12,
+                "median": 205.7100625,
+                "p95": 213.490125,
+                "min": 201.602584,
+                "max": 213.490125
+              },
+              "execute": {
+                "samples": 12,
+                "median": 146.9991665,
+                "p95": 160.016917,
+                "min": 140.108667,
+                "max": 160.016917
+              }
+            }
+          },
+          "prebuilt": {
+            "samples_ms": [
+              {
+                "total": 4.883208
+              },
+              {
+                "total": 4.489834
+              },
+              {
+                "total": 5.035458
+              },
+              {
+                "total": 4.398583
+              },
+              {
+                "total": 5.336625
+              },
+              {
+                "total": 4.708916
+              },
+              {
+                "total": 3.92575
+              },
+              {
+                "total": 6.007667
+              },
+              {
+                "total": 6.053
+              },
+              {
+                "total": 4.686834
+              },
+              {
+                "total": 4.9595
+              },
+              {
+                "total": 5.418375
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 4.921354,
+                "p95": 6.053,
+                "min": 3.92575,
+                "max": 6.053
+              }
+            }
+          }
+        },
+        "splash-go": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 372.509541,
+                "build": 216.80925,
+                "execute": 155.700291
+              },
+              {
+                "total": 369.326583,
+                "build": 221.26625,
+                "execute": 148.060333
+              },
+              {
+                "total": 391.609208,
+                "build": 216.647083,
+                "execute": 174.962125
+              },
+              {
+                "total": 373.806292,
+                "build": 218.383375,
+                "execute": 155.422917
+              },
+              {
+                "total": 366.809625,
+                "build": 220.956875,
+                "execute": 145.85275
+              },
+              {
+                "total": 359.980333,
+                "build": 219.618542,
+                "execute": 140.361791
+              },
+              {
+                "total": 370.768458,
+                "build": 223.849208,
+                "execute": 146.91925
+              },
+              {
+                "total": 367.004166,
+                "build": 224.8115,
+                "execute": 142.192666
+              },
+              {
+                "total": 360.1725,
+                "build": 220.016917,
+                "execute": 140.155583
+              },
+              {
+                "total": 371.311375,
+                "build": 219.9255,
+                "execute": 151.385875
+              },
+              {
+                "total": 436.226125,
+                "build": 221.741083,
+                "execute": 214.485042
+              },
+              {
+                "total": 370.7155,
+                "build": 228.093583,
+                "execute": 142.621917
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 370.741979,
+                "p95": 436.226125,
+                "min": 359.980333,
+                "max": 436.226125
+              },
+              "build": {
+                "samples": 12,
+                "median": 220.486896,
+                "p95": 228.093583,
+                "min": 216.647083,
+                "max": 228.093583
+              },
+              "execute": {
+                "samples": 12,
+                "median": 147.48979150000002,
+                "p95": 214.485042,
+                "min": 140.155583,
+                "max": 214.485042
+              }
+            }
+          },
+          "prebuilt": {
+            "samples_ms": [
+              {
+                "total": 5.143292
+              },
+              {
+                "total": 5.146083
+              },
+              {
+                "total": 4.811125
+              },
+              {
+                "total": 4.518375
+              },
+              {
+                "total": 5.695542
+              },
+              {
+                "total": 5.26775
+              },
+              {
+                "total": 4.42075
+              },
+              {
+                "total": 4.88625
+              },
+              {
+                "total": 9.274541
+              },
+              {
+                "total": 4.862459
+              },
+              {
+                "total": 7.27375
+              },
+              {
+                "total": 5.140167
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 5.1417295,
+                "p95": 9.274541,
+                "min": 4.42075,
+                "max": 9.274541
+              }
+            }
+          }
+        },
+        "splash-vm": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 18.859125
+              },
+              {
+                "total": 18.973292
+              },
+              {
+                "total": 17.142541
+              },
+              {
+                "total": 18.553708
+              },
+              {
+                "total": 17.018541
+              },
+              {
+                "total": 17.517166
+              },
+              {
+                "total": 16.726375
+              },
+              {
+                "total": 17.773833
+              },
+              {
+                "total": 17.673125
+              },
+              {
+                "total": 18.619834
+              },
+              {
+                "total": 17.326167
+              },
+              {
+                "total": 18.661459
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 17.723478999999998,
+                "p95": 18.973292,
+                "min": 16.726375,
+                "max": 18.973292
+              }
+            }
+          },
+          "prebuilt": null
+        }
+      },
+      "optimized_release": {
+        "rust-release": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 734.834333,
+                "build": 686.60775,
+                "execute": 48.226583
+              },
+              {
+                "total": 739.018375,
+                "build": 688.073791,
+                "execute": 50.944584
+              },
+              {
+                "total": 721.627125,
+                "build": 678.38025,
+                "execute": 43.246875
+              },
+              {
+                "total": 731.52075,
+                "build": 690.546,
+                "execute": 40.97475
+              },
+              {
+                "total": 774.493625,
+                "build": 704.76775,
+                "execute": 69.725875
+              },
+              {
+                "total": 748.755875,
+                "build": 687.736917,
+                "execute": 61.018958
+              },
+              {
+                "total": 715.571,
+                "build": 673.177625,
+                "execute": 42.393375
+              },
+              {
+                "total": 748.849875,
+                "build": 705.942667,
+                "execute": 42.907208
+              },
+              {
+                "total": 743.32175,
+                "build": 702.442167,
+                "execute": 40.879583
+              },
+              {
+                "total": 753.580541,
+                "build": 702.435958,
+                "execute": 51.144583
+              },
+              {
+                "total": 735.899541,
+                "build": 693.213666,
+                "execute": 42.685875
+              },
+              {
+                "total": 756.043041,
+                "build": 712.690708,
+                "execute": 43.352333
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 741.1700625,
+                "p95": 774.493625,
+                "min": 715.571,
+                "max": 774.493625
+              },
+              "build": {
+                "samples": 12,
+                "median": 691.879833,
+                "p95": 712.690708,
+                "min": 673.177625,
+                "max": 712.690708
+              },
+              "execute": {
+                "samples": 12,
+                "median": 43.299604,
+                "p95": 69.725875,
+                "min": 40.879583,
+                "max": 69.725875
+              }
+            }
+          },
+          "prebuilt": {
+            "samples_ms": [
+              {
+                "total": 3.408583
+              },
+              {
+                "total": 3.743959
+              },
+              {
+                "total": 3.321041
+              },
+              {
+                "total": 3.418792
+              },
+              {
+                "total": 3.783125
+              },
+              {
+                "total": 3.28075
+              },
+              {
+                "total": 3.306541
+              },
+              {
+                "total": 3.416167
+              },
+              {
+                "total": 3.89175
+              },
+              {
+                "total": 3.043375
+              },
+              {
+                "total": 3.82425
+              },
+              {
+                "total": 3.57775
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 3.4174795,
+                "p95": 3.89175,
+                "min": 3.043375,
+                "max": 3.89175
+              }
+            }
+          }
+        }
+      },
+      "case_generation": {
+        "seed": 129,
+        "base_oracle_sha256": "f588ea650c4aca6952b4687ff4ff3ee41cf9a411b19b11471e51db7ac31dd743"
+      }
+    },
+    {
+      "host": "macOS-27.0.1-arm64-arm-64bit",
+      "hardware": "Apple M5 (10 cores, 32 GiB)",
+      "samples_per_workflow": 12,
+      "cache_conditions": {
+        "cold": "fresh GOCACHE or Cargo target directory; inherited OS caches and preinstalled Rust standard library",
+        "warm": "same source and workspace after preparation; final native output removed, intermediates retained",
+        "edit": "same prepared workspace and caches; source replaced with quotient-and-remainder rounding",
+        "unchanged": "same workspace, source and caches; prime and time the same language-appropriate rerun command",
+        "prebuilt": "previously built and launched artifact; fresh process",
+        "static": "fresh workspace; warm shared per-lane Go cache or fresh Cargo target directory"
+      },
+      "tool_configuration": "isolated Cargo home, target and build directories; compiler/profile overrides cleared; Go persisted config and external cache disabled; tool path and OS settings inherited",
+      "python": "3.9.6",
+      "versions": {
+        "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.5",
+        "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)\nrelease: 1.100.1\ncommit-hash: 3acc79c0c841844675bc53a605922dbfc441e750\ncommit-date: 2026-11-05\nhost: aarch64-apple-darwin\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.7.1 (sys:0.4.90+curl-8.21.0 system ssl:(SecureTransport) LibreSSL/3.3.6)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Mac OS 27.0.1 [64-bit]",
+        "go": "go version go1.26.3 darwin/arm64",
+        "splash_build_info": "/tmp/splash-v02-next-preview.yZkbnJU9/verified-artifacts/splash-darwin-arm64: go1.26.2\n\tpath\tgosplash.dev/splash/cmd/splash\n\tmod\tgosplash.dev/splash\tv0.0.0-20261130170410-643d0efe4f9c\t\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=arm64\n\tbuild\tGOOS=darwin\n\tbuild\tGOARM64=v8.0\n\tbuild\tvcs=git\n\tbuild\tvcs.revision=643d0efe4f9ccfe01bc803fc0bed1cc0d62db922\n\tbuild\tvcs.time=2026-11-30T17:04:10Z\n\tbuild\tvcs.modified=false",
+        "splash_revision": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
+        "splash_revision_source": "Go build metadata",
+        "splash_sha256": "2a5f4a5dc2e96124d923770d67ee0437d52304586d45f6f74a2938d27eb9659b",
+        "benchmark_revision": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
+        "benchmark_dirty": false
+      },
+      "cases": 1800,
+      "oracle_sha256": "5a017dd7c120f59c93b44cbb260538a912ae638fbebb8e602e620b3e2c561998",
+      "ordering": "rotate starting condition each sample within a workflow",
+      "conditions": {
+        "rust": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 319.365625,
+                "build": 175.642709,
+                "execute": 143.722916
+              },
+              {
+                "total": 308.349458,
+                "build": 173.839208,
+                "execute": 134.51025
+              },
+              {
+                "total": 311.942708,
+                "build": 174.487667,
+                "execute": 137.455041
+              },
+              {
+                "total": 300.67725,
+                "build": 170.486583,
+                "execute": 130.190667
+              },
+              {
+                "total": 308.638,
+                "build": 176.801167,
+                "execute": 131.836833
+              },
+              {
+                "total": 327.55775,
+                "build": 176.060833,
+                "execute": 151.496917
+              },
+              {
+                "total": 374.490541,
+                "build": 172.098291,
+                "execute": 202.39225
+              },
+              {
+                "total": 306.806459,
+                "build": 174.339459,
+                "execute": 132.467
+              },
+              {
+                "total": 308.737209,
+                "build": 176.210959,
+                "execute": 132.52625
+              },
+              {
+                "total": 308.48175,
+                "build": 170.764458,
+                "execute": 137.717292
+              },
+              {
+                "total": 367.210959,
+                "build": 186.854375,
+                "execute": 180.356584
+              },
+              {
+                "total": 327.191958,
+                "build": 178.763583,
+                "execute": 148.428375
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 310.33995849999997,
+                "p95": 374.490541,
+                "min": 300.67725,
+                "max": 374.490541
+              },
+              "build": {
+                "samples": 12,
+                "median": 175.06518799999998,
+                "p95": 186.854375,
+                "min": 170.486583,
+                "max": 186.854375
+              },
+              "execute": {
+                "samples": 12,
+                "median": 137.5861665,
+                "p95": 202.39225,
+                "min": 130.190667,
+                "max": 202.39225
+              }
+            }
+          },
+          "prebuilt": {
+            "samples_ms": [
+              {
+                "total": 6.143666
+              },
+              {
+                "total": 5.565834
+              },
+              {
+                "total": 4.790625
+              },
+              {
+                "total": 5.685083
+              },
+              {
+                "total": 4.71525
+              },
+              {
+                "total": 8.288375
+              },
+              {
+                "total": 5.634333
+              },
+              {
+                "total": 5.591
+              },
+              {
+                "total": 5.011917
+              },
+              {
+                "total": 5.016209
+              },
+              {
+                "total": 6.537792
+              },
+              {
+                "total": 5.339166
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 5.578417,
+                "p95": 8.288375,
+                "min": 4.71525,
+                "max": 8.288375
+              }
+            }
+          }
+        },
+        "go": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 538.386917,
+                "build": 391.798584,
+                "execute": 146.588333
+              },
+              {
+                "total": 544.901,
+                "build": 392.536542,
+                "execute": 152.364458
+              },
+              {
+                "total": 539.724292,
+                "build": 392.812209,
+                "execute": 146.912083
+              },
+              {
+                "total": 556.551958,
+                "build": 392.070375,
+                "execute": 164.481583
+              },
+              {
+                "total": 537.636958,
+                "build": 399.790833,
+                "execute": 137.846125
+              },
+              {
+                "total": 546.83375,
+                "build": 392.064416,
+                "execute": 154.769334
+              },
+              {
+                "total": 548.073125,
+                "build": 396.503791,
+                "execute": 151.569334
+              },
+              {
+                "total": 553.620875,
+                "build": 390.37225,
+                "execute": 163.248625
+              },
+              {
+                "total": 547.543916,
+                "build": 392.798916,
+                "execute": 154.745
+              },
+              {
+                "total": 544.683375,
+                "build": 391.465125,
+                "execute": 153.21825
+              },
+              {
+                "total": 535.108041,
+                "build": 390.675291,
+                "execute": 144.43275
+              },
+              {
+                "total": 544.579666,
+                "build": 392.641833,
+                "execute": 151.937833
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 544.7921875,
+                "p95": 556.551958,
+                "min": 535.108041,
+                "max": 556.551958
+              },
+              "build": {
+                "samples": 12,
+                "median": 392.30345850000003,
+                "p95": 399.790833,
+                "min": 390.37225,
+                "max": 399.790833
+              },
+              "execute": {
+                "samples": 12,
+                "median": 152.1511455,
+                "p95": 164.481583,
+                "min": 137.846125,
+                "max": 164.481583
+              }
+            }
+          },
+          "prebuilt": {
+            "samples_ms": [
+              {
+                "total": 5.49175
+              },
+              {
+                "total": 5.994208
+              },
+              {
+                "total": 6.177917
+              },
+              {
+                "total": 6.169583
+              },
+              {
+                "total": 7.27925
+              },
+              {
+                "total": 6.341833
+              },
+              {
+                "total": 5.626209
+              },
+              {
+                "total": 5.842209
+              },
+              {
+                "total": 6.535792
+              },
+              {
+                "total": 10.858292
+              },
+              {
+                "total": 5.658584
+              },
+              {
+                "total": 7.525041
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 6.17375,
+                "p95": 10.858292,
+                "min": 5.49175,
+                "max": 10.858292
+              }
+            }
+          }
+        },
+        "splash-go": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 561.426709,
+                "build": 412.214667,
+                "execute": 149.212042
+              },
+              {
+                "total": 564.411,
+                "build": 417.375291,
+                "execute": 147.035709
+              },
+              {
+                "total": 578.340917,
+                "build": 416.748875,
+                "execute": 161.592042
+              },
+              {
+                "total": 549.0425,
+                "build": 403.156875,
+                "execute": 145.885625
+              },
+              {
+                "total": 656.993125,
+                "build": 411.505042,
+                "execute": 245.488083
+              },
+              {
+                "total": 642.376583,
+                "build": 415.587542,
+                "execute": 226.789041
+              },
+              {
+                "total": 724.453958,
+                "build": 410.565416,
+                "execute": 313.888542
+              },
+              {
+                "total": 576.110875,
+                "build": 424.399958,
+                "execute": 151.710917
+              },
+              {
+                "total": 578.888666,
+                "build": 418.951875,
+                "execute": 159.936791
+              },
+              {
+                "total": 580.220791,
+                "build": 415.055833,
+                "execute": 165.164958
+              },
+              {
+                "total": 576.761375,
+                "build": 421.34675,
+                "execute": 155.414625
+              },
+              {
+                "total": 549.474375,
+                "build": 404.220791,
+                "execute": 145.253584
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 577.551146,
+                "p95": 724.453958,
+                "min": 549.0425,
+                "max": 724.453958
+              },
+              "build": {
+                "samples": 12,
+                "median": 415.3216875,
+                "p95": 424.399958,
+                "min": 403.156875,
+                "max": 424.399958
+              },
+              "execute": {
+                "samples": 12,
+                "median": 157.675708,
+                "p95": 313.888542,
+                "min": 145.253584,
+                "max": 313.888542
+              }
+            }
+          },
+          "prebuilt": {
+            "samples_ms": [
+              {
+                "total": 6.182833
+              },
+              {
+                "total": 6.629041
+              },
+              {
+                "total": 6.319458
+              },
+              {
+                "total": 5.235875
+              },
+              {
+                "total": 6.928667
+              },
+              {
+                "total": 7.075333
+              },
+              {
+                "total": 6.290542
+              },
+              {
+                "total": 6.612375
+              },
+              {
+                "total": 6.309459
+              },
+              {
+                "total": 6.429125
+              },
+              {
+                "total": 6.409166
+              },
+              {
+                "total": 6.257584
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 6.364312,
+                "p95": 7.075333,
+                "min": 5.235875,
+                "max": 7.075333
+              }
+            }
+          }
+        },
+        "splash-vm": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 31.189625
+              },
+              {
+                "total": 29.867625
+              },
+              {
+                "total": 29.874083
+              },
+              {
+                "total": 32.584833
+              },
+              {
+                "total": 32.451542
+              },
+              {
+                "total": 31.002625
+              },
+              {
+                "total": 30.626958
+              },
+              {
+                "total": 30.221125
+              },
+              {
+                "total": 30.595333
+              },
+              {
+                "total": 30.7835
+              },
+              {
+                "total": 30.367125
+              },
+              {
+                "total": 30.2255
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 30.6111455,
+                "p95": 32.584833,
+                "min": 29.867625,
+                "max": 32.584833
+              }
+            }
+          },
+          "prebuilt": null
+        }
+      },
+      "optimized_release": {
+        "rust-release": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 1691.948208,
+                "build": 1646.226875,
+                "execute": 45.721333
+              },
+              {
+                "total": 1688.643792,
+                "build": 1641.90475,
+                "execute": 46.739042
+              },
+              {
+                "total": 1676.428125,
+                "build": 1624.356333,
+                "execute": 52.071792
+              },
+              {
+                "total": 1674.632625,
+                "build": 1629.601709,
+                "execute": 45.030916
+              },
+              {
+                "total": 1685.088834,
+                "build": 1637.169375,
+                "execute": 47.919459
+              },
+              {
+                "total": 1680.96125,
+                "build": 1636.132833,
+                "execute": 44.828417
+              },
+              {
+                "total": 1642.553667,
+                "build": 1590.525125,
+                "execute": 52.028542
+              },
+              {
+                "total": 1668.993542,
+                "build": 1624.213084,
+                "execute": 44.780458
+              },
+              {
+                "total": 1644.832208,
+                "build": 1600.225917,
+                "execute": 44.606291
+              },
+              {
+                "total": 1702.924666,
+                "build": 1650.085625,
+                "execute": 52.839041
+              },
+              {
+                "total": 1690.804291,
+                "build": 1641.693041,
+                "execute": 49.11125
+              },
+              {
+                "total": 1656.204166,
+                "build": 1613.301541,
+                "execute": 42.902625
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 1678.6946874999999,
+                "p95": 1702.924666,
+                "min": 1642.553667,
+                "max": 1702.924666
+              },
+              "build": {
+                "samples": 12,
+                "median": 1632.867271,
+                "p95": 1650.085625,
+                "min": 1590.525125,
+                "max": 1650.085625
+              },
+              "execute": {
+                "samples": 12,
+                "median": 46.2301875,
+                "p95": 52.839041,
+                "min": 42.902625,
+                "max": 52.839041
+              }
+            }
+          },
+          "prebuilt": {
+            "samples_ms": [
+              {
+                "total": 5.382
+              },
+              {
+                "total": 5.004041
+              },
+              {
+                "total": 4.858417
+              },
+              {
+                "total": 4.5445
+              },
+              {
+                "total": 5.46925
+              },
+              {
+                "total": 4.737667
+              },
+              {
+                "total": 4.570625
+              },
+              {
+                "total": 4.411375
+              },
+              {
+                "total": 4.417084
+              },
+              {
+                "total": 4.747
+              },
+              {
+                "total": 4.596125
+              },
+              {
+                "total": 4.65075
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 4.6942085,
+                "p95": 5.46925,
+                "min": 4.411375,
+                "max": 5.46925
+              }
+            }
+          }
+        }
+      },
+      "case_generation": {
+        "seed": 129,
+        "base_oracle_sha256": "f588ea650c4aca6952b4687ff4ff3ee41cf9a411b19b11471e51db7ac31dd743"
+      }
+    }
+  ]
+}
