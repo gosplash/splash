@@ -27,6 +27,7 @@ type ModeledOperationReachabilityChange struct {
 	Witness          []AuthorityFunctionID  `json:"witness"`
 	WitnessLength    int                    `json:"witnessLength"`
 	WitnessTruncated bool                   `json:"witnessTruncated"`
+	Owner            *AuthorityModuleID     `json:"owner,omitempty"`
 }
 
 func (a *analysis) modeledOperationSites() map[string]map[string]effects.Operation {
@@ -56,19 +57,36 @@ type reachableOperation struct {
 	operation effects.Operation
 }
 
-func (view sourceAuthorityGraph) reachableOperations(paths callgraph.PathTree) map[string]reachableOperation {
-	var result map[string]reachableOperation
+type operationMembership struct {
+	name  string
+	owner AuthorityModuleID
+}
+
+func (view sourceAuthorityGraph) reachableOperations(root AuthorityFunctionID, paths callgraph.PathTree, scope authorityModuleScope) map[operationMembership]reachableOperation {
 	if len(view.operations) == 0 || len(paths) == 0 {
 		return nil
 	}
+	var result map[operationMembership]reachableOperation
+	addMembership := func(membership operationMembership, key string, op effects.Operation) {
+		previous, seen := result[membership]
+		if !seen || compareAuthorityFunctionIDs(view.ids[key], view.ids[previous.key]) < 0 {
+			if result == nil {
+				result = make(map[operationMembership]reachableOperation)
+			}
+			result[membership] = reachableOperation{key: key, operation: op}
+		}
+	}
+	rootSelected := scope.includesFunction(root)
 	add := func(key string, operations map[string]effects.Operation) {
+		id := view.ids[key]
+		owner := AuthorityModuleID{Path: id.Path, Module: id.Module}
+		ownerSelected := scope != nil && scope.includes(owner)
 		for name, op := range operations {
-			previous, seen := result[name]
-			if !seen || compareAuthorityFunctionIDs(view.ids[key], view.ids[previous.key]) < 0 {
-				if result == nil {
-					result = make(map[string]reachableOperation)
-				}
-				result[name] = reachableOperation{key: key, operation: op}
+			if rootSelected {
+				addMembership(operationMembership{name: name}, key, op)
+			}
+			if ownerSelected {
+				addMembership(operationMembership{name: name, owner: owner}, key, op)
 			}
 		}
 	}
@@ -86,8 +104,8 @@ func (view sourceAuthorityGraph) reachableOperations(paths callgraph.PathTree) m
 	return result
 }
 
-func (comparison *ModeledOperationReachabilityComparison) addRoot(base, head *analysis, oldGraph, newGraph sourceAuthorityGraph, root AuthorityFunctionID, oldPaths, newPaths callgraph.PathTree) {
-	old, next := oldGraph.reachableOperations(oldPaths), newGraph.reachableOperations(newPaths)
+func (comparison *ModeledOperationReachabilityComparison) addRoot(base, head *analysis, oldGraph, newGraph sourceAuthorityGraph, root AuthorityFunctionID, oldPaths, newPaths callgraph.PathTree, scope authorityModuleScope) {
+	old, next := oldGraph.reachableOperations(root, oldPaths, scope), newGraph.reachableOperations(root, newPaths, scope)
 	start := len(comparison.Changes)
 	comparison.addChangedOperations(base, oldGraph, root, oldPaths, old, next, "removed")
 	comparison.addChangedOperations(head, newGraph, root, newPaths, next, old, "added")
@@ -95,14 +113,26 @@ func (comparison *ModeledOperationReachabilityComparison) addRoot(base, head *an
 	if len(changes) != 0 {
 		comparison.Status = ComparisonChanged
 		slices.SortFunc(changes, func(a, b ModeledOperationReachabilityChange) int {
-			return cmp.Compare(a.Operation, b.Operation)
+			if order := cmp.Compare(a.Operation, b.Operation); order != 0 {
+				return order
+			}
+			switch {
+			case a.Owner == nil && b.Owner == nil:
+				return 0
+			case a.Owner == nil:
+				return -1
+			case b.Owner == nil:
+				return 1
+			default:
+				return cmp.Or(cmp.Compare(a.Owner.Path, b.Owner.Path), cmp.Compare(a.Owner.Module, b.Owner.Module))
+			}
 		})
 	}
 }
 
-func (comparison *ModeledOperationReachabilityComparison) addChangedOperations(program *analysis, view sourceAuthorityGraph, root AuthorityFunctionID, paths callgraph.PathTree, operations, other map[string]reachableOperation, kind string) {
-	for name, site := range operations {
-		if _, found := other[name]; found {
+func (comparison *ModeledOperationReachabilityComparison) addChangedOperations(program *analysis, view sourceAuthorityGraph, root AuthorityFunctionID, paths callgraph.PathTree, operations, other map[operationMembership]reachableOperation, kind string) {
+	for membership, site := range operations {
+		if _, found := other[membership]; found {
 			continue
 		}
 		keys, length := paths.PathExcerpt(site.key, diagnostic.WitnessLimit)
@@ -110,10 +140,14 @@ func (comparison *ModeledOperationReachabilityComparison) addChangedOperations(p
 		for i, key := range keys {
 			witness[i] = view.ids[key]
 		}
-		comparison.Changes = append(comparison.Changes, ModeledOperationReachabilityChange{
-			Root: root, Operation: name, Kind: kind, Function: view.ids[site.key],
+		change := ModeledOperationReachabilityChange{
+			Root: root, Operation: membership.name, Kind: kind, Function: view.ids[site.key],
 			Site: program.authorityEvidencePoint(site.operation.Position), End: program.authorityEvidencePoint(site.operation.End),
 			Witness: witness, WitnessLength: length, WitnessTruncated: len(witness) < length,
-		})
+		}
+		if membership.owner != (AuthorityModuleID{}) {
+			change.Owner = &membership.owner
+		}
+		comparison.Changes = append(comparison.Changes, change)
 	}
 }

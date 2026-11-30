@@ -225,9 +225,22 @@ func recordTypeOwners(modules []Module) map[*ast.TypeDecl]map[ast.Node]types.Typ
 	return owners
 }
 
-// checkToolReturnType reports known violations even when part of the return
-// type is unsupported. Each resolved record is visited once, including cycles.
 func checkToolReturnType(fn *ast.FunctionDecl, returnType types.Type, owners map[*ast.TypeDecl]map[ast.Node]types.Type) (violations []diagnostic.Diagnostic, gap token.Position) {
+	gap = VisitToolReturnRecords(fn, returnType, owners, func(record *ast.TypeDecl) {
+		if fields := sensitiveFields(record); len(fields) > 0 {
+			violations = append(violations, policyErrorf("tool.classified_return", fn.Position,
+				"tool fn %q returns type %s which contains sensitive or restricted fields (%s), declared at %s",
+				fn.Name, record.Name, strings.Join(fields, ", "), record.Pos(),
+			))
+		}
+	})
+	return violations, gap
+}
+
+// VisitToolReturnRecords visits the checked return boundary used by tool
+// classification. It reports the first coverage gap and visits each resolved
+// record once, even when the return type is recursive or partially unsupported.
+func VisitToolReturnRecords(fn *ast.FunctionDecl, returnType types.Type, owners map[*ast.TypeDecl]map[ast.Node]types.Type, recordFound func(*ast.TypeDecl)) (gap token.Position) {
 	seen := make(map[*ast.TypeDecl]bool)
 	markGap := func(pos token.Position) {
 		if gap == (token.Position{}) {
@@ -254,12 +267,7 @@ func checkToolReturnType(fn *ast.FunctionDecl, returnType types.Type, owners map
 				return
 			}
 			seen[record] = true
-			if fields := sensitiveFields(record); len(fields) > 0 {
-				violations = append(violations, policyErrorf("tool.classified_return", fn.Position,
-					"tool fn %q returns type %s which contains sensitive or restricted fields (%s), declared at %s",
-					fn.Name, record.Name, strings.Join(fields, ", "), record.Pos(),
-				))
-			}
+			recordFound(record)
 			fieldTypes := owners[record]
 			if fieldTypes == nil || len(record.TypeParams) > 0 {
 				markGap(pos)
@@ -289,7 +297,7 @@ func checkToolReturnType(fn *ast.FunctionDecl, returnType types.Type, owners map
 		markGap(fn.ReturnType.Pos())
 	}
 	visit(returnType, fn.ReturnType.Pos())
-	return violations, gap
+	return gap
 }
 
 // checkRedline emits an error for every redline function that is agent-reachable.

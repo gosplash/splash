@@ -46,7 +46,8 @@ type approvalBypassWork struct {
 }
 
 type approvalSuccessorPair struct {
-	base, head string
+	base, head   string
+	rootSelected bool
 }
 
 type approvalChangeSpan struct {
@@ -56,6 +57,7 @@ type approvalChangeSpan struct {
 }
 
 type approvalPathWork struct {
+	scope                    authorityModuleScope
 	index                    approvalSetIndex
 	bypass                   approvalBypassWork
 	baseEntries, headEntries map[string]string
@@ -163,7 +165,10 @@ func (view sourceAuthorityGraph) requiredApprovalSets(root AuthorityFunctionID, 
 }
 
 func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthorityGraph, root AuthorityFunctionID, oldPaths, newPaths callgraph.PathTree, work *approvalPathWork) {
-	entry := approvalSuccessorPair{base: work.baseEntries[base.roots[root]], head: work.headEntries[head.roots[root]]}
+	entry := approvalSuccessorPair{
+		base: work.baseEntries[base.roots[root]], head: work.headEntries[head.roots[root]],
+		rootSelected: work.scope.includesFunction(root),
+	}
 	reusable := entry.base != "" && entry.head != ""
 	start := len(report.Changes)
 	span, found := work.changesBySuccessorPair[entry]
@@ -187,11 +192,11 @@ func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthority
 		before := base.requiredApprovalSets(root, oldPaths, &sets)
 		after := head.requiredApprovalSets(root, newPaths, &sets)
 		for target, old := range before {
-			report.addTarget(root, target, &sets, old, after[target])
+			report.addTarget(root, target, &sets, old, after[target], work.scope)
 			delete(after, target)
 		}
 		for target, next := range after {
-			report.addTarget(root, target, &sets, nil, next)
+			report.addTarget(root, target, &sets, nil, next, work.scope)
 		}
 	}
 	changes := report.Changes[start:]
@@ -220,8 +225,12 @@ func (report *RequiredApprovalPathComparison) addRoot(base, head sourceAuthority
 	}
 }
 
-func (report *RequiredApprovalPathComparison) addTarget(root, target AuthorityFunctionID, sets *approvalSets, before, after *approvalSetNode) {
+func (report *RequiredApprovalPathComparison) addTarget(root, target AuthorityFunctionID, sets *approvalSets, before, after *approvalSetNode, scope authorityModuleScope) {
+	selectedEndpoint := scope.includesFunction(root) || scope.includesFunction(target)
 	sets.differences(before, after, 0, len(sets.index.ids), func(approval AuthorityFunctionID, added bool) {
+		if !selectedEndpoint && !scope.includesFunction(approval) {
+			return
+		}
 		kind := "removed"
 		if added {
 			kind = "added"

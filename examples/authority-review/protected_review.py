@@ -54,10 +54,16 @@ def load_policy(path):
         policy = json.loads(data, object_pairs_hook=unique_object)
     except (OSError, ValueError) as err:
         raise ReviewFailure("invalid_policy") from err
-    if not isinstance(policy, dict) or set(policy) != POLICY_FIELDS:
+    if not isinstance(policy, dict):
         raise ReviewFailure("invalid_policy")
-    if type(policy["schemaVersion"]) is not int or policy["schemaVersion"] != 1:
+    version = policy.get("schemaVersion")
+    if type(version) is not int or version not in (1, 2):
         raise ReviewFailure("invalid_policy")
+    expected_fields = POLICY_FIELDS if version == 1 else POLICY_FIELDS | {"modules"}
+    if set(policy) != expected_fields:
+        raise ReviewFailure("invalid_policy")
+    if version == 2:
+        validate_modules(policy["modules"])
     root, entry = policy["sourceRoot"], policy["entry"]
     if not literal_path(root) or not literal_path(entry) or not is_source(root, entry):
         raise ReviewFailure("invalid_policy")
@@ -74,6 +80,21 @@ def load_policy(path):
             or len(set(properties)) != len(properties)):
         raise ReviewFailure("invalid_policy")
     return policy, hashlib.sha256(data).hexdigest()
+
+
+def validate_modules(modules):
+    if not isinstance(modules, list) or not modules:
+        raise ReviewFailure("invalid_policy")
+    seen = set()
+    for module in modules:
+        if (not isinstance(module, dict) or set(module) != {"path", "module"}
+                or not literal_path(module["path"])
+                or not isinstance(module["module"], str) or not module["module"]):
+            raise ReviewFailure("invalid_policy")
+        identity = (module["path"], module["module"])
+        if identity in seen:
+            raise ReviewFailure("invalid_policy")
+        seen.add(identity)
 
 
 def is_source(root, path):
@@ -142,18 +163,29 @@ def check(verifier, entry, side):
     return identity["analysisId"]
 
 
-def check_complete_result(result, contract_bytes, baseline_id, candidate_id, properties):
-    digest = "splash-preservation-contract-v1:sha256:" + hashlib.sha256(contract_bytes).hexdigest()
+def check_complete_result(result, contract, contract_bytes):
+    digest = f"splash-preservation-contract-v{contract['schemaVersion']}:sha256:" + hashlib.sha256(contract_bytes).hexdigest()
     comparison = result.get("comparison")
     if result.get("contractId") != digest or not isinstance(comparison, dict):
         raise ReviewFailure("invalid_verifier_result")
-    for side, expected in (("base", baseline_id), ("head", candidate_id)):
+    for side, expected in (("base", contract["baseAnalysisId"]), ("head", contract["headAnalysisId"])):
         check_report = result.get(side)
         identity = check_report.get("identity") if isinstance(check_report, dict) else None
         if (not isinstance(identity, dict) or identity.get("analysisId") != expected
                 or check_report.get("verdict") != "verified"):
             raise ReviewFailure("invalid_verifier_result")
+    if "modules" in contract:
+        checked_modules = result.get("modules")
+        if not isinstance(checked_modules, list) or len(checked_modules) != len(contract["modules"]):
+            raise ReviewFailure("invalid_verifier_result")
+        for module, expected in zip(checked_modules, contract["modules"]):
+            if (not isinstance(module, dict) or module.get("module") != expected
+                    or module.get("basePresent") is not True or module.get("headPresent") is not True):
+                raise ReviewFailure("invalid_verifier_result")
+    elif "modules" in result:
+        raise ReviewFailure("invalid_verifier_result")
     rows = result.get("properties")
+    properties = contract["preserve"]
     if not isinstance(rows, list) or len(rows) != len(properties):
         raise ReviewFailure("invalid_verifier_result")
     changes = {}
@@ -180,7 +212,7 @@ def canonical_json(value):
 
 def review_request(report, changes):
     result = report["preservation"]
-    return canonical_json({
+    payload = {
         "schemaVersion": 1,
         "decision": "authorize",
         "candidateRepository": report["candidateRepository"],
@@ -193,7 +225,10 @@ def review_request(report, changes):
         "contractId": result["contractId"],
         "comparisonSha256": hashlib.sha256(canonical_json(result["comparison"])).hexdigest(),
         "authorizedChanges": changes,
-    })
+    }
+    if "modules" in result:
+        payload["modules"] = [row["module"] for row in result["modules"]]
+    return canonical_json(payload)
 
 
 def verify_review_signature(request, signature, signers):
@@ -251,16 +286,19 @@ def evaluate(policy_path, objects, candidate, binary, *, request_path=None, sign
             if baseline_id != policy["baselineAnalysisId"]:
                 raise ReviewFailure("baseline_identity_mismatch")
             candidate_id = check(verifier, after / entry, "candidate")
-            contract = workspace / "contract.json"
-            contract_bytes = json.dumps({
-                "schemaVersion": 1, "scope": "entryClosure",
+            contract_path = workspace / "contract.json"
+            contract = {
+                "schemaVersion": policy["schemaVersion"], "scope": "entryClosure",
                 "baseAnalysisId": baseline_id, "headAnalysisId": candidate_id,
                 "preserve": policy["preserve"],
-            }).encode("utf-8")
-            contract.write_bytes(contract_bytes)
+            }
+            if "modules" in policy:
+                contract.update(scope="modules", modules=policy["modules"])
+            contract_bytes = json.dumps(contract).encode("utf-8")
+            contract_path.write_bytes(contract_bytes)
             status, result = invoke(
                 verifier, "authority", "preserve", before / entry, after / entry,
-                "--contract", contract, "--json",
+                "--contract", contract_path, "--json",
             )
             verdict = result.get("verdict")
             if result.get("schemaVersion") != 1 or (status, verdict) not in (
@@ -268,7 +306,7 @@ def evaluate(policy_path, objects, candidate, binary, *, request_path=None, sign
             ):
                 raise ReviewFailure("invalid_verifier_result")
             if verdict != "indeterminate":
-                changes = check_complete_result(result, contract_bytes, baseline_id, candidate_id, policy["preserve"])
+                changes = check_complete_result(result, contract, contract_bytes)
         report.update(verdict=verdict, preservation=result)
         if verdict == "review_required":
             request = review_request(report, changes)

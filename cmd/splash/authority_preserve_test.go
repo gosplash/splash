@@ -110,6 +110,7 @@ func TestAuthorityPreserveRejectsAmbiguousContracts(t *testing.T) {
 	_, checked := makeCheckReport(entry)
 	id := checked.Identity.AnalysisID
 	prefix := `{"schemaVersion":1,"scope":"entryClosure","baseAnalysisId":"` + id + `","headAnalysisId":"` + id + `",`
+	modulePrefix := `{"schemaVersion":2,"scope":"modules","baseAnalysisId":"` + id + `","headAnalysisId":"` + id + `","preserve":["declaredAuthority"],`
 	for _, invalid := range []string{
 		prefix + `"preserve":[]}`,
 		prefix + `"preserve":["unrecognized"]}`,
@@ -117,6 +118,12 @@ func TestAuthorityPreserveRejectsAmbiguousContracts(t *testing.T) {
 		prefix + `"preserve":["declaredAuthority"],"preserve":["publicSignatures"]}`,
 		prefix + `"preserve":["declaredAuthority"],"approval":true}`,
 		prefix + `"preserve":["declaredAuthority"]} {}`,
+		prefix + `"preserve":["declaredAuthority"],"modules":null}`,
+		modulePrefix + `"modules":[]}`,
+		modulePrefix + `"modules":[{"module":"warehouse"}]}`,
+		modulePrefix + `"modules":[{"path":"../main.splash","module":"warehouse"}]}`,
+		modulePrefix + `"modules":[{"path":"main.splash","path":"main.splash","module":"warehouse"}]}`,
+		modulePrefix + `"modules":[{"path":"main.splash","module":"warehouse"},{"path":"main.splash","module":"warehouse"}]}`,
 	} {
 		contract := filepath.Join(t.TempDir(), "contract.json")
 		if err := os.WriteFile(contract, []byte(invalid), 0600); err != nil {

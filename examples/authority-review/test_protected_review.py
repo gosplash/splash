@@ -288,6 +288,38 @@ class ProtectedReviewTests(unittest.TestCase):
         self.assertFalse(wider_request.exists())
         self.assertNotIn("reviewAuthorization", report)
 
+    def test_module_contract_requires_its_own_review_signature(self):
+        head = self.reviewable_candidate()
+        entry_request = self.root / "entry.json"
+        self.run_review(head, review_args=("--review-request", entry_request))
+        entry_signature, reviewer_key = self.authorize_test_request(entry_request, "entry-reviewer")
+        signers = self.allow_reviewer(reviewer_key)
+
+        modules = [{"path": "inventory.splash", "module": "inventory"}]
+        self.policy.update(schemaVersion=2, modules=modules)
+        self.policy_path.write_text(json.dumps(self.policy))
+        module_request = self.root / "module.json"
+        blocked = self.run_review(head, review_args=(
+            "--review-request", module_request, "--review-signature", entry_signature, "--allowed-signers", signers,
+        ))
+        self.assertEqual(blocked["verdict"], "review_required")
+        self.assertEqual(blocked["reason"], "invalid_review_signature")
+        request = json.loads(module_request.read_bytes())
+        self.assertTrue(request["contractId"].startswith("splash-preservation-contract-v2:sha256:"))
+        self.assertEqual(request["modules"], modules)
+
+        subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-f", self.root / "entry-reviewer", "-n",
+             "authority-review@gosplash.dev", module_request],
+            capture_output=True, check=True,
+        )
+        authorized = self.run_review(head, expected_exit=0, review_args=(
+            "--review-signature", module_request.with_suffix(".json.sig"), "--allowed-signers", signers,
+        ))
+        self.assertEqual(authorized["verdict"], "authorized")
+        self.assertEqual(authorized["preservation"]["modules"],
+                         [{"module": modules[0], "basePresent": True, "headPresent": True}])
+
     def test_success_without_bound_evidence_is_rejected(self):
         import protected_review
 
