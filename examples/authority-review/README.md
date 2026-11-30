@@ -12,18 +12,34 @@ Provide an HTTPS URL for the approved Linux amd64 Splash executable and record i
 
 Dispatch **Protected Splash authority review** from the protected default branch with the full candidate SHA. The runner verifies the captured baseline identity against the policy, verifies the candidate snapshot, and generates the preservation contract in a temporary review directory. It calls the verifier again to evaluate that contract against fresh captures.
 
+## Authorize a specific change
+
+The protected review repository can grant signing authority through an `allowed_signers` file on its protected default branch. Add each authorized reviewer's OpenSSH public key under the `splash-authority-review` principal, with the review-specific namespace. Keep private keys with their reviewers. [OpenSSH allowed signers](https://man.openbsd.org/ssh-keygen.1#ALLOWED_SIGNERS)
+
+```text
+splash-authority-review namespaces="authority-review@gosplash.dev" ssh-ed25519 <reviewer-public-key>
+```
+
+When complete evidence establishes a protected change, the failed review run retains its report and a `splash-authority-request.json` in the artifact. Use the request from the authenticated review run for the exact candidate and inspect its `authorizedChanges` alongside the full comparison. Sign the file as downloaded if all listed changes are authorized. The signature covers the two commit and analysis identities, protected policy digest, contract ID, comparison digest, verifier digest, and exact changed properties and rows. The runner serializes the request and hashed comparison as compact ASCII JSON with sorted keys and a trailing line feed.
+
+```sh
+ssh-keygen -Y sign -f /path/to/reviewer_key -n authority-review@gosplash.dev splash-authority-request.json
+```
+
+Store the resulting detached signature under `decisions/<candidate-sha>.sig` in the protected review repository. Dispatch the same candidate again after that signature is available on the protected default branch. The workflow evaluates fresh snapshots and uses OpenSSH to verify the signature over the regenerated request against the currently allowed keys. A valid signature produces the outer verdict `authorized` and retains the compiler's `review_required` in the report. A new candidate commit, policy or comparison needs a fresh decision. Removing a key from `allowed_signers` prevents a signature from that key being accepted on subsequent runs. Incomplete evidence cannot yield a review request or an authorization.
+
 ## Consume the result
 
-Use the authenticated run in the reviewer-owned repository and its `splash-authority-review` artifact. Match the trusted workflow and policy revision, success conclusion, configured repository, and exact candidate SHA. The report binds both Git commits, the protected policy digest, the verifier digest and the nested preservation result. A passing result requires `preserved` with complete agreement for every selected property. A prerequisite failure can leave the artifact absent, so require both a successful trusted run and its matching report.
+Use the authenticated run in the reviewer-owned repository and its `splash-authority-review` artifact. Match the trusted workflow and policy revision, success conclusion, configured repository, and exact candidate SHA. The report binds both Git commits, the protected policy digest, the verifier digest and the nested preservation result. A passing result carries `preserved` with complete agreement for every selected property, or `authorized` with a valid review decision for the changed properties. An authorized report records the signing principal and digests of the exact request and signature. A prerequisite failure can leave the artifact absent, so require both a successful trusted run and its matching report.
 
-The path allowlist permits source-only changes in the configured application directory. The preservation evidence covers the configured entry and its transitive imports. Unimported files and other entry points need their own review before relying on any preservation guarantee for them. Artifact promotion and acceptance of authorized authority changes require separate workflow stages.
+The path allowlist permits source-only changes in the configured application directory. The preservation evidence covers the configured entry and its transitive imports. Unimported files and other entry points need their own review before relying on any preservation guarantee for them. Artifact promotion requires a separate workflow stage.
 
 ## Exercise the gate locally
 
-From the Splash repository root with Go, Git, and Python 3 installed:
+From the Splash repository root with Go, Git, Python 3, and an OpenSSH version with `ssh-keygen -Y` installed:
 
 ```sh
 python3 -B -m unittest discover -s examples/authority-review -p test_protected_review.py -v
 ```
 
-The fixture builds the current Splash binary, creates disposable Git repositories, and invokes the same local evaluator used by the workflow. It covers changes to candidate copies of the baseline, policy, compiler, and workflow, a reported success supplied as candidate data, a stale imported snapshot, and a preserving edit. The tests also confirm executable digest checking, rejection of a nonregular source entry, a selected change requiring review, and rejection when comparison evidence is missing or contradicts the summary.
+The fixture builds the current Splash binary, creates disposable Git repositories and signing keys, and invokes the same local evaluator used by the workflow. It covers changes to candidate-side review inputs, stale imported source, a preserving edit, and rejection of missing or contradictory comparison evidence. It also checks that a signed review decision applies to the exact comparison and candidate and that unrecognized signing keys are refused.

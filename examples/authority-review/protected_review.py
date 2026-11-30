@@ -13,6 +13,8 @@ COMMIT_ID = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 ANALYSIS_ID = re.compile(r"splash-analysis-v1:sha256:[0-9a-f]{64}")
 REPOSITORY = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+REVIEW_PRINCIPAL = "splash-authority-review"
+REVIEW_NAMESPACE = "authority-review@gosplash.dev"
 POLICY_FIELDS = frozenset((
     "schemaVersion", "candidateRepository", "baselineCommit", "baselineAnalysisId",
     "sourceRoot", "entry", "preserve", "verifierUrl", "verifierSha256",
@@ -140,7 +142,7 @@ def check(verifier, entry, side):
     return identity["analysisId"]
 
 
-def check_preserved_result(result, contract_bytes, baseline_id, candidate_id, properties):
+def check_complete_result(result, contract_bytes, baseline_id, candidate_id, properties):
     digest = "splash-preservation-contract-v1:sha256:" + hashlib.sha256(contract_bytes).hexdigest()
     comparison = result.get("comparison")
     if result.get("contractId") != digest or not isinstance(comparison, dict):
@@ -154,17 +156,65 @@ def check_preserved_result(result, contract_bytes, baseline_id, candidate_id, pr
     rows = result.get("properties")
     if not isinstance(rows, list) or len(rows) != len(properties):
         raise ReviewFailure("invalid_verifier_result")
+    changes = {}
     for row, name in zip(rows, properties):
         if (not isinstance(row, dict) or row.get("property") != name
-                or row.get("status") != "unchanged" or row.get("complete") is not True):
+                or row.get("status") not in ("unchanged", "changed") or row.get("complete") is not True):
             raise ReviewFailure("invalid_verifier_result")
         detail = comparison.get(name)
-        if (not isinstance(detail, dict) or detail.get("status") != "unchanged"
-                or detail.get("complete", True) is not True or detail.get("changes") != []):
+        status = row["status"]
+        if (not isinstance(detail, dict) or detail.get("status") != status
+                or detail.get("complete", True) is not True or not isinstance(detail.get("changes"), list)
+                or bool(detail["changes"]) != (status == "changed")):
             raise ReviewFailure("invalid_verifier_result")
+        if status == "changed":
+            changes[name] = detail
+    if bool(changes) != (result["verdict"] == "review_required"):
+        raise ReviewFailure("invalid_verifier_result")
+    return changes
 
 
-def evaluate(policy_path, objects, candidate, binary):
+def canonical_json(value):
+    return (json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii")
+
+
+def review_request(report, changes):
+    result = report["preservation"]
+    return canonical_json({
+        "schemaVersion": 1,
+        "decision": "authorize",
+        "candidateRepository": report["candidateRepository"],
+        "baselineCommit": report["baselineCommit"],
+        "candidateCommit": report["candidateCommit"],
+        "policySha256": report["policySha256"],
+        "verifierSha256": report["verifierSha256"],
+        "baselineAnalysisId": result["base"]["identity"]["analysisId"],
+        "candidateAnalysisId": result["head"]["identity"]["analysisId"],
+        "contractId": result["contractId"],
+        "comparisonSha256": hashlib.sha256(canonical_json(result["comparison"])).hexdigest(),
+        "authorizedChanges": changes,
+    })
+
+
+def verify_review_signature(request, signature, signers):
+    signature_bytes = signature.read_bytes()
+    with TemporaryDirectory(prefix="splash-review-signature-") as temporary:
+        captured_signature = Path(temporary) / "decision.sig"
+        captured_signature.write_bytes(signature_bytes)
+        verified = subprocess.run(
+            ["ssh-keygen", "-Y", "verify", "-f", signers, "-I", REVIEW_PRINCIPAL,
+             "-n", REVIEW_NAMESPACE, "-s", captured_signature],
+            input=request, capture_output=True,
+        )
+    if verified.returncode:
+        raise ReviewFailure("invalid_review_signature")
+    return {
+        "principal": REVIEW_PRINCIPAL,
+        "signatureSha256": hashlib.sha256(signature_bytes).hexdigest(),
+    }
+
+
+def evaluate(policy_path, objects, candidate, binary, *, request_path=None, signature=None, signers=None):
     report = {"schemaVersion": 1, "verdict": "indeterminate"}
     try:
         policy, policy_digest = load_policy(policy_path)
@@ -217,9 +267,18 @@ def evaluate(policy_path, objects, candidate, binary):
                 (0, "preserved"), (1, "review_required"), (1, "indeterminate"),
             ):
                 raise ReviewFailure("invalid_verifier_result")
-            if verdict == "preserved":
-                check_preserved_result(result, contract_bytes, baseline_id, candidate_id, policy["preserve"])
+            if verdict != "indeterminate":
+                changes = check_complete_result(result, contract_bytes, baseline_id, candidate_id, policy["preserve"])
         report.update(verdict=verdict, preservation=result)
+        if verdict == "review_required":
+            request = review_request(report, changes)
+            report["reviewRequestSha256"] = hashlib.sha256(request).hexdigest()
+            if request_path is not None:
+                with request_path.open("xb") as output:
+                    output.write(request)
+            if signature is not None:
+                authorization = verify_review_signature(request, signature, signers)
+                report.update(verdict="authorized", reviewAuthorization=authorization)
     except ReviewFailure as failure:
         report.update(reason=failure.reason, **failure.evidence)
     except OSError:
@@ -233,10 +292,18 @@ def main():
     parser.add_argument("--objects", type=Path, required=True)
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--verifier", type=Path, required=True)
+    parser.add_argument("--review-request", type=Path)
+    parser.add_argument("--review-signature", type=Path)
+    parser.add_argument("--allowed-signers", type=Path)
     args = parser.parse_args()
-    report = evaluate(args.policy, args.objects, args.candidate, args.verifier)
+    if (args.review_signature is None) != (args.allowed_signers is None):
+        parser.error("--review-signature and --allowed-signers are required together")
+    report = evaluate(
+        args.policy, args.objects, args.candidate, args.verifier,
+        request_path=args.review_request, signature=args.review_signature, signers=args.allowed_signers,
+    )
     print(json.dumps(report, separators=(",", ":")))
-    return 0 if report["verdict"] == "preserved" else 1
+    return 0 if report["verdict"] in ("preserved", "authorized") else 1
 
 
 if __name__ == "__main__":

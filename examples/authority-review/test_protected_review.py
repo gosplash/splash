@@ -68,11 +68,11 @@ class ProtectedReviewTests(unittest.TestCase):
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD").decode().strip()
 
-    def run_review(self, candidate, binary=None, *, expected_exit=1, objects=None):
+    def run_review(self, candidate, binary=None, *, expected_exit=1, objects=None, review_args=()):
         completed = subprocess.run(
             ["python3", "-B", HERE / "protected_review.py", "--policy", self.policy_path,
              "--objects", objects or self.repository / ".git", "--candidate", candidate,
-             "--verifier", binary or self.binary],
+             "--verifier", binary or self.binary, *review_args],
             capture_output=True,
         )
         self.assertEqual(completed.returncode, expected_exit, completed.stderr.decode())
@@ -163,6 +163,102 @@ class ProtectedReviewTests(unittest.TestCase):
         self.assertEqual(report["verdict"], "review_required")
         changes = report["preservation"]["comparison"]["declaredAuthority"]["changes"]
         self.assertEqual(changes[0]["added"], ["DB.write"])
+
+    def authorize_test_request(self, request, key_name):
+        key = self.root / key_name
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True)
+        subprocess.run(
+            ["ssh-keygen", "-Y", "sign", "-f", key, "-n", "authority-review@gosplash.dev", request],
+            capture_output=True, check=True,
+        )
+        return request.with_suffix(".json.sig"), key.with_suffix(".pub").read_text()
+
+    def reviewable_candidate(self):
+        return self.commit({"app/inventory.splash": self.files["app/inventory.splash"]
+                            + "fn maintenance() needs DB.write {}\n"})
+
+    def allow_reviewer(self, public_key):
+        signers = self.root / "allowed-signers"
+        signers.write_text('splash-authority-review namespaces="authority-review@gosplash.dev" ' + public_key)
+        return signers
+
+    def test_authorized_review_is_bound_to_the_fresh_comparison(self):
+        head = self.reviewable_candidate()
+        request = self.root / "request.json"
+        pending = self.run_review(head, review_args=("--review-request", request))
+        self.assertEqual(pending["verdict"], "review_required")
+        payload = json.loads(request.read_bytes())
+        self.assertEqual(payload["decision"], "authorize")
+        self.assertEqual(payload["candidateRepository"], self.policy["candidateRepository"])
+        self.assertEqual(payload["baselineCommit"], self.baseline)
+        self.assertEqual(payload["candidateCommit"], head)
+        self.assertEqual(payload["baselineAnalysisId"], self.policy["baselineAnalysisId"])
+        self.assertEqual(payload["candidateAnalysisId"], pending["preservation"]["head"]["identity"]["analysisId"])
+        self.assertEqual(payload["policySha256"], hashlib.sha256(self.policy_path.read_bytes()).hexdigest())
+        self.assertEqual(payload["verifierSha256"], self.policy["verifierSha256"])
+        self.assertEqual(payload["contractId"], pending["preservation"]["contractId"])
+        comparison = json.dumps(pending["preservation"]["comparison"], sort_keys=True, separators=(",", ":")) + "\n"
+        self.assertEqual(payload["comparisonSha256"], hashlib.sha256(comparison.encode("ascii")).hexdigest())
+        self.assertEqual(set(payload["authorizedChanges"]), {"declaredAuthority", "publicSignatures"})
+        self.assertEqual(payload["authorizedChanges"]["declaredAuthority"]["changes"][0]["added"], ["DB.write"])
+        signature, public_key = self.authorize_test_request(request, "reviewer")
+        signers = self.allow_reviewer(public_key)
+        arguments = ("--review-signature", signature, "--allowed-signers", signers)
+        accepted = self.run_review(head, expected_exit=0, review_args=arguments)
+        self.assertEqual(accepted["verdict"], "authorized")
+        self.assertEqual(accepted["preservation"]["verdict"], "review_required")
+        self.assertEqual(accepted["reviewRequestSha256"], hashlib.sha256(request.read_bytes()).hexdigest())
+        self.assertEqual(accepted["reviewAuthorization"]["signatureSha256"],
+                         hashlib.sha256(signature.read_bytes()).hexdigest())
+
+        original_policy = self.policy_path.read_text()
+        self.policy_path.write_text(original_policy + "\n")
+        changed_policy = self.run_review(head, review_args=arguments)
+        self.assertEqual(changed_policy["verdict"], "review_required")
+        self.assertEqual(changed_policy["reason"], "invalid_review_signature")
+        self.policy_path.write_text(original_policy)
+
+        updated = self.commit({"app/inventory.splash":
+                               (self.repository / "app/inventory.splash").read_text().replace("5", "6")})
+        rejected = self.run_review(updated, review_args=arguments)
+        self.assertEqual(rejected["verdict"], "review_required")
+        self.assertEqual(rejected["reason"], "invalid_review_signature")
+        self.assertNotIn("reviewAuthorization", rejected)
+
+        self.git("reset", "--hard", head)
+        self.git("commit", "--allow-empty", "-qm", "same capture, new commit")
+        rerecorded = self.git("rev-parse", "HEAD").decode().strip()
+        rejected = self.run_review(rerecorded, review_args=arguments)
+        self.assertEqual(rejected["reason"], "invalid_review_signature")
+
+        self.git("reset", "--hard", head)
+        unverified = self.commit({"app/main.splash": "module warehouse\nfn untyped() -> Int { return true }\n"})
+        no_request = self.root / "unverified.json"
+        blocked = self.run_review(unverified, review_args=(*arguments, "--review-request", no_request))
+        self.assertEqual(blocked["verdict"], "indeterminate")
+        self.assertFalse(no_request.exists())
+
+    def test_signature_requires_an_authorized_key_and_exact_request(self):
+        head = self.reviewable_candidate()
+        request = self.root / "request.json"
+        self.run_review(head, review_args=("--review-request", request))
+        original = request.read_bytes()
+        unauthorized, _ = self.authorize_test_request(request, "other-reviewer")
+        unknown_signature = self.root / "unknown.sig"
+        unauthorized.rename(unknown_signature)
+
+        data = json.loads(original)
+        data["authorizedChanges"] = {}
+        request.write_text(json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n")
+        wrong_request, public_key = self.authorize_test_request(request, "reviewer")
+        signers = self.allow_reviewer(public_key)
+        for signature in (unknown_signature, wrong_request):
+            with self.subTest(signature=signature.name):
+                report = self.run_review(head, review_args=(
+                    "--review-signature", signature, "--allowed-signers", signers,
+                ))
+                self.assertEqual(report["verdict"], "review_required")
+                self.assertEqual(report["reason"], "invalid_review_signature")
 
     def test_success_without_bound_evidence_is_rejected(self):
         import protected_review
