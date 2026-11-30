@@ -69,7 +69,9 @@ class GovernedIOSProbeTests(unittest.TestCase):
                     with patch("ios_governed_conformance.build_runtime_archive") as rebuild:
                         build_app(root, app, "example.warehouse.probe", sdk_name=sdk, xcframework=framework)
                 rebuild.assert_not_called()
-                swift = next(call.args[0] for call in run.call_args_list if "swiftc" in call.args[0])
+                link = next(call for call in run.call_args_list if "swiftc" in call.args[0])
+                self.assertEqual(link.kwargs["timeout"], 300)
+                swift = link.args[0]
                 self.assertEqual(swift[:8], ["xcrun", "--sdk", sdk, "swiftc", "-sdk", "/fixture/sdk", "-target", target])
                 self.assertEqual(swift[swift.index("-I") + 1], framework / identifier / "Headers")
                 self.assertIn(framework / identifier / "libsplash_warehouse.a", swift)

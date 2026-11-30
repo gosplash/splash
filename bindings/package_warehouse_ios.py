@@ -202,7 +202,8 @@ def grade_warehouse_ios(archive, expected_sha, device):
         subprocess.run(
             [sys.executable, "-B", REPO / "bindings/swift/ios_governed_conformance.py", "--xcframework",
              root / FRAMEWORK, "--device", str(device)],
-            cwd=REPO, check=True, timeout=600,
+            # Allow both Swift receiver builds plus the simulator replay.
+            cwd=REPO, check=True, timeout=900,
         )
 
 
