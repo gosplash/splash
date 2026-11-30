@@ -7,7 +7,10 @@ import sys
 
 from promotion_evidence import read_object
 from protected_build import sha256
-from protected_hosted_warehouse_promotion import create_hosted_warehouse_promotion, pin_policy
+from protected_hosted_warehouse_promotion import (
+    create_hosted_warehouse_promotion, create_hosted_warehouse_typed_order_promotion,
+    pin_policy, pin_typed_order_policy,
+)
 from protected_promotion import DIGEST, IMAGE, ORACLE_LIMIT
 from protected_review import ReviewFailure, matches, read_regular
 from protected_warehouse_staging import WarehouseOracle
@@ -36,7 +39,8 @@ def load_inputs(args):
 
     if oracle["transcriptDigest"] != "sha256:" + sha256(transcript):
         raise ReviewFailure("warehouse_transcript_digest_mismatch")
-    policy = pin_policy(dict(
+    validate_policy = pin_typed_order_policy if args.typed_order else pin_policy
+    policy = validate_policy(dict(
         config, candidateCommit=args.candidate, promotionRepository=args.promotion_repository,
         promotionRepositoryId=args.promotion_repository_id, promotionBranch=args.promotion_branch,
         promotionRevision=args.promotion_revision,
@@ -46,14 +50,17 @@ def load_inputs(args):
     return policy, selectors, WarehouseOracle(args.grader, oracle["graderDigest"], oracle["image"], transcript)
 
 
-def main(argv=None, *, promote=create_hosted_warehouse_promotion):
+def main(argv=None, *, promote=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("config", "selectors", "grader", "transcript", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("candidate", "promotion-repository", "promotion-branch", "promotion-revision"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--promotion-repository-id", type=int, required=True)
+    parser.add_argument("--typed-order", action="store_true")
     args = parser.parse_args(argv)
+    if promote is None:
+        promote = create_hosted_warehouse_typed_order_promotion if args.typed_order else create_hosted_warehouse_promotion
     try:
         policy, selectors, oracle = load_inputs(args)
         promote(policy, selectors, oracle, args.output)

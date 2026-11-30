@@ -102,12 +102,12 @@ class WarehouseStagingFixture(GovernedIntegrationFixture):
             bundles[role] = verify_governed_bundle(path, config, self.baseline, self.reviewer / ".git")
         return bundles, CandidatePin(config["candidateRepository"], config["candidateRef"], self.baseline)
 
-    def local_grade(self, executable, image, cases):
+    def local_grade(self, executable, image, cases, *, arguments=("--artifact-fixture",)):
         self.assertEqual(executable.read_bytes(), self.linux_grader.read_bytes())
         self.assertEqual(image, IMAGE)
         self.assertEqual(len(cases), 1)
         case = cases[0]
-        self.assertEqual(case["args"], ["--artifact-fixture"])
+        self.assertEqual(case["args"], list(arguments))
         result = subprocess.run([self.native_grader, *case["args"]], input=case["stdin"].encode("ascii"),
                                 capture_output=True, cwd=self.root, env={"PATH": ""}, check=False, timeout=10)
         if (result.returncode, result.stdout, result.stderr) != (0, case["stdout"].encode("utf-8"), b""):

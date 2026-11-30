@@ -13,7 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 from protected_hosted_warehouse_promotion import create_hosted_warehouse_promotion
 from protected_review import ReviewFailure, canonical_json
 from protected_warehouse_staging import stage_warehouse_promotion
-from test_protected_governed_build import sha256
+from test_protected_governed_build import FIXTURE, ORDER_TOOL, sha256
 from test_protected_governed_hosted_evidence import ARTIFACT, WORKFLOW
 from test_protected_governed_integration import TOOL
 from test_protected_warehouse_staging import IMAGE, TRANSCRIPT, WarehouseStagingFixture
@@ -51,14 +51,15 @@ class LocalProvider:
 
 
 class HostedWarehousePromotionFixture(WarehouseStagingFixture):
-    def hosted_fixture(self, *, authorized=False):
+    def hosted_fixture(self, *, authorized=False, typed_order=False):
         candidate = self.baseline
         if authorized:
             candidate = self.changed_warehouse_order()
             self.git("checkout", "-q", "--detach", self.baseline)
         provider = LocalProvider()
         policy = {
-            "schemaVersion": 1, "promotionRepository": "example/promotion", "promotionRepositoryId": 70,
+            "schemaVersion": 2 if typed_order else 1,
+            "promotionRepository": "example/promotion", "promotionRepositoryId": 70,
             "promotionBranch": "main", "promotionRevision": "a" * 40,
             "candidateRepository": "https://github.com/example/warehouse", "candidateRepositoryId": 23,
             "candidateRef": "refs/heads/integration", "candidateCommit": candidate, "roles": {},
@@ -66,9 +67,13 @@ class HostedWarehousePromotionFixture(WarehouseStagingFixture):
         provider.repository("example/promotion", 70, "main", policy["promotionRevision"])
         provider.repository("example/warehouse", 23, "integration", candidate)
         selectors, sources = {}, {}
-        for index, role in enumerate(("read", "commit", "shortage")):
+        roles = ("commit",) if typed_order else ("read", "commit", "shortage")
+        for index, role in enumerate(roles):
             self.provision_reviewer("authority-" + role)
-            self.configure(role + ".splash", TOOL if role == "read" else None)
+            if typed_order:
+                self.configure("commit_order.splash", ORDER_TOOL, profile=3)
+            else:
+                self.configure(role + ".splash", TOOL if role == "read" else None)
             if authorized and role == "commit":
                 self.sign_review(candidate)
             revision = self.protect()
@@ -106,7 +111,7 @@ class HostedWarehousePromotionFixture(WarehouseStagingFixture):
         return policy, selectors, provider, sources
 
     def assert_publication(self, receipt, policy, selectors, provider, sources, *, authorized=False):
-        files = {"read.spb", "commit.spb", "shortage.spb", "promotion-receipt.json", "hosted-promotion-receipt.json"}
+        files = {f"{role}.spb" for role in sources} | {"promotion-receipt.json", "hosted-promotion-receipt.json"}
         self.assertEqual({p.name for p in self.output.iterdir()}, files)
         self.assertEqual((self.output / "hosted-promotion-receipt.json").read_bytes(), canonical_json(receipt))
         local_bytes = (self.output / "promotion-receipt.json").read_bytes()
@@ -131,9 +136,65 @@ class HostedWarehousePromotionFixture(WarehouseStagingFixture):
             self.assertEqual((self.output / f"{role}.spb").read_bytes(), (source / "application.spb").read_bytes())
         self.assertEqual(local["artifacts"]["commit"]["reviewVerdict"], "authorized" if authorized else "preserved")
         unsigned = {key: value for key, value in receipt.items() if key != "hostedPromotionId"}
-        self.assertEqual(receipt["hostedPromotionId"], "splash-hosted-warehouse-promotion-v1:sha256:" + sha256(canonical_json(unsigned)))
+        namespace = (
+            "splash-hosted-warehouse-typed-order-promotion-v1" if policy["schemaVersion"] == 2
+            else "splash-hosted-warehouse-promotion-v1"
+        )
+        self.assertEqual(receipt["hostedPromotionId"], namespace + ":sha256:" + sha256(canonical_json(unsigned)))
 
 class HostedWarehousePromotionTests(HostedWarehousePromotionFixture):
+    def test_typed_order_binds_and_grades_one_authentic_origin(self):
+        from protected_hosted_warehouse_promotion import create_hosted_warehouse_typed_order_promotion
+
+        policy, selectors, provider, sources = self.hosted_fixture(typed_order=True)
+        transcript = (FIXTURE / "testdata" / "typed-order-oracle.txt").read_bytes()
+        oracle = replace(self.oracle, transcript=transcript)
+        grade_done = []
+
+        def grade(*args):
+            self.local_grade(*args, arguments=("--typed-order-fixture",))
+            self.assertFalse(self.output.exists())
+            grade_done.append(len(provider.gets))
+
+        receipt = create_hosted_warehouse_typed_order_promotion(
+            policy, selectors, oracle, self.output, provider=provider, grader=grade,
+        )
+        self.assertEqual(receipt["schemaVersion"], 2)
+        self.assert_publication(receipt, policy, selectors, provider, sources)
+        self.assertEqual(len(provider.downloads), 1)
+        self.assertIn("repos/example/authority-commit/actions/artifacts/61", provider.gets[grade_done[0]:])
+        self.assertIn("repos/example/promotion/branches/main", provider.gets[grade_done[0]:])
+        self.assertIn("repos/example/warehouse/branches/integration", provider.gets[grade_done[0]:])
+
+    def test_typed_order_rejects_version_mixups_and_controls_that_advance(self):
+        from protected_hosted_warehouse_promotion import create_hosted_warehouse_typed_order_promotion
+
+        policy, selectors, provider, _ = self.hosted_fixture(typed_order=True)
+        oracle = replace(self.oracle, transcript=(FIXTURE / "testdata" / "typed-order-oracle.txt").read_bytes())
+        operations = (
+            (create_hosted_warehouse_promotion, policy, selectors, "invalid_hosted_warehouse_policy"),
+            (create_hosted_warehouse_typed_order_promotion, dict(policy, schemaVersion=1), selectors, "invalid_hosted_warehouse_policy"),
+            (create_hosted_warehouse_typed_order_promotion, policy, dict(selectors, shortage=selectors["commit"]), "invalid_evidence_selector"),
+            (create_hosted_warehouse_typed_order_promotion,
+             dict(policy, roles={"commit": dict(policy["roles"]["commit"], reviewRepositoryId=policy["promotionRepositoryId"])}),
+             selectors, "invalid_hosted_warehouse_policy"),
+        )
+        for promote, selected_policy, selected_runs, reason in operations:
+            with self.subTest(reason=reason), self.assertRaisesRegex(ReviewFailure, reason):
+                promote(selected_policy, selected_runs, oracle, self.output, provider=provider,
+                        grader=lambda *_: self.fail("graded invalid typed inputs"))
+        self.assertEqual(provider.gets, [])
+
+        def grade(*args):
+            self.local_grade(*args, arguments=("--typed-order-fixture",))
+            provider.responses["repos/example/promotion/branches/main"]["commit"]["sha"] = "b" * 40
+
+        with self.assertRaisesRegex(ReviewFailure, "promotion_revision_mismatch"):
+            create_hosted_warehouse_typed_order_promotion(
+                policy, selectors, oracle, self.output, provider=provider, grader=grade,
+            )
+        self.assertFalse(self.output.exists())
+
     def test_grades_preserved_warehouse_roles_and_binds_authenticated_origins(self):
         policy, selectors, provider, sources = self.hosted_fixture()
         postgrade_start = []
