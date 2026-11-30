@@ -1,4 +1,4 @@
-// Package warehouse prepares the three governed artifacts for the Warehouse reference host.
+// Package warehouse prepares governed artifacts for the Warehouse reference host.
 package warehouse
 
 import (
