@@ -158,7 +158,7 @@ splash effects examples/effects/effects.splash
 splash tools examples/agent_tools/agent_tools.splash
 ```
 
-These guarantees depend on the supported source semantics and explicit trust boundaries. Production host authorization, request-bound approvals, and generalized information-flow enforcement remain under development.
+These guarantees depend on the supported source semantics and explicit trust boundaries. Production host authorization, durable approval issuance, and generalized information-flow enforcement remain under development.
 
 ## Verification with explicit uncertainty
 
@@ -216,6 +216,8 @@ The compiler and runtime are implemented in Go. Go source generation remains a t
 
 The VM currently supports checked signed 64-bit arithmetic, recursive functions, qualified module calls, immutable nominal records, supported optional and list types, lazy coalescing, short-circuit evaluation, and ordered list iteration.
 
+A trusted in-process host can authorize a verified `Int -> Int` approval-gated call with an exact, single-use approval. Host operations keep their own authorization requirements. Ordinary CLI runs carry empty authority. [VM source approval](docs/design/splash-ir-and-vm.md#source-level-approval)
+
 Execution includes configurable instruction, frame, and logical aggregate-allocation limits. These limits do not constitute a complete process sandbox. Use OS-level isolation when executing untrusted source.
 
 See the [execution design](docs/design/splash-ir-and-vm.md) and [semantic compiler interface](docs/design/semantic-compiler-interface.md) for precise supported behavior.
@@ -259,7 +261,7 @@ Splash is early, but independently executable.
 | Portable artifacts and Swift/Kotlin embedding | Planned |
 | Compiler-directed change verification | Research direction |
 
-Production infrastructure adapters, broader language coverage, request-bound approvals, portable executable loading, and authenticated deployment evidence remain active roadmap areas.
+Production infrastructure adapters, broader language coverage, durable approval issuance, portable executable loading, and authenticated deployment evidence remain active roadmap areas.
 
 The [roadmap](ROADMAP.md) tracks capability gates and implementation evidence. The [specification](SPEC.md) defines language semantics and intended behavior.
 

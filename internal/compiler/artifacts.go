@@ -97,7 +97,12 @@ func (v *VerifiedProgram) LowerVM() (ir.Program, error) {
 	if v == nil || v.verified == nil {
 		return ir.Program{}, ErrUnverifiedProgram
 	}
-	return lowering.LowerVM(v.verified.modules, v.verified.effects, nil)
+	p := v.verified
+	source := lowering.VMSourceApprovalCapture{
+		Identity:   func() string { return (&AnalyzedProgram{snapshot: p}).Identity().AnalysisID },
+		SourcePath: p.sourcePath,
+	}
+	return lowering.LowerVM(p.modules, p.effects, nil, &source)
 }
 
 // RunVM validates and executes the captured program through the VM.

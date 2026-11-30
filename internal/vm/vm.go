@@ -30,6 +30,7 @@ const (
 	AbsentOptional       ErrorCode = "SPLASH_RUNTIME_ABSENT_OPTIONAL"
 	ListIndexBounds      ErrorCode = "SPLASH_RUNTIME_LIST_INDEX_OUT_OF_BOUNDS"
 	EnumVariantMismatch  ErrorCode = "SPLASH_RUNTIME_ENUM_VARIANT_MISMATCH"
+	SourceApprovalDenied ErrorCode = "SPLASH_VM_SOURCE_APPROVAL_DENIED"
 	HostOperationDenied  ErrorCode = "SPLASH_VM_HOST_OPERATION_DENIED"
 	ToolInvocationDenied ErrorCode = "SPLASH_VM_TOOL_INVOCATION_DENIED"
 	HostInvalidRequest   ErrorCode = "SPLASH_VM_HOST_INVALID_REQUEST"
@@ -105,10 +106,12 @@ type Runtime struct {
 func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, error) {
 	snapshot := bytecode.Program{
 		Entry: program.Entry, Records: ir.CloneRecords(program.Records), Enums: ir.CloneEnums(program.Enums),
-		Composites:  slices.Clone(program.Composites),
-		Functions:   slices.Clone(program.Functions),
-		HostImports: slices.Clone(program.HostImports),
-		ToolExports: slices.Clone(program.ToolExports),
+		Composites:            slices.Clone(program.Composites),
+		Functions:             slices.Clone(program.Functions),
+		HostImports:           slices.Clone(program.HostImports),
+		ToolExports:           slices.Clone(program.ToolExports),
+		SourceApprovalCapture: program.SourceApprovalCapture,
+		SourceApprovalGates:   slices.Clone(program.SourceApprovalGates),
 	}
 	for index := range snapshot.Functions {
 		fn := &snapshot.Functions[index]
@@ -238,12 +241,32 @@ func (runtime *Runtime) checkArguments(fn bytecode.Function, args []Value) error
 	return nil
 }
 
-func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, access HostAccess) (Value, error) {
+func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, access HostAccess) (_ Value, runErr error) {
+	source := access.SourceApproval
 	if runtime.maxFrames < 1 {
+		runtime.auditSourceApproval(source, fn.SourceApproval, SourceBudgetExhausted)
 		return Value{}, &Error{Code: FrameLimit, Source: fn.Code[0].Source, Detail: "entry frame exceeds budget"}
 	}
 
+	if fn.SourceApproval != (ir.SourceDeclaration{}) {
+		if runtime.maxInstructions == 0 {
+			runtime.auditSourceApproval(source, fn.SourceApproval, SourceBudgetExhausted)
+			return Value{}, &Error{Code: InstructionLimit, Source: fn.Code[0].Source, Detail: "instruction budget exhausted before source approval entry"}
+		}
+		if !runtime.admitSourceApproval(source, fn.SourceApproval, args[0].Int) {
+			return Value{}, &Error{Code: SourceApprovalDenied, Source: fn.Source, Detail: sourceApprovalRequired}
+		}
+	}
 	frames := []frame{makeFrame(functionID, fn, args)}
+	if source.Audit != nil {
+		defer func() {
+			if runErr != nil {
+				for i := len(frames) - 1; i >= 0; i-- {
+					runtime.auditSourceApproval(source, runtime.program.Functions[frames[i].function].SourceApproval, SourceInterrupted)
+				}
+			}
+		}()
+	}
 	composites := runtime.program.Composites
 	remainingAggregateSlots := runtime.maxAggregateSlots
 	var dispatched uint64
@@ -257,6 +280,10 @@ func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, 
 			}
 		}
 		if dispatched == runtime.maxInstructions {
+			if instruction.Op == bytecode.Call {
+				callee := runtime.program.Functions[instruction.Index]
+				runtime.auditSourceApproval(source, callee.SourceApproval, SourceBudgetExhausted)
+			}
 			if instruction.Op == bytecode.HostCall {
 				operation := runtime.program.HostImports[instruction.Index].Contract
 				switch operation {
@@ -436,16 +463,27 @@ func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, 
 				Kind: host.Result, optionalKind: host.Result, Int: result, present: present,
 			})
 		case bytecode.Call:
+			callee := runtime.program.Functions[instruction.Index]
 			if len(frames) >= runtime.maxFrames {
+				runtime.auditSourceApproval(source, callee.SourceApproval, SourceBudgetExhausted)
 				return fail(FrameLimit, "call frame exceeds budget")
 			}
-			callee := runtime.program.Functions[instruction.Index]
 			base := len(current.stack) - len(callee.Params)
+			if callee.SourceApproval != (ir.SourceDeclaration{}) {
+				if dispatched == runtime.maxInstructions {
+					runtime.auditSourceApproval(source, callee.SourceApproval, SourceBudgetExhausted)
+					return fail(InstructionLimit, "instruction budget exhausted before source approval entry")
+				}
+				if !runtime.admitSourceApproval(source, callee.SourceApproval, current.stack[base].Int) {
+					return fail(SourceApprovalDenied, sourceApprovalRequired)
+				}
+			}
 			next := makeFrame(instruction.Index, callee, current.stack[base:])
 			clear(current.stack[base:])
 			current.stack = current.stack[:base]
 			frames = append(frames, next)
 		case bytecode.Return:
+			runtime.auditSourceApproval(source, active.SourceApproval, SourceReturned)
 			result := Value{Kind: ir.Void}
 			if active.Result != ir.Void {
 				result = current.pop()

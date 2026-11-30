@@ -1,0 +1,403 @@
+package compiler_test
+
+import (
+	"bytes"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"gosplash.dev/splash/internal/bytecode"
+	"gosplash.dev/splash/internal/compiler"
+	"gosplash.dev/splash/internal/ir"
+	"gosplash.dev/splash/internal/safety"
+	"gosplash.dev/splash/internal/vm"
+)
+
+const sourceApprovalProgram = `module approval_fixture
+approve fn adjust(n: Int) -> Int {
+    println("body")
+    return n + 1
+}
+fn main() {
+    let adjusted = adjust(-7)
+    println(adjusted)
+}
+`
+
+func TestSourceApprovalDeniesBeforeBodyWithoutTrustedAuthority(t *testing.T) {
+	verified := verify(t, analyze(t, writeSource(t, t.TempDir(), "main.splash", sourceApprovalProgram)))
+	var output bytes.Buffer
+	err := verified.RunVM(&output, vm.Limits{Instructions: 100, Frames: 2})
+	var fault *vm.Error
+	if !errors.As(err, &fault) || fault.Code != vm.SourceApprovalDenied ||
+		fault.Source.Line != 7 || output.Len() != 0 {
+		t.Fatalf("denied run = %q, %v", output.String(), err)
+	}
+}
+
+var sourceApprovalLimits = vm.Limits{Instructions: 100, Frames: 3}
+var sourceApprovalNow = time.Unix(10, 0)
+
+func sourceApprovalFixture(t *testing.T, source string, declaration ir.SourceDeclaration) (*compiler.VerifiedProgram, vm.SourceAuthorization) {
+	t.Helper()
+	program := analyze(t, writeSource(t, t.TempDir(), "main.splash", source))
+	return verify(t, program), vm.SourceAuthorization{
+		Request: vm.SourceApprovalRequest{
+			CaptureID: program.Identity().AnalysisID, Declaration: declaration, Argument: -7,
+		},
+		Identity:  vm.InvocationIdentity{Principal: "fixture-principal", Invocation: "fixture-invocation"},
+		ExpiresAt: sourceApprovalNow.Add(time.Second),
+	}
+}
+
+func fixtureSourceAccess(authorization vm.SourceAuthorization) vm.HostAccess {
+	return vm.HostAccess{SourceApproval: vm.SourceApprovalAccess{
+		Identity: authorization.Identity, Clock: func() time.Time { return sourceApprovalNow },
+		Approval: vm.NewSourceApproval(authorization),
+	}}
+}
+
+func requireSourceApprovalRun(t *testing.T, verified *compiler.VerifiedProgram, access vm.HostAccess, limits vm.Limits, wantOutput string, wantCode vm.ErrorCode) {
+	t.Helper()
+	var output bytes.Buffer
+	err := verified.RunVMWithHost(&output, limits, access)
+	var fault *vm.Error
+	if output.String() != wantOutput || (wantCode == "" && err != nil) ||
+		(wantCode != "" && (!errors.As(err, &fault) || fault.Code != wantCode)) {
+		t.Fatalf("run = output %q, error %v, want output %q and VM code %q", output.String(), err, wantOutput, wantCode)
+	}
+}
+
+func TestSourceApprovalBindsCheckedOwnerCaptureArgumentAndIdentity(t *testing.T) {
+	dir := t.TempDir()
+	writeSource(t, dir, "left.splash", "module common\nexpose adjust\napprove fn adjust(n: Int) -> Int { println(\"left\") return n + 1 }\n")
+	writeSource(t, dir, "right.splash", "module common\nexpose adjust\napprove fn adjust(n: Int) -> Int { println(\"right\") return n - 1 }\n")
+	path := writeSource(t, dir, "main.splash", `module approval_fixture
+use left as selected
+use right as other
+fn main() {
+    let adjusted = selected.adjust(-7)
+    println(adjusted)
+}
+`)
+	analyzed := analyze(t, path)
+	verified := verify(t, analyzed)
+	// Retain both declaration identities in a distinct, verified source capture.
+	writeSource(t, dir, "right.splash", "module common\nexpose adjust\napprove fn adjust(n: Int) -> Int { return n }\n")
+	otherCapture := analyze(t, path)
+	verify(t, otherCapture)
+	owner := ir.SourceDeclaration{Path: "left.splash", Module: "common", Name: "adjust"}
+	authorization := vm.SourceAuthorization{
+		Request: vm.SourceApprovalRequest{
+			CaptureID: analyzed.Identity().AnalysisID, Declaration: owner, Argument: -7,
+		},
+		Identity:  vm.InvocationIdentity{Principal: "fixture-principal", Invocation: "fixture-invocation"},
+		ExpiresAt: sourceApprovalNow.Add(time.Second),
+	}
+
+	for _, test := range []struct {
+		name string
+		edit func(*vm.SourceApprovalAccess, *vm.SourceAuthorization)
+	}{
+		{"same name and module, different owner", func(_ *vm.SourceApprovalAccess, a *vm.SourceAuthorization) {
+			a.Request.Declaration.Path = "right.splash"
+		}},
+		{"different capture", func(_ *vm.SourceApprovalAccess, a *vm.SourceAuthorization) {
+			a.Request.CaptureID = otherCapture.Identity().AnalysisID
+		}},
+		{"different signed argument", func(_ *vm.SourceApprovalAccess, a *vm.SourceAuthorization) { a.Request.Argument = 7 }},
+		{"different principal", func(access *vm.SourceApprovalAccess, _ *vm.SourceAuthorization) {
+			access.Identity.Principal += "-other"
+		}},
+		{"different invocation", func(access *vm.SourceApprovalAccess, _ *vm.SourceAuthorization) {
+			access.Identity.Invocation += "-other"
+		}},
+		{"missing clock", func(access *vm.SourceApprovalAccess, _ *vm.SourceAuthorization) { access.Clock = nil }},
+		{"zero time", func(access *vm.SourceApprovalAccess, _ *vm.SourceAuthorization) {
+			access.Clock = func() time.Time { return time.Time{} }
+		}},
+		{"missing expiry", func(_ *vm.SourceApprovalAccess, a *vm.SourceAuthorization) { a.ExpiresAt = time.Time{} }},
+		{"expiry boundary", func(_ *vm.SourceApprovalAccess, a *vm.SourceAuthorization) { a.ExpiresAt = sourceApprovalNow }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			decision := authorization
+			access := fixtureSourceAccess(decision)
+			test.edit(&access.SourceApproval, &decision)
+			access.SourceApproval.Approval = vm.NewSourceApproval(decision)
+			var events []vm.SourceApprovalAudit
+			access.SourceApproval.Audit = func(event vm.SourceApprovalAudit) { events = append(events, event) }
+			requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "", vm.SourceApprovalDenied)
+			want := vm.SourceApprovalAudit{CaptureID: authorization.Request.CaptureID, Declaration: owner, Outcome: vm.SourceDenied}
+			if !slices.Equal(events, []vm.SourceApprovalAudit{want}) {
+				t.Fatalf("audit = %+v, want %v", events, want)
+			}
+		})
+	}
+
+	access := fixtureSourceAccess(authorization)
+	var events []vm.SourceApprovalAudit
+	access.SourceApproval.Audit = func(event vm.SourceApprovalAudit) { events = append(events, event) }
+	requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "left\n-6\n", "")
+	want := []vm.SourceApprovalAudit{
+		{CaptureID: authorization.Request.CaptureID, Declaration: owner, Outcome: vm.SourceAdmitted},
+		{CaptureID: authorization.Request.CaptureID, Declaration: owner, Outcome: vm.SourceReturned},
+	}
+	if !slices.Equal(events, want) {
+		t.Fatalf("audit = %+v, want %+v", events, want)
+	}
+}
+
+func TestSourceApprovalSharesConsumptionAcrossCopiesAndAliases(t *testing.T) {
+	dir := t.TempDir()
+	writeSource(t, dir, "worker.splash", "module worker\nexpose adjust\napprove fn adjust(n: Int) -> Int { println(\"body\") return n }\n")
+	path := writeSource(t, dir, "main.splash", `module approval_fixture
+use worker as first
+use worker as second
+fn main() {
+    let before = first.adjust(-7)
+    let after = second.adjust(-7)
+    println(after)
+}
+`)
+	program := analyze(t, path)
+	verified := verify(t, program)
+	authorization := vm.SourceAuthorization{
+		Request: vm.SourceApprovalRequest{
+			CaptureID: program.Identity().AnalysisID, Argument: -7,
+			Declaration: ir.SourceDeclaration{Path: "worker.splash", Module: "worker", Name: "adjust"},
+		},
+		Identity:  vm.InvocationIdentity{Principal: "fixture-principal", Invocation: "fixture-invocation"},
+		ExpiresAt: sourceApprovalNow.Add(time.Second),
+	}
+	access := fixtureSourceAccess(authorization)
+	start := make(chan struct{})
+	results := make(chan string, 12)
+	var workers sync.WaitGroup
+	for range cap(results) {
+		copied := access
+		issuance := *copied.SourceApproval.Approval
+		copied.SourceApproval.Approval = &issuance
+		workers.Go(func() {
+			<-start
+			var output bytes.Buffer
+			err := verified.RunVMWithHost(&output, sourceApprovalLimits, copied)
+			var fault *vm.Error
+			if !errors.As(err, &fault) || fault.Code != vm.SourceApprovalDenied {
+				t.Errorf("shared issuance = output %q, error %v", output.String(), err)
+			}
+			results <- output.String()
+		})
+	}
+	close(start)
+	workers.Wait()
+	close(results)
+	bodyRuns := 0
+	for output := range results {
+		if output == "body\n" {
+			bodyRuns++
+		} else if output != "" {
+			t.Errorf("output = %q", output)
+		}
+	}
+	if bodyRuns != 1 {
+		t.Fatalf("body ran %d times, want 1", bodyRuns)
+	}
+}
+
+func TestSourceApprovalPreflightBudgetKeepsIssuanceAndRawInvocationDenies(t *testing.T) {
+	verified, authorization := sourceApprovalFixture(t, sourceApprovalProgram, ir.SourceDeclaration{Path: "main.splash", Module: "approval_fixture", Name: "adjust"})
+	access := fixtureSourceAccess(authorization)
+	program, err := verified.LowerVM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err := bytecode.Lower(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := executable.Functions[executable.Entry]
+	callIndex := slices.IndexFunc(main.Code, func(inst bytecode.Instruction) bool { return inst.Op == bytecode.Call })
+	if callIndex < 0 {
+		t.Fatal("fixture lost its checked call")
+	}
+	for _, test := range []struct {
+		limits vm.Limits
+		code   vm.ErrorCode
+	}{
+		{vm.Limits{Instructions: 100, Frames: 1}, vm.FrameLimit},
+		{vm.Limits{Instructions: uint64(callIndex), Frames: 2}, vm.InstructionLimit},
+		{vm.Limits{Instructions: uint64(callIndex + 1), Frames: 2}, vm.InstructionLimit},
+	} {
+		var events []vm.SourceApprovalAudit
+		access.SourceApproval.Audit = func(event vm.SourceApprovalAudit) { events = append(events, event) }
+		requireSourceApprovalRun(t, verified, access, test.limits, "", test.code)
+		want := vm.SourceApprovalAudit{CaptureID: authorization.Request.CaptureID, Declaration: authorization.Request.Declaration, Outcome: vm.SourceBudgetExhausted}
+		if !slices.Equal(events, []vm.SourceApprovalAudit{want}) {
+			t.Fatalf("audit = %+v, want %+v", events, want)
+		}
+	}
+	var output bytes.Buffer
+	runtime, err := vm.New(executable, &output, sourceApprovalLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, function := range []int{executable.Entry, main.Code[callIndex].Index} {
+		arguments := []vm.Value{{Kind: ir.Int, Int: -7}}
+		if function == executable.Entry {
+			arguments = nil
+		}
+		value, err := runtime.Invoke(function, arguments)
+		var fault *vm.Error
+		if !errors.As(err, &fault) || fault.Code != vm.SourceApprovalDenied || output.Len() != 0 || value != (vm.Value{}) {
+			t.Fatalf("raw invocation = %+v, output %q, error %v", value, output.String(), err)
+		}
+	}
+	access.SourceApproval.Audit = nil
+	requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "body\n-6\n", "")
+}
+
+func TestSourceApprovalRetainsPolicyAndToolAdmission(t *testing.T) {
+	for _, test := range []struct {
+		name, source      string
+		verificationError error
+	}{
+		{"nested approval expression", strings.Replace(sourceApprovalProgram, "let adjusted = adjust(-7)", "let adjusted = adjust(-7) + 1", 1), safety.ErrRejected},
+		{"unsupported signature", strings.Replace(sourceApprovalProgram, "n: Int) -> Int", "n: Int) -> String", 1), nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := test.source
+			if test.verificationError == nil {
+				source = strings.Replace(source, "return n + 1", "return \"body\"", 1)
+			}
+			program := analyze(t, writeSource(t, t.TempDir(), "main.splash", source))
+			verified, _, err := compiler.Verify(program)
+			if !errors.Is(err, test.verificationError) {
+				t.Fatalf("verification = %v, want %v", err, test.verificationError)
+			}
+			if test.verificationError == nil {
+				_, err := verified.LowerVM()
+				var admission *compiler.VMAdmissionError
+				if !errors.As(err, &admission) {
+					t.Fatalf("VM admission = %v", err)
+				}
+			}
+		})
+	}
+	source := warehouseToolSource + "\napprove fn adjust(n: Int) -> Int { return n }\n"
+	verified := verify(t, analyze(t, writeSource(t, t.TempDir(), "warehouse.splash", source)))
+	_, err := verified.BindVMTool(&bytes.Buffer{}, sourceApprovalLimits, compiler.VMToolPermission{
+		Role: "warehouse-reader", Declaration: compiler.AuthorityFunctionID{Path: "warehouse.splash", Module: "warehouse", Name: "stock"},
+	})
+	var admission *compiler.VMAdmissionError
+	if !errors.As(err, &admission) {
+		t.Fatalf("tool admission = %v", err)
+	}
+}
+
+func TestSourceApprovalDoesNotGrantIndependentHostOperation(t *testing.T) {
+	source := `module approval_fixture
+use std/inventory as stock
+approve fn adjust(n: Int) needs DB.write -> Int {
+    return stock.reserve(17, n) ?? -1
+}
+fn main() needs DB.write {
+    let adjusted = adjust(3)
+    println(adjusted)
+}
+`
+	verified, authorization := sourceApprovalFixture(t, source, ir.SourceDeclaration{Path: "main.splash", Module: "approval_fixture", Name: "adjust"})
+	authorization.Request.Argument = 3
+	access := fixtureSourceAccess(authorization)
+	stock, err := vm.NewReservationStock(17, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access.Reservation = vm.InventoryReservationAccess{
+		Identity: authorization.Identity, GrantedSKU: 17, Clock: access.SourceApproval.Clock, Reserve: stock.Reserve,
+	}
+	var events []vm.SourceApprovalAudit
+	access.SourceApproval.Audit = func(event vm.SourceApprovalAudit) { events = append(events, event) }
+	requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "", vm.HostOperationDenied)
+	if remaining, receipt := stock.Snapshot(); remaining != 10 || receipt.ID != 0 {
+		t.Fatalf("stock = %d, receipt = %+v", remaining, receipt)
+	}
+	if len(events) != 2 || events[0].Outcome != vm.SourceAdmitted || events[1].Outcome != vm.SourceInterrupted {
+		t.Fatalf("source audit = %+v", events)
+	}
+	requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "", vm.SourceApprovalDenied)
+	_, reservation, _ := newReservationFixture(t, 10)
+	reservation.Reserve = stock.Reserve
+	requireSourceApprovalRun(t, verified, vm.HostAccess{Reservation: reservation}, sourceApprovalLimits, "", vm.SourceApprovalDenied)
+	access = fixtureSourceAccess(authorization)
+	access.Reservation = reservation
+	requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "1\n", "")
+	if remaining, receipt := stock.Snapshot(); remaining != 7 || receipt.ID != 1 {
+		t.Fatalf("stock = %d, receipt = %+v", remaining, receipt)
+	}
+}
+
+func TestSourceApprovalMetadataValidatedAtBothStages(t *testing.T) {
+	verified, authorization := sourceApprovalFixture(t, sourceApprovalProgram, ir.SourceDeclaration{Path: "main.splash", Module: "approval_fixture", Name: "adjust"})
+
+	for _, test := range []struct {
+		name string
+		edit func(*string, *[]ir.SourceApprovalGate, *ir.SourceDeclaration)
+	}{
+		{"absent capture", func(capture *string, _ *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) { *capture = "" }},
+		{"malformed capture", func(capture *string, _ *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
+			*capture = strings.Replace(*capture, ":sha256:", ":unknown:", 1)
+		}},
+		{"wrong parameter", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
+			(*gates)[0].Parameter = ir.Bool
+		}},
+		{"wrong result", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
+			(*gates)[0].Result = ir.IntOptional
+		}},
+		{"unassociated gate", func(_ *string, _ *[]ir.SourceApprovalGate, owner *ir.SourceDeclaration) {
+			*owner = ir.SourceDeclaration{}
+		}},
+		{"different owner", func(_ *string, _ *[]ir.SourceApprovalGate, owner *ir.SourceDeclaration) {
+			owner.Path = "different.splash"
+		}},
+		{"invalid callable", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) { (*gates)[0].Function = -1 }},
+		{"duplicate gate", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
+			*gates = append(*gates, (*gates)[0])
+		}},
+		{"missing gate", func(capture *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
+			*capture, *gates = "", nil
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			program, err := verified.LowerVM()
+			if err != nil {
+				t.Fatal(err)
+			}
+			executable, err := bytecode.Lower(program)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if program.SourceApprovalCapture != authorization.Request.CaptureID ||
+				executable.SourceApprovalCapture != program.SourceApprovalCapture ||
+				len(program.SourceApprovalGates) != 1 || !slices.Equal(executable.SourceApprovalGates, program.SourceApprovalGates) {
+				t.Fatalf("gate metadata did not follow the verified capture: IR %+v, bytecode %+v", program.SourceApprovalGates, executable.SourceApprovalGates)
+			}
+			gate := program.SourceApprovalGates[0]
+			if gate.Declaration != authorization.Request.Declaration || gate.Parameter != ir.Int || gate.Result != ir.Int {
+				t.Fatalf("gate = %+v, request = %+v", gate, authorization.Request)
+			}
+			test.edit(&program.SourceApprovalCapture, &program.SourceApprovalGates, &program.Functions[gate.Function].SourceApproval)
+			if _, err := bytecode.Lower(program); err == nil {
+				t.Fatal("malformed IR gate passed validation")
+			}
+			test.edit(&executable.SourceApprovalCapture, &executable.SourceApprovalGates, &executable.Functions[gate.Function].SourceApproval)
+			_, err = vm.New(executable, &bytes.Buffer{}, sourceApprovalLimits)
+			var fault *vm.Error
+			if !errors.As(err, &fault) || fault.Code != vm.InvalidBytecode {
+				t.Fatalf("malformed bytecode gate produced error %v", err)
+			}
+		})
+	}
+}

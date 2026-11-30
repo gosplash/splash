@@ -90,5 +90,5 @@ func (v *VerifiedProgram) lowerVMTools(selected ir.ToolDeclaration) (ir.Program,
 	if matches != 1 {
 		return ir.Program{}, &vm.Error{Code: vm.ToolInvocationDenied, Detail: "duplicate tool export selector " + strconv.Quote(selector)}
 	}
-	return lowering.LowerVM(v.verified.modules, v.verified.effects, &lowering.VMToolBinding{Function: function, Declaration: selected})
+	return lowering.LowerVM(v.verified.modules, v.verified.effects, &lowering.VMToolBinding{Function: function, Declaration: selected}, nil)
 }

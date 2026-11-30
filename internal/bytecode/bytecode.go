@@ -67,22 +67,25 @@ type Instruction struct {
 }
 
 type Function struct {
-	Params []ir.Kind
-	Result ir.Kind
-	Locals []ir.Kind // Parameter slots come first.
-	Tool   ir.ToolDeclaration
-	Code   []Instruction
-	Source token.Position
+	Params         []ir.Kind
+	Result         ir.Kind
+	Locals         []ir.Kind // Parameter slots come first.
+	Tool           ir.ToolDeclaration
+	SourceApproval ir.SourceDeclaration
+	Code           []Instruction
+	Source         token.Position
 }
 
 type Program struct {
-	Records     []ir.Record
-	Enums       []ir.Enum
-	Composites  ir.CompositeTypes
-	Functions   []Function
-	HostImports []ir.HostImport
-	ToolExports []ir.ToolExport
-	Entry       int // -1 for a program only used through direct invocation.
+	Records               []ir.Record
+	Enums                 []ir.Enum
+	Composites            ir.CompositeTypes
+	Functions             []Function
+	HostImports           []ir.HostImport
+	ToolExports           []ir.ToolExport
+	SourceApprovalCapture string
+	SourceApprovalGates   []ir.SourceApprovalGate
+	Entry                 int // -1 for a program only used through direct invocation.
 }
 
 type ValidationError struct {
@@ -104,10 +107,12 @@ func Lower(input ir.Program) (Program, error) {
 	}
 	result := Program{
 		Entry: input.Entry, Records: ir.CloneRecords(input.Records), Enums: ir.CloneEnums(input.Enums),
-		Composites:  slices.Clone(input.Composites),
-		Functions:   make([]Function, len(input.Functions)),
-		HostImports: slices.Clone(input.HostImports),
-		ToolExports: slices.Clone(input.ToolExports),
+		Composites:            slices.Clone(input.Composites),
+		Functions:             make([]Function, len(input.Functions)),
+		HostImports:           slices.Clone(input.HostImports),
+		ToolExports:           slices.Clone(input.ToolExports),
+		SourceApprovalCapture: input.SourceApprovalCapture,
+		SourceApprovalGates:   slices.Clone(input.SourceApprovalGates),
 	}
 	for index, fn := range input.Functions {
 		result.Functions[index] = lowerFunction(fn)
@@ -116,7 +121,10 @@ func Lower(input ir.Program) (Program, error) {
 }
 
 func lowerFunction(fn ir.Function) Function {
-	out := Function{Params: slices.Clone(fn.Params), Result: fn.Result, Locals: slices.Clone(fn.Locals), Source: fn.Source, Tool: fn.Tool}
+	out := Function{
+		Params: slices.Clone(fn.Params), Result: fn.Result, Locals: slices.Clone(fn.Locals),
+		Source: fn.Source, Tool: fn.Tool, SourceApproval: fn.SourceApproval,
+	}
 	temps := make(map[int]int)
 	blockStarts := make([]int, len(fn.Blocks))
 	var branches []int
@@ -212,6 +220,13 @@ func Validate(program Program) error {
 		fn := program.Functions[index]
 		return fn.Tool, fn.Params, fn.Result
 	}); err != nil {
+		return &ValidationError{Detail: err.Error()}
+	}
+	if err := ir.ValidateSourceApprovalGates(program.SourceApprovalCapture, program.SourceApprovalGates,
+		program.Entry, len(program.ToolExports), len(program.Functions), func(index int) (ir.SourceDeclaration, []ir.Kind, ir.Kind) {
+			fn := program.Functions[index]
+			return fn.SourceApproval, fn.Params, fn.Result
+		}); err != nil {
 		return &ValidationError{Detail: err.Error()}
 	}
 	for _, fn := range program.Functions {

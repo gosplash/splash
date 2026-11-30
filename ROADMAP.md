@@ -51,7 +51,7 @@ The VM supports aggregate composition and allocation accounting, unit and one-pa
 
 - Add role-bound, typed callable exports derived from verified signatures and policy facts (VM-007). Do not expose arbitrary internal function IDs as public invocation targets.
 - Introduce a typed operation registry and explicit host imports in IR and bytecode (VM-008). Start with deterministic in-memory `inventory.lookup` (`DB.read`), `inventory.reserve` and `inventory.release` (`DB.write`). Deny by default without an invocation grant; check exact resource scope and validate request and result types.
-- Establish request-bound, single-use approvals independently of caller-supplied Boolean flags (VM-009 / AUTH-005). Bind the decision to the operation, arguments, principal, scope, validity period and replay constraints. Deny before mutation.
+- Extend the in-process request-bound approvals for inventory operations and checked `Int -> Int` source declarations (VM-009 / AUTH-005). Durable issuance, replay protection across processes, and portable artifact binding remain follow-ups. [VM source approval](docs/design/splash-ir-and-vm.md#source-level-approval)
 - Define multi-line commitment and failure semantics. Require atomic batch reservation before committing multi-line Warehouse orders. Specify partial fulfillment and compensation separately.
 - Extend runtime resource accounting, cancellation and auditable host decisions (VM-010). A trusted adapter must honor its declared resource, failure and side-effect contract; validating a returned value does not undo a completed mutation.
 

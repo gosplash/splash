@@ -730,3 +730,22 @@ fn main() needs DB.write { println(inventory.reserve(17, 3) ?? -1) }
 		t.Fatalf("Go emit produced output %q, error %v", emitOutput, err)
 	}
 }
+
+func TestCLISourceApprovalNeedsTrustedHost(t *testing.T) {
+	path := writeSplashFile(t, t.TempDir(), "main.splash", `module approval_fixture
+approve fn adjust(n: Int) -> Int {
+    println("approved body")
+    return n + 1
+}
+fn main() {
+    let adjusted = adjust(5)
+    println(adjusted)
+}
+`)
+	var output bytes.Buffer
+	err := runVMCommand([]string{path, "--backend", "vm"}, &output)
+	var fault *vm.Error
+	if !errors.As(err, &fault) || fault.Code != vm.SourceApprovalDenied || fault.Source.Line != 7 || output.Len() != 0 {
+		t.Fatalf("VM command produced output %q, error %v", output.String(), err)
+	}
+}
