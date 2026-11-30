@@ -9,12 +9,13 @@ from protected_build import sha256
 from protected_governed_hosted_evidence import check_governed_freshness, collect_governed_evidence
 from protected_integration import REVIEW_REPOSITORY
 from protected_promotion import GitHub, current_candidate, grade_program
-from protected_review import COMMIT_ID, REPOSITORY, ReviewFailure, canonical_json, matches
-from protected_warehouse_staging import CandidatePin, SELECTIONS, publish_release, stage_warehouse_promotion
+from protected_review import COMMIT_ID, REPOSITORY, ReviewFailure, canonical_json, matches, read_regular
+from protected_warehouse_staging import CandidatePin, LOCAL_RECEIPT, SELECTIONS, publish_release, stage_warehouse_promotion
 
 
 HOSTED_RECEIPT = "hosted-promotion-receipt.json"
 HOSTED_PROMOTION_ID_PREFIX = "splash-hosted-warehouse-promotion-v1:sha256:"
+MAX_LOCAL_RECEIPT_BYTES = 64 * 1024
 CANDIDATE_FIELDS = ("candidateRepository", "candidateRepositoryId", "candidateRef", "candidateCommit")
 PROMOTION_FIELDS = ("promotionRepository", "promotionRepositoryId", "promotionBranch", "promotionRevision")
 REVIEW_FIELDS = {"reviewRepository", "reviewRepositoryId", "reviewBranch", "reviewRevision", "workflowId"}
@@ -109,8 +110,12 @@ def create_hosted_warehouse_promotion(policy, selectors, oracle, output, *, prov
             release = Path(temporary) / "release"
             local = stage_warehouse_promotion({role: captured.bundle for role, captured in selected.items()}, candidate,
                                               oracle, release, check_freshness=check_freshness, grader=grader)
+            local_bytes = read_regular(release / LOCAL_RECEIPT, MAX_LOCAL_RECEIPT_BYTES)
+            if local_bytes != canonical_json(local):
+                raise ReviewFailure("warehouse_local_receipt_mismatch")
             receipt = {key: policy[key] for key in ("schemaVersion", *CANDIDATE_FIELDS, *PROMOTION_FIELDS)}
-            receipt.update(promotionPolicySha256=sha256(canonical_json(policy)), localPromotionId=local["promotionId"], origins=origins)
+            receipt.update(promotionPolicySha256=sha256(canonical_json(policy)), localPromotionId=local["promotionId"],
+                           localReceiptSha256=sha256(local_bytes), origins=origins)
             receipt["hostedPromotionId"] = HOSTED_PROMOTION_ID_PREFIX + sha256(canonical_json(receipt))
             (release / HOSTED_RECEIPT).write_bytes(canonical_json(receipt))
             check_promotion_state(provider, policy, common)

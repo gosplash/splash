@@ -4,10 +4,12 @@ from io import BytesIO
 import json
 import os
 import unittest
+from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from protected_hosted_warehouse_promotion import create_hosted_warehouse_promotion
 from protected_review import ReviewFailure, canonical_json
+from protected_warehouse_staging import stage_warehouse_promotion
 from test_protected_governed_build import sha256
 from test_protected_governed_hosted_evidence import ARTIFACT, WORKFLOW
 from test_protected_governed_integration import TOOL
@@ -104,8 +106,10 @@ class HostedWarehousePromotionTests(WarehouseStagingFixture):
         files = {"read.spb", "commit.spb", "shortage.spb", "promotion-receipt.json", "hosted-promotion-receipt.json"}
         self.assertEqual({p.name for p in self.output.iterdir()}, files)
         self.assertEqual((self.output / "hosted-promotion-receipt.json").read_bytes(), canonical_json(receipt))
-        local = json.loads((self.output / "promotion-receipt.json").read_bytes())
+        local_bytes = (self.output / "promotion-receipt.json").read_bytes()
+        local = json.loads(local_bytes)
         self.assertEqual(receipt["localPromotionId"], local["promotionId"])
+        self.assertEqual(receipt["localReceiptSha256"], sha256(local_bytes))
         self.assertEqual(receipt["promotionPolicySha256"], sha256(canonical_json(policy)))
         self.assertEqual(receipt["candidateRepositoryId"], 23)
         self.assertEqual(receipt["candidateCommit"], policy["candidateCommit"])
@@ -152,6 +156,20 @@ class HostedWarehousePromotionTests(WarehouseStagingFixture):
         receipt = create_hosted_warehouse_promotion(policy, selectors, self.oracle, self.output,
                                                     provider=provider, grader=self.local_grade)
         self.assert_publication(receipt, policy, selectors, provider, sources, authorized=True)
+
+    def test_staged_receipt_bytes_must_match_the_grading_result(self):
+        policy, selectors, provider, _ = self.hosted_fixture()
+
+        def stage_with_noncanonical_receipt(bundles, candidate, oracle, output, **kwargs):
+            receipt = stage_warehouse_promotion(bundles, candidate, oracle, output, **kwargs)
+            (output / "promotion-receipt.json").write_bytes(canonical_json(receipt) + b"\n")
+            return receipt
+
+        with patch("protected_hosted_warehouse_promotion.stage_warehouse_promotion", stage_with_noncanonical_receipt):
+            with self.assertRaisesRegex(ReviewFailure, "warehouse_local_receipt_mismatch"):
+                create_hosted_warehouse_promotion(policy, selectors, self.oracle, self.output,
+                                                  provider=provider, grader=self.local_grade)
+        self.assertFalse(self.output.exists())
 
     @unittest.skipUnless(os.environ.get("SPLASH_TEST_ORACLE_IMAGE") == IMAGE, "requires the pinned local Docker image")
     def test_authenticated_triplet_uses_the_real_isolated_grader(self):
