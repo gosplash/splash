@@ -87,6 +87,31 @@ A missing attestation or a mismatch in the archive bytes or any identity pin mus
 
 See the [C, Swift, and Kotlin consumer commands](../docs/design/splash-ir-and-vm.md#closed-c-abi-v1) for examples. The [iOS Simulator](swift/README.md) has separate source conformance instructions.
 
+## Governed Warehouse on Kotlin/JVM
+
+The opt-in `dev.gosplash.warehouse.WarehouseVM` binding uses the [governed Warehouse C ABI v1](../cmd/splash-cabi/splash_warehouse.h) through JDK 25's Foreign Function and Memory API. Build the shared library with both Go tags and compile the two Kotlin binding files with Eclipse Temurin 25.0.5.1+2 and Kotlin/JVM 2.4.21.
+
+```sh
+build_dir=$(mktemp -d)
+suffix=dylib # Use so on Linux
+CGO_ENABLED=1 go build -trimpath -tags=splash_c_abi,splash_warehouse_c_abi \
+  -buildmode=c-shared -o "$build_dir/libsplash_warehouse.$suffix" ./cmd/splash-cabi
+JAVA_HOME="$java_home" "$kotlinc" -jdk-home "$java_home" -jvm-target 25 \
+  bindings/kotlin/SplashWarehouse.kt bindings/kotlin/WarehouseNativeCalls.kt \
+  -d "$build_dir/SplashWarehouse.jar"
+```
+
+Open the trusted library with `WarehouseVM.open(path)` on an ARM64 host. The native library stays loaded for the JVM process lifetime. The call to `commit` uses the [supervisor's protected envelope](../examples/warehouse-durable-reservation/README.md#stage-and-run-a-hosted-typed-promotion), its separate raw-receipt SHA-256 in lowercase hex, and independently provided order, grant, and issuance. Supply a synchronous `WarehouseStore` that verifies the issued request, owns the transaction, and reports the durable outcome with the binding digest. Request and result values are detached from native storage. An exception in the callback returns a failure to the runtime. Inspect the durable outcome even on a VM fault, and reconcile unknown results in the store using the original issuer and issuance ID.
+
+Use `--enable-native-access=ALL-UNNAMED --illegal-native-access=deny` for classpath consumers. Run the conformance on macOS or Linux arm64.
+
+```sh
+python3 -B bindings/kotlin/governed_conformance.py \
+  --java-home "$java_home" --kotlinc "$kotlinc"
+```
+
+The conformance checks sizes, alignments, and field offsets against the C header. It exercises version rejection, pre-dispatch denial, overlapping JVM callbacks, and real SQLite commits across separate processes. A controlled Kotlin exception discards a reply after commit and exercises reconciliation. The host also verifies a business rejection and a VM fault with a known receipt. The promotion fixture uses real local build evidence with simulated GitHub metadata. Mobile validation and governed package provenance remain separate milestones. [JDK 25 Foreign Function and Memory API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/package-summary.html)
+
 ## Run the Android arm64 native probe
 
 Use an Android arm64 emulator with API 24 or later and ADB `shell_v2` support, the Android NDK LLVM host binaries, a local Go toolchain matching `go.mod`, and a prebuilt host Splash CLI. Boot the emulator and use `adb devices` to select its explicit serial. Set `NDK_BIN` to the NDK's `toolchains/llvm/prebuilt/<host>/bin` directory and `ADB` to the platform-tools `adb` executable.
