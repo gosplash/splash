@@ -14,6 +14,12 @@ env PATH= "$build_dir/warehouse-governed-oracle" "$PWD/examples/warehouse-govern
 
 The binary loads Splash files from the argument and runs the compiler and VM in one process. It generates no Go and launches no toolchain. Exit 0 prints checked evidence. Exit 1 reports a failed check. Exit 2 reports incorrect command usage.
 
+## Grade portable artifacts
+
+Run the prebuilt oracle with `--artifact-fixture` to grade the same Warehouse scenario from governed bytecode. Supply a JSON object on standard input with `read`, `commit`, and `shortage` fields containing the base64 artifact bytes for those three roles. The grader can run in an empty directory with an empty `PATH`.
+
+Use this mode inside the protected promotion environment after it has independently checked the candidate and the three artifact selections. The example revalidates each bytecode frame and uses only its own synthetic roles, approvals, and inventory. On success it writes the same transcript as source grading. On a failed check it returns exit 1 without a success transcript.
+
 ## Source and trust boundaries
 
 - [read.splash](read.splash) captures a read-only closure with the exact `governed_read.stock(Int) -> Int?` tool. The trusted host supplies the authenticated reader role and a fresh grant for the requested SKU. The read adapter takes a separate, exact-SKU snapshot from live transaction state for each call.

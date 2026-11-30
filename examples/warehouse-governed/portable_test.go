@@ -11,12 +11,11 @@ import (
 
 	"gosplash.dev/splash/internal/bytecode"
 	"gosplash.dev/splash/internal/compiler"
-	"gosplash.dev/splash/internal/ir"
 	"gosplash.dev/splash/internal/vm"
 )
 
 func TestWarehouseGovernedPortableOracle(t *testing.T) {
-	decl := compiler.AuthorityFunctionID{Path: "read.splash", Module: "governed_read", Name: "stock"}
+	decl := compiler.AuthorityFunctionID(readDeclaration)
 	entries := [...]string{"read.splash", "commit.splash", "shortage.splash"}
 	var sourceEvidence, portableEvidence bytes.Buffer
 	if err := grade(".", &sourceEvidence); err != nil {
@@ -64,29 +63,7 @@ func TestWarehouseGovernedPortableOracle(t *testing.T) {
 		}
 		executable[index] = loaded
 	}
-	read := new(readProgram)
-	if len(executable[0].ToolExports) != 1 || executable[0].ToolExports[0].Declaration != ir.ToolDeclaration(decl) {
-		t.Fatalf("decoded tool did not retain the exact declaration: %+v", executable[0].ToolExports)
-	}
-	tool, err := vm.New(executable[0], &read.output, limits)
-	if err != nil {
-		t.Fatal(err)
-	}
-	read.invoke = func(role, selector string, args []vm.Value, access vm.InventoryAccess) (vm.ToolResult, error) {
-		// This fixture owns the binding. The decoded program supplies no role or grant.
-		if role != readRole || selector != readSelector {
-			return vm.ToolResult{}, &vm.Error{Code: vm.ToolInvocationDenied}
-		}
-		return tool.InvokeInventoryTool(ir.ToolDeclaration(decl), args, access)
-	}
-	commit, shortage := new(writeProgram), new(writeProgram)
-	for index, target := range []*writeProgram{commit, shortage} {
-		target.runtime, err = vm.New(executable[index+1], &target.output, limits)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := gradePrepared(read, commit, shortage, &portableEvidence); err != nil {
+	if err := gradeArtifacts(fixtureArtifacts{Read: artifacts[0], Commit: artifacts[1], Shortage: artifacts[2]}, &portableEvidence); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(sourceEvidence.Bytes(), portableEvidence.Bytes()) {
