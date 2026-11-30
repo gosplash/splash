@@ -119,7 +119,7 @@ The semantic interface exposes checked signatures, nominal type identities, decl
 
 Compact views reduce unnecessary context while preserving the distinction between omitted information and incomplete semantic evidence.
 
-The impact report follows affected declarations through both captures and shows where the dependency model leaves gaps. Run the full relevant test suite on the candidate. [Impact report format](docs/design/semantic-compiler-interface.md#change-impact-json-v1)
+The impact report follows affected declarations through both captures and shows where the dependency model leaves gaps. Add `--authority` to compare modeled authority when both captures verify. Run the full relevant test suite on the candidate. [Impact report format](docs/design/semantic-compiler-interface.md#change-impact-json-v1)
 
 The compiler's knowledge is available to humans and machines through the same underlying analyzed program.
 

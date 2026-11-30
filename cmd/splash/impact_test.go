@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -35,14 +36,20 @@ type impactTestCoverage struct {
 }
 
 type impactTestCapture struct {
-	Verdict  string
-	Identity *struct{ SourceID, AnalysisID string }
+	Verdict              string
+	Identity             *struct{ SourceID, AnalysisID string }
+	Diagnostics          []json.RawMessage
+	DiagnosticProjection struct {
+		Limit, Total int
+		Truncated    bool
+	}
 }
 
 type impactTestReport struct {
-	SchemaVersion   int
-	Base, Candidate impactTestCapture
-	Result          *struct {
+	SchemaVersion      int
+	AuthorityRequested bool
+	Base, Candidate    impactTestCapture
+	Result             *struct {
 		Changes       []impactTestChange
 		Affected      []impactTestAffected
 		SourceChanges []struct {
@@ -280,17 +287,22 @@ func TestImpactKeepsSourceVerificationAndAuthoritySeparate(t *testing.T) {
 	binary := buildSplashCLI(t)
 	base := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nfn granted() needs Net {}\nfn called() needs Net { granted() }\n")
 	candidate := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nfn granted() {}\nfn called() { granted() }\n")
-	report, raw := runTestImpact(t, binary, base, candidate, 0, "--limit", "1")
+	defaultReport, raw := runTestImpact(t, binary, base, candidate, 0, "--limit", "1")
+	if defaultReport.AuthorityRequested || defaultReport.Result.Authority != nil ||
+		defaultReport.Base.Verdict != "verified" || defaultReport.Candidate.Verdict != "verified" {
+		t.Fatalf("expected verified captures without an implicit authority comparison: %s", raw)
+	}
+	report, raw := runTestImpact(t, binary, base, candidate, 0, "--limit", "1", "--authority")
 	authority := report.Result.Authority
-	if authority == nil || !authority.Truncated || authority.Totals["declaredAuthority"] != 2 ||
+	if !report.AuthorityRequested || authority == nil || !authority.Truncated || authority.Totals["declaredAuthority"] != 2 ||
 		authority.Comparison.DeclaredAuthority.Status != "changed" || len(authority.Comparison.DeclaredAuthority.Changes) != 1 ||
 		authority.Comparison.InferredEffects.Status != "unchanged" || !authority.Comparison.InferredEffects.Complete ||
 		authority.Comparison.PrivilegedReachability.Status != "unchanged" || !authority.Comparison.PrivilegedReachability.Complete {
 		t.Fatalf("expected independently scoped declared effects, inferred effects and reachability: %s", raw)
 	}
 	indeterminate := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nagent fn call(cb: fn() -> Int) -> Int { return cb() }\n")
-	report, raw = runTestImpact(t, binary, base, indeterminate, 0)
-	if report.Candidate.Identity == nil || report.Candidate.Verdict != "indeterminate" ||
+	report, raw = runTestImpact(t, binary, base, indeterminate, 0, "--authority", "--limit", "1")
+	if !report.AuthorityRequested || report.Candidate.Identity == nil || report.Candidate.Verdict != "indeterminate" ||
 		report.Result.Authority != nil || report.Result.Coverage.Candidate.CallEdgesComplete {
 		t.Fatalf("expected impact for an analyzed but unverified capture: %s", raw)
 	}
@@ -298,6 +310,31 @@ func TestImpactKeepsSourceVerificationAndAuthoritySeparate(t *testing.T) {
 	report, raw = runTestImpact(t, binary, base, invalid, 1)
 	if report.Candidate.Identity != nil || report.Candidate.Verdict != "rejected" {
 		t.Fatalf("expected unavailable impact after parse rejection: %s", raw)
+	}
+}
+
+func TestImpactBoundsCaptureDiagnosticsWithAndWithoutResult(t *testing.T) {
+	binary := buildSplashCLI(t)
+	verified := writeSplashFile(t, t.TempDir(), "main.splash", "module app\nfn allowed() {}\n")
+	rejected := writeSplashFile(t, t.TempDir(), "main.splash", "module app\n"+
+		"agent fn one(cb: fn()) { cb() }\nagent fn two(cb: fn()) { cb() }\n")
+	invalid := writeSplashFile(t, t.TempDir(), "main.splash", "module app\n"+
+		strings.Repeat("fn broken() -> Int { return true }\n", 2))
+	for _, fixture := range []struct {
+		name, candidate, verdict string
+		exit                     int
+	}{{"checked", rejected, "indeterminate", 0}, {"type error", invalid, "rejected", 1}} {
+		t.Run(fixture.name, func(t *testing.T) {
+			full, _ := runTestImpact(t, binary, verified, fixture.candidate, fixture.exit)
+			limited, raw := runTestImpact(t, binary, verified, fixture.candidate, fixture.exit, "--limit", "1")
+			diagnostics := limited.Candidate
+			projection := diagnostics.DiagnosticProjection
+			if diagnostics.Verdict != fixture.verdict || projection.Limit != 1 || projection.Total < 2 ||
+				projection.Total != len(full.Candidate.Diagnostics) || !projection.Truncated ||
+				len(diagnostics.Diagnostics) != 1 || !bytes.Equal(diagnostics.Diagnostics[0], full.Candidate.Diagnostics[0]) {
+				t.Fatalf("expected a counted diagnostic prefix after a %s capture: %s", fixture.name, raw)
+			}
+		})
 	}
 }
 
