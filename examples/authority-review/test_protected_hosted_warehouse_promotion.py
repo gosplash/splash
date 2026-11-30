@@ -50,7 +50,7 @@ class LocalProvider:
         destination.write_bytes(data)
 
 
-class HostedWarehousePromotionTests(WarehouseStagingFixture):
+class HostedWarehousePromotionFixture(WarehouseStagingFixture):
     def hosted_fixture(self, *, authorized=False):
         candidate = self.baseline
         if authorized:
@@ -133,6 +133,7 @@ class HostedWarehousePromotionTests(WarehouseStagingFixture):
         unsigned = {key: value for key, value in receipt.items() if key != "hostedPromotionId"}
         self.assertEqual(receipt["hostedPromotionId"], "splash-hosted-warehouse-promotion-v1:sha256:" + sha256(canonical_json(unsigned)))
 
+class HostedWarehousePromotionTests(HostedWarehousePromotionFixture):
     def test_grades_preserved_warehouse_roles_and_binds_authenticated_origins(self):
         policy, selectors, provider, sources = self.hosted_fixture()
         postgrade_start = []

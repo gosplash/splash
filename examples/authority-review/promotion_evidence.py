@@ -52,12 +52,12 @@ def canonical_object(path):
     return value
 
 
-def unpack_archive(path, bundle, *, required_files=REQUIRED_FILES, file_limits=FILE_LIMITS):
+def unpack_archive(path, bundle, *, required_files=REQUIRED_FILES, file_limits=FILE_LIMITS, optional_files=DECISION_FILES):
     try:
         with ZipFile(path) as archive:
             members = archive.infolist()
             names = {member.filename for member in members}
-            if len(names) != len(members) or names not in (required_files, required_files | DECISION_FILES):
+            if len(names) != len(members) or names not in (required_files, required_files | optional_files):
                 raise ReviewFailure("invalid_bundle_inventory")
             for member in members:
                 unix_kind = stat.S_IFMT(member.external_attr >> 16)
