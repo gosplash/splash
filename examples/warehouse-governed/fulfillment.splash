@@ -1,0 +1,67 @@
+module fulfillment
+expose fulfill
+use catalog as items
+use planning as planner
+use std/inventory
+
+enum Commitment { Committed(Int) NoCommit }
+
+fn commit(plan: planner.Plan) needs DB.write -> Commitment {
+    let receipt = inventory.reserve_batch(
+        [plan.first.sku, plan.second.sku], [plan.first.quantity, plan.second.quantity]
+    ) ?? 0
+    if receipt == 0 { return Commitment.NoCommit }
+    return Commitment.Committed(receipt)
+}
+
+fn print_line(line: planner.PlannedLine) {
+    println(match line.warehouse {
+        items.Warehouse.West => "west",
+        items.Warehouse.East => "east"
+    })
+    println(line.sku)
+    println(line.quantity)
+    println(line.unit_cents)
+}
+
+fn execute(plan: planner.Plan) needs DB.write -> Int {
+    print_line(plan.first)
+    print_line(plan.second)
+    println("quote")
+    println(plan.quote.subtotal)
+    println(plan.quote.discount)
+    println(plan.quote.freight)
+    println(plan.quote.tax)
+    println(plan.quote.total)
+    let receipt = match commit(plan) {
+        Commitment.Committed(id) => id,
+        Commitment.NoCommit => 0
+    }
+    if receipt == 0 {
+        println("no_commit")
+    } else {
+        println("committed")
+        println(receipt)
+    }
+    return receipt
+}
+
+fn reject(failure: items.Failure) -> Int {
+    println(match failure.kind {
+        items.FailureKind.UnknownSku => "unknown_sku",
+        items.FailureKind.InvalidQuantity => "invalid_quantity",
+        items.FailureKind.DuplicateSku => "duplicate_sku",
+        items.FailureKind.InvalidUnitPrice => "invalid_unit_price",
+        items.FailureKind.QuotedStockShort => "quoted_stock_short"
+    })
+    println(failure.sku)
+    return 0
+}
+
+fn fulfill(first_sku: Int, first_quantity: Int, second_sku: Int, second_quantity: Int) needs DB.write -> Int {
+    println("warehouse-governed-v1")
+    return match planner.plan_order(first_sku, first_quantity, second_sku, second_quantity) {
+        Result.Ok(plan) => execute(plan),
+        Result.Err(failure) => reject(failure)
+    }
+}

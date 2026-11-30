@@ -20,6 +20,11 @@ jobs:
         run: |
           go build -o "$RUNNER_TEMP/splash-warehouse-vm2" ./cmd/splash
           python3 -B examples/warehouse-vm2/oracle.py "$RUNNER_TEMP/splash-warehouse-vm2"
+      - name: Test Warehouse Governed without a Go toolchain on PATH
+        shell: bash
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/warehouse-governed-oracle" ./examples/warehouse-governed
+          env PATH= "$RUNNER_TEMP/warehouse-governed-oracle" "$PWD/examples/warehouse-governed"
       - name: Test protected review and native integration
         shell: bash
         run: |

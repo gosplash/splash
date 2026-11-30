@@ -4,6 +4,8 @@ These examples focus on Splash's actual design center: control-plane software wh
 
 [Warehouse VM 2.0](warehouse-vm2/README.md) demonstrates standalone VM execution of multi-line fulfillment and includes an independent acceptance oracle.
 
+[Warehouse Governed](warehouse-governed/README.md) uses a verified read tool and request-bound atomic reservations. A prebuilt oracle grades the quote, stock, receipt, dispatches, and audit events.
+
 These files include native examples and illustrative language examples. Start with the [supported subset](../docs/design/supported-subset.md) for native builds. The finance and health examples check statically at the audited revision and use features that fail native compilation. `splash tools` emits tool argument schemas, and `splash emit` prints Go after the currently implemented safety passes. [Implementation status](../README.md#implementation-status)
 
 ```

@@ -1,0 +1,7 @@
+module governed_commit
+use fulfillment as order
+
+@sandbox(allow: [DB.write])
+fn main() needs DB.write {
+    order.fulfill(2307, 3, 1412, 4)
+}
