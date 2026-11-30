@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -63,7 +64,11 @@ func TestWarehouseGovernedPortableOracle(t *testing.T) {
 		}
 		executable[index] = loaded
 	}
-	if err := gradeArtifacts(fixtureArtifacts{Read: artifacts[0], Commit: artifacts[1], Shortage: artifacts[2]}, &portableEvidence); err != nil {
+	envelope, err := json.Marshal(map[string][]byte{"read": artifacts[0], "commit": artifacts[1], "shortage": artifacts[2]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gradeArtifactFixture(bytes.NewReader(envelope), &portableEvidence); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(sourceEvidence.Bytes(), portableEvidence.Bytes()) {
