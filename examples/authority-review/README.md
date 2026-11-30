@@ -188,6 +188,36 @@ The workflow checks the protected reviewer tip and its repository and workflow i
 
 The `splash-closed-vm-shadow` artifact always contains `preparation.json` when the protected checks succeed. That record identifies the verified reviewer revision, workflow context, expected candidate and baseline, profile digests, approved toolchain, worker archive and binary, and image pin where they were observed. A completed replay can also include the driver receipt and matching ledger bytes, each bound by its SHA-256 in the preparation record. Unavailable preparation records a reason. A worker mismatch can include a fallback receipt without launching the worker. Successful upload establishes publication of a shadow observation. Read the independent replay outcomes for the behavioral result. Run and artifact authentication, hosted conformance validation, and eligibility for selective verification remain separate.
 
+### Assess earlier evidence against a later candidate
+
+Run the read-only applicability assessor from a trusted reference checkout with Git and an authenticated `gh` that can read the reviewer repository and Actions artifacts. Use two completed first-attempt shadow runs from the same reviewer revision. Wait for the prior run and its named artifact to finish before dispatching the current run. The candidates must be distinct commits, and the current candidate must still be the tip of the branch configured in the protected shadow profile.
+
+Keep the applicability policy under reviewer control. The repository IDs and workflow ID are numeric GitHub IDs. The pinned reviewer revision must still be the tip of the protected default branch. The assessor obtains the baseline, candidate ref, probe, worker, image, analysis rules, limits, and Go toolchain from `closed-vm-shadow.json` and `native-build.json` in that exact revision.
+
+```json
+{
+  "schemaVersion": 1,
+  "reviewRepository": "example/reviewer",
+  "reviewRepositoryId": 10001,
+  "reviewBranch": "main",
+  "reviewRevision": "1234567890123456789012345678901234567890",
+  "workflowId": 20001,
+  "candidateRepository": "https://github.com/example/source",
+  "candidateRepositoryId": 10002
+}
+```
+
+```sh
+python3 -B examples/authority-review/protected_closed_vm_applicability.py \
+  --policy /trusted/applicability.json \
+  --prior-candidate "$PRIOR_SHA" --prior-run-id "$PRIOR_RUN_ID" --prior-artifact-id "$PRIOR_ARTIFACT_ID" \
+  --current-candidate "$CURRENT_SHA" --current-run-id "$CURRENT_RUN_ID" --current-artifact-id "$CURRENT_ARTIFACT_ID"
+```
+
+Read the versioned JSON on standard output. `applicable` means that the two authenticated candidate observations matched the same closed inputs, bytecode, and execution environment, and each fresh replay passed the independent literal oracle. A prior `required` proposal can supply a passing result. `fresh_replay_required` includes a reason for missing, stale, mismatched, failed, or mandatory evidence. The single case reports both candidate lineages and their independently observed replay statuses where evidence was available.
+
+Both statuses retain `ordinaryFullCIRequired: true`. The assessor reads completed evidence and leaves CI, fresh shadow replay, and release verification required. GitHub artifact retention can make a previously readable run unavailable.
+
 ### Hosted shadow conformance
 
 On November 30, 2026, eleven public synthetic cases matched the outcomes frozen before the rollout. An independent auditor checked each first-attempt workflow run, artifact SHA-256, Git capture, preparation and ledger bindings, and recorded output against the reviewer-owned literal. It checked the current protected branch during each audit. Seven cases used the standard profile. Four used reviewer-owned variants for mandatory replay, a tighter output limit, a mismatched worker digest, and a mismatched analysis rules version. The deployment exercised separate repositories under one administrative account. [Hosted evidence manifest](hosted-closed-vm-evidence.json) · [Reviewer fixture](https://github.com/gosplash/splash-cv004-review-fixture)
