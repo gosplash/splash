@@ -30,6 +30,20 @@
         "replace": "ID: result.Receipt.ID + 100, Lines: typedOrderLines(result.Receipt.Order)"
       },
       "expectedWitness": {"kind": "committed_receipt_id", "expected": 1, "observed": 101}
+    },
+    {
+      "name": "source-quote",
+      "expectedInputRole": "candidate_source",
+      "edit": {
+        "path": "examples/warehouse-governed/fulfillment.splash",
+        "beforeDigest": "sha256:19abfe092262ffe70232e1d2c76bdb0105bd115df25c7ab53758cef3d80e3f72",
+        "afterDigest": "sha256:ea4c753509530bda9a138f0522e0badcdcb53ce28df2d754183f894fae24e7dd",
+        "find": "println(plan.quote.total)",
+        "replace": "println(plan.quote.total + 1)"
+      },
+      "expectedWitness": {
+        "kind": "typed_quote_transcript", "expected": "matches_literal_oracle", "observed": "first_order_output_mismatch"
+      }
     }
   ]
 }

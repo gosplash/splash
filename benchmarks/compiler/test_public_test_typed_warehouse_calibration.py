@@ -1,8 +1,12 @@
 """Contracts for the typed Warehouse shadow calibration."""
 
+import base64
+import json
 import unittest
 
 import public_typed_warehouse_calibration as calibration
+from public_test_attribution import digest, manifest_identity
+from public_typed_warehouse_grading import bind_artifact, native_grade_status, source_quote_witness
 
 
 TESTS = (
@@ -128,3 +132,83 @@ class TypedWarehouseCalibrationTest(unittest.TestCase):
             dict(comparison, captures=[{"status": "root_evidence_unavailable"}]),
         ):
             self.assertFalse(calibration.attribution_matches(fixture, altered))
+
+    def test_quote_witness_requires_both_exact_native_output_and_worker_setup_boundary(self):
+        error = (b"first order: unexpected application result, durable disposition or VM output: "
+                 b"SPLASH_VM_OUTPUT_ERROR: typed order VM output differs from the expected transcript\n")
+        native = {"phase": "native_grade", "exitCode": 1, "fault": None}
+        for state, stdout, stderr in (
+            (native, b"partial transcript", error),
+            (native, b"", b"oracle_failed\n"),
+            (native, b"", error + b"unclassified diagnostic\n"),
+            (dict(native, phase="build"), b"", error),
+        ):
+            self.assertNotEqual(native_grade_status(state, stdout, stderr, b"literal transcript"), "behavioral_failure")
+        self.assertEqual(native_grade_status(native, b"", error, b"literal transcript"), "behavioral_failure")
+        self.assertEqual(native_grade_status(dict(native, exitCode=0), b"literal transcript", b"", b"literal transcript"),
+                         "passed")
+        setup = (
+            "ERROR: setUpClass (test_worker_integration.TypedDurableWorkerTests)\n"
+            '  File "/scratch/examples/authority-review/test_protected_warehouse_staging.py", line 114, in local_grade\n'
+            '    raise ReviewFailure("oracle_failed")\n'
+            "protected_review.ReviewFailure: oracle_failed\n"
+            "Ran 0 tests in 1.000s\n\nFAILED (errors=1)\n"
+        )
+        self.assertEqual(calibration.classify_replay(step(1), setup), {
+            "classification": "infrastructure_ungraded", "witnesses": [],
+        })
+        self.assertEqual(source_quote_witness(step(1), b"", setup, "behavioral_failure"), {
+            "kind": "typed_quote_transcript", "expected": "matches_literal_oracle", "observed": "first_order_output_mismatch",
+        })
+        for stdout, diagnostics, grade in (
+            (b"worker output", setup, "behavioral_failure"),
+            (b"", setup.replace("oracle_failed", "build_failed"), "behavioral_failure"),
+            (b"", setup, "infrastructure_ungraded"),
+            (b"", "protected_review.ReviewFailure: oracle_failed\n", "behavioral_failure"),
+        ):
+            self.assertIsNone(source_quote_witness(step(1), stdout, diagnostics, grade))
+
+    def test_source_control_requires_exact_call_witnesses_for_the_typed_root(self):
+        root = {"path": "commit_order.splash", "module": "governed_order", "name": "commit_order", "kind": "function"}
+        witnesses = [{"capture": "base", "kind": "call_dependency"}, {"capture": "candidate", "kind": "call_dependency"}]
+        reason = {"kind": "checked_root_affected", "root": root, "captures": ["base", "candidate"], "witnesses": witnesses}
+        fixture = {"name": "source-quote", "expectedInputRole": "candidate_source"}
+        comparison = {"captures": [{"status": "compared"}], "reasons": [reason]}
+        self.assertTrue(calibration.attribution_matches(fixture, comparison))
+        self.assertFalse(calibration.attribution_matches(fixture, dict(comparison, reasons=[dict(reason, witnesses=[])])))
+        self.assertFalse(calibration.attribution_matches(fixture, dict(comparison, captures=[{"status": "unchanged"}])))
+
+    def test_native_emission_must_match_the_frozen_identity_and_exact_artifact_bytes(self):
+        identity = {"sourceId": "splash-source-v1:sha256:" + "a" * 64,
+                    "analysisId": "splash-analysis-v1:sha256:" + "b" * 64}
+        compiler_digest = "sha256:" + "c" * 64
+        raw = b"synthetic artifact"
+        raw_digest = digest(raw)
+        verification_id = manifest_identity("splash-verification-v1:sha256:", identity["analysisId"], compiler_digest,
+                                            "1", "required-source-policies", "complete")
+        tool = {"path": "commit_order.splash", "module": "governed_order", "name": "commit_order"}
+        kind = "splash-vm-governed-bytecode"
+        artifact_id = manifest_identity(
+            "splash-governed-vm-artifact-v1:sha256:", verification_id, kind, "1", "3", "commit_order.splash", "tool",
+            "commit_order.splash", "governed_order", "commit_order", str(len(raw)), raw_digest,
+        )
+        verification = {**identity, "compilerDigest": compiler_digest, "rulesVersion": "1", "verificationId": verification_id,
+                        "scope": "required-source-policies", "effectCoverage": "complete"}
+        artifact = {"kind": kind, "formatVersion": 1, "profile": 3, "selection": {"entry": "commit_order.splash", "tool": tool},
+                    "size": len(raw), "digest": raw_digest, "artifactId": artifact_id,
+                    "bytes": base64.b64encode(raw).decode("ascii")}
+        report = {"schemaVersion": 1, "verification": verification, "artifact": artifact}
+        capture = {"candidateIdentity": identity, "candidateVerification": {"status": "verified", "effectCoverage": "complete"}}
+        result = bind_artifact(json.dumps(report), capture, compiler_digest)
+        self.assertIsNotNone(result)
+        envelope, record = result
+        self.assertEqual(envelope, b'{"commit":"c3ludGhldGljIGFydGlmYWN0"}\n')
+        self.assertEqual(record["artifact"]["artifactId"], artifact_id)
+        self.assertEqual(record["graderInputDigest"], digest(envelope))
+        for changed in (
+            dict(report, verification=dict(verification, sourceId="splash-source-v1:sha256:" + "d" * 64)),
+            dict(report, verification=dict(verification, analysisId="splash-analysis-v1:sha256:" + "d" * 64)),
+            dict(report, artifact=dict(artifact, profile=2)),
+            dict(report, artifact=dict(artifact, bytes="eA==")),
+        ):
+            self.assertIsNone(bind_artifact(json.dumps(changed), capture, compiler_digest))

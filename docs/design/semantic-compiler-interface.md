@@ -414,7 +414,7 @@ Replay with `--limit 1` to verify exact root membership when the general impact 
 
 ## Local typed Warehouse shadow calibration
 
-Run the opt-in calibration with a trusted compiler that supports exact impact roots.
+Run the opt-in calibration with a trusted compiler that supports exact impact roots and a local Go toolchain.
 
 ```sh
 python3 -B benchmarks/compiler/public_typed_warehouse_calibration.py \
@@ -422,9 +422,11 @@ python3 -B benchmarks/compiler/public_typed_warehouse_calibration.py \
   --output /absolute/path/to/a/new/evidence-directory
 ```
 
-The separate fixture manifest pins the public snapshot and the bytes of two edits. A comment in `read.splash` changes the synthetic promotion tree and leaves the typed capture unchanged. A worker fixture changes the receipt ID in its reported JSON. The worker suite compares that report with its literal receipt. The runner records the observed receipt assertion. A failure during setup or an ambiguous result leaves the outcome ungraded.
+The separate manifest pins the public snapshot and each fixture edit. A comment in `read.splash` changes the synthetic promotion tree while leaving the typed capture unchanged. A worker fixture changes the receipt ID in its reported JSON, which the worker suite compares with its literal receipt. A source fixture prints the quote total one cent higher. The exact impact result links that edit to `governed_order.commit_order`.
 
-The runner writes `proposals.json` before replay and binds its digest and the fixture snapshots to `outcomes.json`. The clean baseline must pass all six typed tests before candidate replay starts. Each snapshot contributes one command pair to raw selection and effective run. Each classified candidate failure contributes one pair to recall. When classification is incomplete, the report retains observed counts and escaped witnesses and leaves the cohort recall value unavailable. The calibration keeps full replay and fallback required, including for an empty raw proposal. These observations cover the typed fixtures in this manifest.
+The runner writes `proposals.json` before replay and binds its digest and the fixture snapshots to `outcomes.json`. The clean baseline must pass all six typed worker tests and match the literal native grader transcript before candidate replay starts. The runner builds the independent native grader from the pinned baseline. It verifies that the baseline and quote fixture artifacts match their checked source and analysis identities, compiler digest, and profile-3 tool selection. The outcome retains the artifact, grader input, executable, and log digests.
+
+The quote fixture's worker command reports a promotion setup error without starting any test methods. It contributes one behavioral failure only when the native grader also returns the exact first-order transcript error with empty output. Setup errors without that witness remain ungraded. Each snapshot contributes one worker command pair to raw selection and effective run. The report counts the independent native grader starts separately. When classification is incomplete, the report retains observed counts and leaves the cohort recall value unavailable. Full replay and fallback remain required, including for an empty raw proposal.
 
 ## Local closed pure-VM shadow evidence
 

@@ -14,6 +14,9 @@ import tempfile
 from public_shadow_experiment import HARNESS_FILES, save_json, snapshot_digest, stage_revision
 from public_test_attribution import ROOT, WAREHOUSE_HOST, digest
 from public_test_shadow import proposal_for_lane, require_exact_root_capability
+from public_typed_warehouse_grading import (
+    ORACLE, SOURCE_QUOTE, TOOL, build_grader, grade_capture, read_log, source_quote_witness,
+)
 from public_typed_warehouse_shadow import ARCHIVE_PATHS, TEST_ID, WORKER, run_typed_command, typed_lane
 
 
@@ -22,8 +25,9 @@ FIXTURE_PATHS = {
     "baseline": None,
     "promotion-lineage": f"{WAREHOUSE_HOST}/read.splash",
     "receipt-presentation": f"{WORKER}/typed_order.go",
+    SOURCE_QUOTE: f"{WAREHOUSE_HOST}/fulfillment.splash",
 }
-HARNESS = (*HARNESS_FILES, "public_typed_warehouse_shadow.py", Path(__file__).name)
+HARNESS = (*HARNESS_FILES, "public_typed_warehouse_shadow.py", "public_typed_warehouse_grading.py", Path(__file__).name)
 
 TEST_METHODS = {
     "test_distinct_orders_and_stock_rejection_share_admitted_artifact",
@@ -99,6 +103,10 @@ def measurements(outcomes):
         "effectiveRun": {"numerator": ran, "denominator": eligible, "fraction": ran / eligible},
         "fallback": {"numerator": eligible, "denominator": eligible},
         "notRun": sum(row["classification"] == "not_run" for row in outcomes),
+        "nativeGradeStarts": sum(
+            "gradeStep" in row.get("nativeGrading", {}) and row["nativeGrading"]["gradeStep"]["fault"] != "spawn_error"
+            for row in outcomes
+        ),
     }
 
 
@@ -137,6 +145,13 @@ def harness_identity(manifest_bytes):
 
 
 def attribution_matches(fixture, comparison):
+    if fixture.get("name") == SOURCE_QUOTE:
+        return ([capture["status"] for capture in comparison["captures"]] == ["compared"]
+                and comparison["reasons"] == [{
+                    "kind": "checked_root_affected", "root": {**TOOL, "kind": "function"},
+                    "captures": ["base", "candidate"],
+                    "witnesses": [{"capture": side, "kind": "call_dependency"} for side in ("base", "candidate")],
+                }])
     if [capture["status"] for capture in comparison["captures"]] != ["unchanged"]:
         return False
     edit = fixture["edit"]
@@ -206,12 +221,17 @@ def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST):
         protocol = {
             "testId": TEST_ID, "baselineCommit": revision, "publicArchivePaths": list(ARCHIVE_PATHS),
             "inspectionCompilerDigest": compiler_digest, "rootEvidence": "exact", "impactLimit": 100,
-            "requiresFullSuite": True, "requiresReplay": True, "evidenceReuse": "unsupported", **identity,
+            "requiresFullSuite": True, "requiresReplay": True, "evidenceReuse": "unsupported",
+            "nativeGrade": {"fixtures": ["baseline", SOURCE_QUOTE], "oracle": ORACLE, "tool": TOOL, "profile": 3},
+            **identity,
         }
         save_json(proposal_file, {"schemaVersion": 1, "mode": "typed_warehouse_calibration", "protocol": protocol,
                                   "recipe": recipe, "fixtures": proposals})
         proposal_digest = digest(proposal_file.read_bytes())
         outcomes = []
+        grader = work / ("native-grader" + compiler.suffix)
+        grader_digest = None
+        transcript = b""
         for fixture in fixtures:
             name = fixture["name"]
             candidate = work / name
@@ -227,7 +247,35 @@ def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST):
                 check_replay_inputs(candidate, proposal, trusted_compiler, compiler_digest, proposal_file, proposal_digest)
                 step, diagnostics = run_typed_command(recipe, candidate, output, name)
                 check_replay_inputs(candidate, proposal, trusted_compiler, compiler_digest, proposal_file, proposal_digest)
-                outcome.update(step=step, oracleStarted=step["fault"] != "spawn_error", **classify_replay(step, diagnostics))
+                worker = classify_replay(step, diagnostics)
+                ran = re.search(r"(?m)^Ran (\d+) tests? in ", diagnostics)
+                outcome.update(step=step, oracleStarted=step["fault"] != "spawn_error", **worker)
+                outcome["workerReplay"] = {**worker, "testsRun": int(ran[1]) if ran else None}
+                captures = proposal["comparison"]["captures"]
+                if name == "baseline" and worker["classification"] == "passed":
+                    build = build_grader(base, grader, output)
+                    outcome["nativeGraderBuild"] = build
+                    if build["fault"] is None and build["exitCode"] == 0 and grader.is_file():
+                        grader_digest = digest(grader.read_bytes())
+                        transcript = (base / ORACLE).read_bytes()
+                        outcome["nativeGrading"] = grade_capture(
+                            trusted_compiler, compiler_digest, grader, grader_digest, transcript,
+                            candidate, captures, output, work,
+                        )
+                    else:
+                        outcome["nativeGrading"] = {"status": "infrastructure_ungraded", "reason": "native_grader_build_failed"}
+                    if outcome["nativeGrading"]["status"] != "passed":
+                        outcome["classification"] = "infrastructure_ungraded"
+                elif name == SOURCE_QUOTE:
+                    grade = grade_capture(trusted_compiler, compiler_digest, grader, grader_digest, transcript,
+                                          candidate, captures, output, work)
+                    outcome["nativeGrading"] = grade
+                    witness = source_quote_witness(step, read_log(step, output, "stdout"), diagnostics, grade["status"])
+                    if witness is not None:
+                        outcome.update(classification="behavioral_failure", witnesses=[witness])
+                    elif worker["classification"] != "infrastructure_ungraded":
+                        outcome.update(classification="unclassified_oracle_failure", witnesses=[])
+                check_replay_inputs(candidate, proposal, trusted_compiler, compiler_digest, proposal_file, proposal_digest)
                 outcome["replayExpectationMatches"] = expectation_matches(fixture, outcome)
             outcomes.append(outcome)
         if harness_identity(manifest_path.read_bytes()) != identity:
