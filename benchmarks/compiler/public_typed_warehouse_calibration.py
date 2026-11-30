@@ -132,7 +132,7 @@ def apply_edit(directory, fixture):
 def harness_identity(manifest_bytes):
     return {
         "fixtureManifestDigest": digest(manifest_bytes),
-        "harnessDigests": {name: digest(MANIFEST.with_name(name).read_bytes()) for name in HARNESS},
+        "harnessDigests": {name: digest(Path(__file__).with_name(name).read_bytes()) for name in HARNESS},
     }
 
 
@@ -158,11 +158,11 @@ def expectation_matches(fixture, outcome):
     )
 
 
-def run_calibration(repo, compiler, output):
+def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST):
     repo, compiler, output = repo.resolve(), compiler.resolve(), output.resolve()
     if output.is_relative_to(repo) or output.exists():
         raise ValueError("--output must be a new evidence directory outside the checkout")
-    data = MANIFEST.read_bytes()
+    data = manifest_path.read_bytes()
     manifest = read_manifest(data)
     identity = harness_identity(data)
     fixtures = manifest["fixtures"]
@@ -198,7 +198,7 @@ def run_calibration(repo, compiler, output):
                 "fallback": {"required": True, "causes": comparison["gaps"]},
                 "attributionExpectationMatches": attribution_matches(fixture, comparison),
             }
-        if snapshot_digest(base) != base_snapshot or harness_identity(MANIFEST.read_bytes()) != identity:
+        if snapshot_digest(base) != base_snapshot or harness_identity(manifest_path.read_bytes()) != identity:
             raise ValueError("baseline or calibration inputs changed during attribution")
 
         output.mkdir(parents=True)
@@ -230,7 +230,7 @@ def run_calibration(repo, compiler, output):
                 outcome.update(step=step, oracleStarted=step["fault"] != "spawn_error", **classify_replay(step, diagnostics))
                 outcome["replayExpectationMatches"] = expectation_matches(fixture, outcome)
             outcomes.append(outcome)
-        if harness_identity(MANIFEST.read_bytes()) != identity:
+        if harness_identity(manifest_path.read_bytes()) != identity:
             raise ValueError("calibration inputs changed during replay")
         report = {"schemaVersion": 1, "mode": "typed_warehouse_calibration", "protocol": protocol,
                   "proposalDigest": proposal_digest, "measurements": measurements(outcomes), "outcomes": outcomes}

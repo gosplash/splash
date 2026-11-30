@@ -4,15 +4,13 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from public_shadow_experiment import run_command
-from public_test_attribution import ROOT, canonical_identity, compiler_report
+from public_test_attribution import ROOT, canonical_identity, compiler_report, digest
 from public_typed_warehouse_calibration import run_calibration
-from public_typed_warehouse_shadow import replay_typed, run_sidecar, typed_lane
+from public_typed_warehouse_shadow import replay_typed, run_sidecar, run_typed_command, typed_lane
 
 
 class TypedWarehouseShadowTest(unittest.TestCase):
@@ -154,18 +152,38 @@ class TypedWarehouseShadowTest(unittest.TestCase):
         self.assertEqual(replay["status"], "infrastructure_ungraded")
 
     def test_calibration_baseline_failure_keeps_the_frozen_cohort(self):
+        self.seed_checkout("helper")
+        lineage = self.checkout / "examples/warehouse-governed/read.splash"
+        worker = self.checkout / "examples/warehouse-governed/testdata/durable-worker/typed_order.go"
+        worker.parent.mkdir(parents=True)
+        worker.write_bytes(b"package main\n\nconst presentedReceipt = 1\n")
+        baseline = self.commit()
+        fixtures = [{"name": "baseline", "edit": None, "expectedWitness": None}]
+        for name, path, role, after in (
+            ("promotion-lineage", lineage, "promotion_fixture_source", lineage.read_bytes() + b"\n// lineage\n"),
+            ("receipt-presentation", worker, "worker_source", b"package main\n\nconst presentedReceipt = 101\n"),
+        ):
+            before = path.read_bytes()
+            fixtures.append({
+                "name": name, "expectedInputRole": role, "expectedWitness": None,
+                "edit": {"path": path.relative_to(self.checkout).as_posix(), "find": before.decode(),
+                         "replace": after.decode(), "beforeDigest": digest(before), "afterDigest": digest(after)},
+            })
+        manifest = self.root / "calibration-fixtures.json"
+        manifest.write_text(json.dumps({"schemaVersion": 1, "baselineCommit": baseline, "fixtures": fixtures}),
+                            encoding="utf-8")
         output = self.root / "calibration"
 
-        def empty_selection(_recipe, candidate, directory, name):
+        def empty_selection(recipe, candidate, directory, name):
             self.assertEqual(name, "baseline")
-            self.assertEqual(len(json.loads((directory / "proposals.json").read_bytes())["fixtures"]), 3)
-            return run_command(
-                [sys.executable, "-c", "import sys; print('Ran 0 tests in 0.000s', file=sys.stderr)"],
-                candidate, None, directory, name, phase="oracle",
-            )
+            proposal = json.loads((directory / "proposals.json").read_bytes())
+            self.assertEqual(len(proposal["fixtures"]), 3)
+            self.assertEqual(proposal["protocol"]["baselineCommit"], baseline)
+            self.assertEqual(proposal["protocol"]["fixtureManifestDigest"], digest(manifest.read_bytes()))
+            return run_typed_command(recipe, candidate, directory, name)
 
         with patch("public_typed_warehouse_calibration.run_typed_command", side_effect=empty_selection):
-            result = run_calibration(ROOT, self.compiler, output)
+            result = run_calibration(self.checkout, self.compiler, output, manifest_path=manifest)
         scores = result["measurements"]
         self.assertEqual(scores["failureRecall"]["availability"], "baseline_failed")
         self.assertIsNone(scores["failureRecall"]["value"])
