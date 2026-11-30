@@ -22,23 +22,51 @@ const (
 	Int         Kind       = "Int"
 	OptionalInt Kind       = "Int?"
 	ReadStock   Capability = "DB.read"
+	WriteStock  Capability = "DB.write"
 )
 
 type Descriptor struct {
 	Contract
-	Parameter  Kind
+	Params     [2]Kind
 	Result     Kind
 	Capability Capability
 }
 
 const (
 	InventoryModule = "std/inventory"
-	InventoryMember = "lookup"
+	LookupMember    = "lookup"
+	ReserveMember   = "reserve"
 )
 
 func InventoryLookup() Descriptor {
 	return Descriptor{
-		Contract:  Contract{Name: "inventory.lookup", Version: 1},
-		Parameter: Int, Result: OptionalInt, Capability: ReadStock,
+		Contract: Contract{Name: "inventory.lookup", Version: 1},
+		Params:   [2]Kind{Int}, Result: OptionalInt, Capability: ReadStock,
 	}
+}
+
+func InventoryReserve() Descriptor {
+	return Descriptor{
+		Contract: Contract{Name: "inventory.reserve", Version: 1},
+		Params:   [2]Kind{Int, Int}, Result: OptionalInt, Capability: WriteStock,
+	}
+}
+
+// InventoryMember resolves a member of the checked inventory namespace.
+func InventoryMember(member string) (Descriptor, bool) {
+	switch member {
+	case LookupMember:
+		return InventoryLookup(), true
+	case ReserveMember:
+		return InventoryReserve(), true
+	default:
+		return Descriptor{}, false
+	}
+}
+
+func (descriptor Descriptor) Parameters() []Kind {
+	if descriptor.Params[1] == "" {
+		return descriptor.Params[:1]
+	}
+	return descriptor.Params[:]
 }

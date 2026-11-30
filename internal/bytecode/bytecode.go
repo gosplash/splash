@@ -526,8 +526,11 @@ func (s *flowState) apply(fn Function, program Program, instruction Instruction)
 		}
 	case HostCall:
 		host := program.HostImports[instruction.Index]
-		if !s.pop(host.Parameter) {
-			return badStack
+		parameters := host.Parameters()
+		for index := len(parameters) - 1; index >= 0; index-- {
+			if !s.pop(parameters[index]) {
+				return badStack
+			}
 		}
 		s.stack = append(s.stack, host.Result)
 	case Call:

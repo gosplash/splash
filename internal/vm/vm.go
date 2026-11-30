@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"gosplash.dev/splash/internal/bytecode"
+	"gosplash.dev/splash/internal/hostops"
 	"gosplash.dev/splash/internal/ir"
 	"gosplash.dev/splash/internal/token"
 )
@@ -42,6 +43,8 @@ type Error struct {
 	InstructionCount uint64
 	FrameDepth       int
 	Detail           string
+	// HostOutcomeUnknown records a failure after dispatch without a usable receipt.
+	HostOutcomeUnknown bool
 }
 
 func (e *Error) Error() string {
@@ -153,16 +156,21 @@ func (f *frame) pop() Value {
 }
 
 func (runtime *Runtime) RunMain() error {
-	return runtime.RunMainWithInventory(InventoryAccess{})
+	return runtime.RunMainWithHost(HostAccess{})
 }
 
 // RunMainWithInventory uses the given trusted binding and grant for this call.
 func (runtime *Runtime) RunMainWithInventory(inventory InventoryAccess) error {
+	return runtime.RunMainWithHost(HostAccess{Inventory: inventory})
+}
+
+// RunMainWithHost uses only the trusted bindings and grants provided for this call.
+func (runtime *Runtime) RunMainWithHost(host HostAccess) error {
 	entry := runtime.program.Entry
 	if entry < 0 || entry >= len(runtime.program.Functions) {
 		return &Error{Code: InvalidInvocation, Detail: "program has no main entry"}
 	}
-	_, err := runtime.invoke(entry, nil, inventory)
+	_, err := runtime.invoke(entry, nil, host)
 	return err
 }
 
@@ -170,10 +178,10 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 	if len(runtime.program.ToolExports) != 0 {
 		return Value{}, &Error{Code: InvalidInvocation, Detail: "tool artifacts require invocation by owned export"}
 	}
-	return runtime.invoke(functionID, args, InventoryAccess{})
+	return runtime.invoke(functionID, args, HostAccess{})
 }
 
-func (runtime *Runtime) invoke(functionID int, args []Value, inventory InventoryAccess) (Value, error) {
+func (runtime *Runtime) invoke(functionID int, args []Value, access HostAccess) (Value, error) {
 	if functionID < 0 || functionID >= len(runtime.program.Functions) {
 		return Value{}, &Error{Code: InvalidInvocation, Detail: "unknown function"}
 	}
@@ -181,7 +189,7 @@ func (runtime *Runtime) invoke(functionID int, args []Value, inventory Inventory
 	if err := runtime.checkArguments(fn, args); err != nil {
 		return Value{}, err
 	}
-	return runtime.run(functionID, fn, args, inventory)
+	return runtime.run(functionID, fn, args, access)
 }
 
 func (runtime *Runtime) checkArguments(fn bytecode.Function, args []Value) error {
@@ -230,7 +238,7 @@ func (runtime *Runtime) checkArguments(fn bytecode.Function, args []Value) error
 	return nil
 }
 
-func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, inventory InventoryAccess) (Value, error) {
+func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, access HostAccess) (Value, error) {
 	if runtime.maxFrames < 1 {
 		return Value{}, &Error{Code: FrameLimit, Source: fn.Code[0].Source, Detail: "entry frame exceeds budget"}
 	}
@@ -249,6 +257,12 @@ func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, 
 			}
 		}
 		if dispatched == runtime.maxInstructions {
+			if instruction.Op == bytecode.HostCall {
+				operation := runtime.program.HostImports[instruction.Index].Contract
+				if operation == hostops.InventoryReserve().Contract {
+					access.Reservation.audit(operation, ReservationBudgetExhausted, false)
+				}
+			}
 			return fail(InstructionLimit, "instruction budget exhausted")
 		}
 		dispatched++
@@ -373,6 +387,19 @@ func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, 
 			}
 		case bytecode.HostCall:
 			host := runtime.program.HostImports[instruction.Index]
+			if host.Contract == hostops.InventoryReserve().Contract {
+				quantity, sku := current.pop().Int, current.pop().Int
+				id, fault := access.Reservation.dispatch(host.Contract, ReservationRequest{SKU: sku, Quantity: quantity})
+				if fault != nil {
+					fault.Source, fault.InstructionCount, fault.FrameDepth = instruction.Source, dispatched, len(frames)
+					return Value{}, fault
+				}
+				current.stack = append(current.stack, Value{
+					Kind: host.Result, optionalKind: host.Result, Int: id, present: id > 0,
+				})
+				continue
+			}
+			inventory := access.Inventory
 			sku := current.pop().Int
 			if sku <= 0 {
 				return fail(HostInvalidRequest, "inventory.lookup requires a positive SKU")

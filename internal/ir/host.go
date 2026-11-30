@@ -9,15 +9,29 @@ import (
 // HostImport binds a program-local operand to a versioned host signature.
 type HostImport struct {
 	Contract   hostops.Contract
-	Parameter  Kind
+	Params     [2]Kind
 	Result     Kind
 	Capability hostops.Capability
 }
 
+// HostImportFor translates the checked ABI to IR kinds.
+func HostImportFor(descriptor hostops.Descriptor) HostImport {
+	imp := HostImport{Contract: descriptor.Contract, Capability: descriptor.Capability, Result: hostKind(descriptor.Result)}
+	for index, kind := range descriptor.Parameters() {
+		imp.Params[index] = hostKind(kind)
+	}
+	return imp
+}
+
+func (imp HostImport) Parameters() []Kind {
+	if imp.Params[1] == 0 {
+		return imp.Params[:1]
+	}
+	return imp.Params[:]
+}
+
 func (imp HostImport) IsInventoryLookup() bool {
-	descriptor := hostops.InventoryLookup()
-	return imp.Contract == descriptor.Contract && imp.Parameter == hostKind(descriptor.Parameter) &&
-		imp.Result == hostKind(descriptor.Result) && imp.Capability == descriptor.Capability
+	return imp == HostImportFor(hostops.InventoryLookup())
 }
 
 func hostKind(kind hostops.Kind) Kind {
@@ -33,12 +47,18 @@ func hostKind(kind hostops.Kind) Kind {
 
 // ValidateHostImports checks schemas independently of host configuration.
 func ValidateHostImports(imports []HostImport) error {
-	// This slice admits a single deduplicated operation.
-	if len(imports) > 1 {
+	if len(imports) > 2 {
 		return fmt.Errorf("duplicate or unsupported host imports")
 	}
-	if len(imports) == 1 && !imports[0].IsInventoryLookup() {
-		return fmt.Errorf("invalid host import contract or signature")
+	lookup := HostImportFor(hostops.InventoryLookup())
+	reserve := HostImportFor(hostops.InventoryReserve())
+	for index, imp := range imports {
+		if imp != lookup && imp != reserve {
+			return fmt.Errorf("invalid host import contract or signature")
+		}
+		if index > 0 && imp == imports[0] {
+			return fmt.Errorf("duplicate host import")
+		}
 	}
 	return nil
 }

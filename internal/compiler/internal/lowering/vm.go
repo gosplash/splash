@@ -42,10 +42,15 @@ type VMToolBinding struct {
 // LowerVM consumes the captured typed modules and their resolved bindings.
 func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, tool *VMToolBinding) (ir.Program, error) {
 	readEffect, _ := effects.Lookup(string(hostops.InventoryLookup().Capability))
-	readFunctions := make(map[*ast.FunctionDecl]bool)
+	supportedHostEffects := readEffect
+	if tool == nil {
+		writeEffect, _ := effects.Lookup(string(hostops.InventoryReserve().Capability))
+		supportedHostEffects |= writeEffect
+	}
+	hostEffects := make(map[*ast.FunctionDecl]effects.EffectSet)
 	for _, summary := range summaries {
-		if summary.Gap == nil && summary.Inferred == readEffect {
-			readFunctions[summary.Function] = true
+		if summary.Gap == nil && supportedHostEffects.Has(summary.Inferred) {
+			hostEffects[summary.Function] = summary.Inferred
 		}
 	}
 	if len(modules) == 0 {
@@ -101,7 +106,7 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, too
 				kinds.enums[d] = kind
 				enumDeclarations = append(enumDeclarations, ownedEnum{module: module, decl: d})
 			case *ast.FunctionDecl:
-				// A checked inventory read requires both the static declaration
+				// A checked inventory operation requires both a static declaration
 				// and a separately supplied runtime grant for dispatch.
 				annotations := d.Annotations
 				declared := effects.Parse(d.Effects)
@@ -110,11 +115,11 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, too
 						annotations = slices.Delete(slices.Clone(annotations), index, index+1)
 					}
 				}
-				if tool != nil && tool.Function == d && (len(annotations) != len(d.Annotations)-1 || declared != readEffect || !readFunctions[d]) {
+				if tool != nil && tool.Function == d && (len(annotations) != len(d.Annotations)-1 || declared != readEffect || hostEffects[d] != readEffect) {
 					return ir.Program{}, unsupported(d.Pos(), "VM tool requires a complete checked inventory read")
 				}
 				staticSandbox := len(annotations) == 1 && annotations[0].Kind == ast.AnnotSandbox && len(annotations[0].Args) != 0
-				supportedEffects := len(d.Effects) == 0 || declared == readEffect && readFunctions[d]
+				supportedEffects := len(d.Effects) == 0 || declared != effects.None && hostEffects[d] == declared
 				if len(d.TypeParams) != 0 || !supportedEffects || (len(annotations) != 0 && !staticSandbox) || d.IsAsync || d.Body == nil {
 					return ir.Program{}, unsupported(d.Pos(), "VM supports ordinary, non-generic functions with bodies")
 				}

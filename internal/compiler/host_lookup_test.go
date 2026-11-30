@@ -321,7 +321,7 @@ func TestInventoryLookupRejectsMalformedSourceCalls(t *testing.T) {
 		{"wrong arity", "inventory.lookup()", "requires one Int argument"},
 		{"explicit type arguments", "inventory.lookup<Int>(17)", "with no type arguments"},
 		{"optional member", "inventory?.lookup(17)", "requires one Int argument"},
-		{"unknown operation", "inventory.reserve(17)", `inventory has no operation "reserve"`},
+		{"unknown operation", "inventory.restock(17)", `inventory has no operation "restock"`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := writeSource(t, t.TempDir(), "main.splash", `module warehouse
