@@ -29,6 +29,7 @@ class RuntimePackageTests(unittest.TestCase):
             "cABI": 1,
             "closedBytecodeVersion": 1,
             "closedBytecodeProfile": 1,
+            "dylibMinimumMacOS": "27.0",
             "source": {"revision": "a" * 40, "worktreeDirty": False},
             "toolchains": {
                 "go": "go1.26.3", "clang": "clang", "xcode": "27.2", "macosSDK": "27.2", "swift": "6.4.2",
@@ -79,7 +80,7 @@ class RuntimePackageTests(unittest.TestCase):
 
     def test_rejects_missing_build_metadata(self):
         manifest = self.manifest.copy()
-        for field in ("source", "toolchains"):
+        for field in ("source", "toolchains", "dylibMinimumMacOS"):
             with self.subTest(field=field):
                 self.manifest = {key: value for key, value in manifest.items() if key != field}
                 with self.assertRaisesRegex(ValueError, "invalid build metadata"):

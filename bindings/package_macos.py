@@ -20,6 +20,7 @@ REPO = BINDINGS.parent
 FORMAT = "splash-closed-runtime-v1"
 TARGET = "darwin-arm64"
 MANIFEST = "manifest.json"
+MACOS_VERSION = r"[0-9]+(?:\.[0-9]+){1,2}"
 MODULE_MAP = b'module CSplashVM [system] { header "splash_vm.h" export * }\n'
 TOOLCHAIN_FIELDS = ("go", "clang", "xcode", "macosSDK", "swift", "javaVendor", "javaRuntime", "kotlin")
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
@@ -70,12 +71,14 @@ def extract_package(path, destination):
             if any(type(version) is not int or version != 1 for version in versions):
                 raise ValueError("unsupported ABI or bytecode profile")
             source, tools = manifest.get("source"), manifest.get("toolchains")
+            minimum = manifest.get("dylibMinimumMacOS")
             if (
                 not isinstance(source, dict) or not isinstance(source.get("revision"), str)
                 or re.fullmatch(r"[0-9a-f]{40}", source["revision"]) is None
                 or type(source.get("worktreeDirty")) is not bool
                 or not isinstance(tools, dict)
                 or not all(isinstance(tools.get(name), str) and tools[name].strip() for name in TOOLCHAIN_FIELDS)
+                or not isinstance(minimum, str) or re.fullmatch(MACOS_VERSION, minimum) is None
             ):
                 raise ValueError("invalid build metadata")
             files = {member.filename: archive.read(member) for member in members if member.filename != MANIFEST}
@@ -125,18 +128,25 @@ def build_package(output, java_home, kotlinc):
             )
         binding = stage / "SplashVM.jar"
         jvm.build_binding(binding, jvm.compiler_options(java_home, kotlinc), host_env)
+        dylib = stage / "libsplash_vm.dylib"
+        deployment = re.search(
+            rf"(?m)^[ \t]+platform MACOS\n[ \t]+minos ({MACOS_VERSION})$",
+            command(["xcrun", "vtool", "-show-build", dylib], env=host_env),
+        )
+        if deployment is None:
+            raise ValueError("shared library has no macOS deployment version")
         files = {
             "LICENSE": (REPO / "LICENSE").read_bytes(),
             "include/module.modulemap": MODULE_MAP,
             "include/splash_vm.h": (REPO / "cmd/splash-cabi/splash_vm.h").read_bytes(),
             "kotlin/SplashVM.jar": binding.read_bytes(),
             "lib/libsplash_vm.a": (stage / "libsplash_vm.a").read_bytes(),
-            "lib/libsplash_vm.dylib": (stage / "libsplash_vm.dylib").read_bytes(),
+            "lib/libsplash_vm.dylib": dylib.read_bytes(),
             "swift/SplashVM.swift": (BINDINGS / "swift/SplashVM.swift").read_bytes(),
         }
     manifest = {
         "format": FORMAT, "target": TARGET, "cABI": 1, "closedBytecodeVersion": 1, "closedBytecodeProfile": 1,
-        "source": source, "toolchains": tools, "files": digests(files),
+        "source": source, "toolchains": tools, "dylibMinimumMacOS": deployment[1], "files": digests(files),
     }
     files[MANIFEST] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
     with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".splash-runtime-") as pending:

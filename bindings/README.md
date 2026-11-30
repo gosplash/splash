@@ -22,7 +22,7 @@ python3 -B bindings/package_macos.py --java-home "$java_home" --kotlinc "$kotlin
 
 The test command checks the archive inventory and SHA-256 of each payload, extracts it into a new temporary directory, and runs the existing lifecycle tests and independent Warehouse and invoice oracles. The C and Swift test clients link the extracted static archive. The Kotlin test client loads the extracted JAR and shared library with the JVM native-access flags. The consumers run with an empty runtime directory and `PATH`.
 
-`manifest.json` records the target, ABI version, bytecode version and profile, Git revision and working tree status at build start, the observed toolchain versions, and the SHA-256 of every other member. The manifest and hashes establish internal consistency. Verify publisher provenance separately before linking or loading a downloaded runtime.
+`manifest.json` records the target, ABI version, bytecode version and profile, Git revision and working tree status at build start, the observed toolchain versions, and the SHA-256 of every other member. `dylibMinimumMacOS` records the shared library's Mach-O deployment version, which depends on the build toolchain. The manifest and hashes establish internal consistency. Verify publisher provenance separately before linking or loading a downloaded runtime.
 
 ## Use the extracted files
 
