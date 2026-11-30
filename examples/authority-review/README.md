@@ -126,6 +126,12 @@ The governed integration receipt uses the `splash-governed-vm-integration-v1:sha
 
 The verifier captures only the required bounded regular files and the optional review-request and signature pair. It checks the canonical authority report and current authorization, then recomputes the typed governed build and integration linkage. The result has `link` with the checked integration and artifact identities and `artifact_bytes` from the same verified snapshot for later grading. Authenticating the origin of a hosted bundle, grading its behavior, and final promotion are separate stages.
 
+### Grade and stage the verified Warehouse artifacts locally
+
+`protected_warehouse_staging.stage_warehouse_promotion` takes the independently verified `read`, `commit`, and `shortage` snapshots, a trusted `CandidatePin` for their common repository, ref and commit, and a protected `WarehouseOracle` with the prebuilt Linux amd64 grader, its SHA-256 digest, a digest-pinned image and the exact expected transcript. Each snapshot must select the Warehouse entry or tool for its assigned role.
+
+The isolated native runner receives the canonical base64 envelope of the three exact snapshots and compares its entire stdout to the expected transcript. A supplied `check_freshness` callback must return `True` after grading for staging to proceed. The fresh output directory contains `read.spb`, `commit.spb`, `shortage.spb`, and a canonical `promotion-receipt.json` binding the candidate, grader, image and transcript digest and each artifact's typed identity, protected review and build evidence. The receipt describes local grading and staging. Hosted callers still need to authenticate the bundle origin and supply a current-state check before they use this path.
+
 ## Independently verify and stage a native release
 
 Install `protected_promotion.py`, `promotion_evidence.py`, `protected_integration.py`, `protected_review.py`, `protected_build.py`, and `.github/workflows/native-promotion.yml` in a separate protected promotion repository. Configure `promotion.json` from the example and commit it with an independent `oracle.json`. Pin the reviewer repository and its numeric ID, current protected default branch and revision, integration workflow ID, and candidate repository, numeric ID, and branch ref. Pin the approved oracle image by digest and record the SHA-256 of the exact oracle file. The example's oracle expects output from a small fixture and should be replaced with application-specific cases.
