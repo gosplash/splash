@@ -1,0 +1,225 @@
+name: Governed Warehouse runtime provenance
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Independently approved full commit SHA for the default branch
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  KOTLIN_ARCHIVE: kotlin-compiler-2.4.21.zip
+  KOTLIN_SHA256: 7cc140e76daf416a0424a5557f99afd7ca89ebd463ea1101261e3e01c33e75cd
+
+jobs:
+  build-macos:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    permissions: &build-permissions
+      contents: read
+    env:
+      RUNTIME_TARGET: darwin-arm64
+      RUNTIME_ARCHIVE: splash-warehouse-darwin-arm64.zip
+      RUNTIME_HOST: Darwin arm64
+      TEMURIN_ARCHIVE: OpenJDK25U-jdk_aarch64_mac_hotspot_25.0.5.1_2.tar.gz
+      TEMURIN_SHA256: 248353ea41be39d5d2c1c67c7ce0ae4d1668966aacd0c5308464bc1be42f677b
+      JDK_HOME: jdk-25.0.5.1+2/Contents/Home
+    outputs: &build-outputs
+      archive-sha256: ${{ steps.grade.outputs.archive-sha256 }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - &check-dispatch
+        name: Check dispatch source
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$DEFAULT_BRANCH" || "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "Dispatch this workflow from the default branch." >&2
+            exit 1
+          fi
+          if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ || "$EXPECTED_SHA" != "$GITHUB_SHA" ]]; then
+            echo "The approved full commit SHA must match the workflow source commit." >&2
+            exit 1
+          fi
+
+      - &checkout
+        name: Check out the approved revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.26.3'
+          cache: false
+
+      - &provision-jvm
+        name: Provision checksum-pinned JVM toolchains
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchains="$RUNNER_TEMP/splash-toolchains"
+          mkdir "$toolchains"
+          cd "$toolchains"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --max-time 300 --output "$TEMURIN_ARCHIVE" \
+            "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/$TEMURIN_ARCHIVE"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --max-time 300 --output "$KOTLIN_ARCHIVE" \
+            "https://github.com/JetBrains/kotlin/releases/download/v2.4.21/$KOTLIN_ARCHIVE"
+          printf '%s  %s\n' \
+            "$TEMURIN_SHA256" "$TEMURIN_ARCHIVE" \
+            "$KOTLIN_SHA256" "$KOTLIN_ARCHIVE" \
+            | shasum -a 256 --check
+          tar -xzf "$TEMURIN_ARCHIVE"
+          python3 -m zipfile -e "$KOTLIN_ARCHIVE" .
+          chmod +x kotlinc/bin/kotlinc
+
+      - &grade-archive
+        name: Build and grade the exact archive
+        id: grade
+        shell: bash
+        env:
+          GOTOOLCHAIN: local
+          GOENV: 'off'
+          GOWORK: 'off'
+          GOPROXY: 'off'
+        run: |
+          set -euo pipefail
+          if [[ "$(uname -sm)" != "$RUNTIME_HOST" ]]; then
+            echo "The runner does not match the target platform." >&2
+            exit 1
+          fi
+          revision="$(git rev-parse HEAD)"
+          status="$(git status --porcelain)"
+          if [[ "$revision" != "$GITHUB_SHA" || -n "$status" ]]; then
+            echo "The checkout must be clean and match the approved revision." >&2
+            exit 1
+          fi
+          build="$RUNNER_TEMP/splash-governed-runtime"
+          mkdir "$build"
+          archive="$build/$RUNTIME_ARCHIVE"
+          toolchains="$RUNNER_TEMP/splash-toolchains"
+          options=(--java-home "$toolchains/$JDK_HOME" --kotlinc "$toolchains/kotlinc/bin/kotlinc")
+
+          python3 -B bindings/package_warehouse.py "${options[@]}" build "$archive"
+          if [[ ! -f "$archive" || -L "$archive" ]]; then
+            echo "The built package must be a regular file." >&2
+            exit 1
+          fi
+          digest="$(shasum -a 256 "$archive" | cut -d ' ' -f1)"
+          if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "The package digest must be a lowercase SHA-256." >&2
+            exit 1
+          fi
+          python3 -B bindings/package_warehouse.py "${options[@]}" test "$archive" --expected-sha "$GITHUB_SHA"
+          if [[ ! -f "$archive" || -L "$archive" ]]; then
+            echo "The graded package must be a regular file." >&2
+            exit 1
+          fi
+          printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 --check
+          printf 'archive-sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+      - &upload-archive
+        name: Upload the checked runtime package
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: splash-governed-runtime-${{ env.RUNTIME_TARGET }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/splash-governed-runtime/${{ env.RUNTIME_ARCHIVE }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  build-linux:
+    runs-on: ubuntu-24.04-arm
+    container:
+      # Official golang:1.26.3-bookworm arm64 manifest.
+      image: docker.io/library/golang@sha256:e515967dbf6514e2e7d055210b60024cddb7a7c29b1927d156fbd09cf5ee073b
+    timeout-minutes: 25
+    permissions: *build-permissions
+    env:
+      RUNTIME_TARGET: linux-arm64
+      RUNTIME_ARCHIVE: splash-warehouse-linux-arm64.zip
+      RUNTIME_HOST: Linux aarch64
+      TEMURIN_ARCHIVE: OpenJDK25U-jdk_aarch64_linux_hotspot_25.0.5.1_2.tar.gz
+      TEMURIN_SHA256: c37879e0d08eeb1baa69fcbb7758cd455b7b1c0ceab1e2a136ccb1713c530984
+      JDK_HOME: jdk-25.0.5.1+2
+    outputs: *build-outputs
+    steps:
+      - *check-dispatch
+      - *checkout
+      - name: Trust the checked-out Linux workspace
+        shell: bash
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - *provision-jvm
+      - *grade-archive
+      - *upload-archive
+
+  attest-macos:
+    needs: build-macos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: &attest-permissions
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      RUNTIME_ARCHIVE: splash-warehouse-darwin-arm64.zip
+      GRADED_ARTIFACT_ID: ${{ needs.build-macos.outputs.artifact-id }}
+      GRADED_SHA256: ${{ needs.build-macos.outputs.archive-sha256 }}
+    steps: &attest-steps
+      - name: Check the build handoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$GRADED_ARTIFACT_ID" =~ ^[1-9][0-9]*$ || ! "$GRADED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "The attestation requires the graded artifact ID and raw SHA-256." >&2
+            exit 1
+          fi
+
+      - name: Download the checked package from this run
+        uses: actions/download-artifact@9000827ccba6bd643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ env.GRADED_ARTIFACT_ID }}
+          path: ${{ runner.temp }}/splash-governed-runtime
+          digest-mismatch: error
+
+      - name: Verify the package matches the checked bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/splash-governed-runtime/$RUNTIME_ARCHIVE"
+          if [[ ! -f "$archive" || -L "$archive" ]]; then
+            echo "The downloaded package must be a regular file." >&2
+            exit 1
+          fi
+          downloaded_sha="$(sha256sum "$archive" | cut -d ' ' -f1)"
+          if [[ "$downloaded_sha" != "$GRADED_SHA256" ]]; then
+            echo "The downloaded package does not match the graded digest." >&2
+            exit 1
+          fi
+
+      - name: Attest the checked package
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/splash-governed-runtime/${{ env.RUNTIME_ARCHIVE }}
+
+  attest-linux:
+    needs: build-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: *attest-permissions
+    env:
+      RUNTIME_ARCHIVE: splash-warehouse-linux-arm64.zip
+      GRADED_ARTIFACT_ID: ${{ needs.build-linux.outputs.artifact-id }}
+      GRADED_SHA256: ${{ needs.build-linux.outputs.archive-sha256 }}
+    steps: *attest-steps

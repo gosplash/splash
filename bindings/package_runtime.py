@@ -1,6 +1,7 @@
 """Build a native arm64 closed runtime package or grade a fresh extraction."""
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Callable
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 from kotlin import conformance as jvm
@@ -48,6 +50,32 @@ FILE_LIMITS = {
 }
 
 
+@dataclass(frozen=True)
+class RuntimeProfile:
+    format: str
+    versions: dict
+    file_limits: dict
+    module_map: bytes
+    library_stem: str
+    header: str
+    binding: str
+    build_binding: Callable
+    tags: str
+
+
+CLOSED = RuntimeProfile(
+    format=FORMAT,
+    versions={"cABI": 1, "closedBytecodeVersion": 1, "closedBytecodeProfile": 1},
+    file_limits=FILE_LIMITS,
+    module_map=MODULE_MAP,
+    library_stem="libsplash_vm",
+    header="splash_vm.h",
+    binding="SplashVM.jar",
+    build_binding=jvm.build_binding,
+    tags="splash_c_abi",
+)
+
+
 def command(args, *, env=None, cwd=REPO, timeout=30):
     return subprocess.run(args, check=True, cwd=cwd, env=env, timeout=timeout, stdout=subprocess.PIPE,
                           text=True).stdout.strip()
@@ -65,8 +93,8 @@ def read_member(archive, member):
     return data
 
 
-def extract_package(path, destination, target=MACOS):
-    limits = FILE_LIMITS[target]
+def extract_package(path, destination, target=MACOS, *, profile=CLOSED, expected_sha=None):
+    limits = profile.file_limits[target]
     with path.open("rb") as file:
         if os.fstat(file.fileno()).st_size > MAX_ARCHIVE_BYTES:
             raise ValueError("archive exceeds the size limit")
@@ -83,10 +111,10 @@ def extract_package(path, destination, target=MACOS):
                     raise ValueError(f"unsupported compression for archive member: {member.filename}")
             manifest_bytes = read_member(archive, archive.getinfo(MANIFEST))
             manifest = json.loads(manifest_bytes)
-            if not isinstance(manifest, dict) or manifest.get("format") != FORMAT or manifest.get("target") != target:
+            if not isinstance(manifest, dict) or manifest.get("format") != profile.format or manifest.get("target") != target:
                 raise ValueError("unsupported package format or target")
-            versions = [manifest.get(key) for key in ("cABI", "closedBytecodeVersion", "closedBytecodeProfile")]
-            if any(type(version) is not int or version != 1 for version in versions):
+            if any(type(manifest.get(key)) is not int or manifest[key] != expected
+                   for key, expected in profile.versions.items()):
                 raise ValueError("unsupported ABI or bytecode profile")
             source, tools = manifest.get("source"), manifest.get("toolchains")
             minimum = manifest.get(LIBRARY_COMPATIBILITY[target])
@@ -99,6 +127,8 @@ def extract_package(path, destination, target=MACOS):
                 or not isinstance(minimum, str) or re.fullmatch(VERSION, minimum) is None
             ):
                 raise ValueError("invalid build metadata")
+            if expected_sha is not None and source != {"revision": expected_sha, "worktreeDirty": False}:
+                raise ValueError("package does not match the clean approved source")
             files = {member.filename: read_member(archive, member) for member in members if member.filename != MANIFEST}
 
     expected = manifest.get("files")
@@ -107,7 +137,7 @@ def extract_package(path, destination, target=MACOS):
     for name, digest in digests(files).items():
         if expected[name] != digest:
             raise ValueError(f"package digest mismatch: {name}")
-    if target == MACOS and files["include/module.modulemap"] != MODULE_MAP:
+    if target == MACOS and files["include/module.modulemap"] != profile.module_map:
         raise ValueError("unexpected Clang module map")
 
     destination.mkdir()
@@ -136,7 +166,7 @@ def required_glibc(library, env):
     return max(required, key=lambda value: tuple(map(int, value.split("."))))
 
 
-def build_package(output, java_home, kotlinc, native_target, target):
+def build_package(output, java_home, kotlinc, native_target, target, *, profile=CLOSED):
     host_env = {name: os.environ[name] for name in ("PATH", "HOME", "TMPDIR", "DEVELOPER_DIR") if name in os.environ}
     host_env.update({
         "CGO_ENABLED": "1", "GOOS": native_target.goos, "GOARCH": "arm64", "LC_ALL": "C",
@@ -154,7 +184,7 @@ def build_package(output, java_home, kotlinc, native_target, target):
         tools = jvm.verify_toolchains(java_home / "bin/java", kotlinc, stage, host_env, native_target)
         tools["go"] = command(["go", "version"], env=host_env)
         cc_version = command([host_env["CC"], "--version"], env=host_env).splitlines()[0]
-        shared = stage / f"libsplash_vm{native_target.shared_suffix}"
+        shared = stage / f"{profile.library_stem}{native_target.shared_suffix}"
         libraries = [("c-shared", shared)]
         if target == MACOS:
             tools.update({
@@ -163,36 +193,37 @@ def build_package(output, java_home, kotlinc, native_target, target):
                 "macosSDK": command(["xcrun", "--sdk", "macosx", "--show-sdk-version"], env=host_env),
                 "swift": command(["xcrun", "swiftc", "--version"], env=host_env),
             })
-            libraries.insert(0, ("c-archive", stage / "libsplash_vm.a"))
+            libraries.insert(0, ("c-archive", stage / f"{profile.library_stem}.a"))
         else:
             tools.update({"cc": cc_version, "libc": command(["getconf", "GNU_LIBC_VERSION"], env=host_env)})
         for mode, library in libraries:
             command(
-                ["go", "build", "-trimpath", "-buildvcs=false", "-tags=splash_c_abi", f"-buildmode={mode}",
+                ["go", "build", "-trimpath", "-buildvcs=false", f"-tags={profile.tags}", f"-buildmode={mode}",
                  "-o", library, "./cmd/splash-cabi"],
                 env=host_env, timeout=120,
             )
-        binding = stage / "SplashVM.jar"
-        jvm.build_binding(binding, jvm.compiler_options(java_home, kotlinc), host_env)
+        binding = stage / profile.binding
+        profile.build_binding(binding, jvm.compiler_options(java_home, kotlinc), host_env)
         compatibility = minimum_macos(shared, host_env) if target == MACOS else required_glibc(shared, host_env)
         files = {
             "LICENSE": (REPO / "LICENSE").read_bytes(),
-            "include/splash_vm.h": (REPO / "cmd/splash-cabi/splash_vm.h").read_bytes(),
-            "kotlin/SplashVM.jar": binding.read_bytes(),
+            f"include/{profile.header}": (REPO / "cmd/splash-cabi" / profile.header).read_bytes(),
+            f"kotlin/{profile.binding}": binding.read_bytes(),
             **{f"lib/{library.name}": library.read_bytes() for _, library in libraries},
         }
         if target == MACOS:
-            files["include/module.modulemap"] = MODULE_MAP
+            files["include/module.modulemap"] = profile.module_map
+        if "swift/SplashVM.swift" in profile.file_limits[target]:
             files["swift/SplashVM.swift"] = (BINDINGS / "swift/SplashVM.swift").read_bytes()
     manifest = {
-        "format": FORMAT, "target": target, "cABI": 1, "closedBytecodeVersion": 1, "closedBytecodeProfile": 1,
+        "format": profile.format, "target": target, **profile.versions,
         "source": source, "toolchains": tools, LIBRARY_COMPATIBILITY[target]: compatibility, "files": digests(files),
     }
     files[MANIFEST] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
     with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".splash-runtime-") as pending:
         with ZipFile(pending, "w") as archive:
             for name, data in sorted(files.items()):
-                if len(data) > FILE_LIMITS[target][name]:
+                if len(data) > profile.file_limits[target][name]:
                     raise ValueError(f"file exceeds the size limit: {name}")
                 member = ZipInfo(name)
                 member.create_system = 3
