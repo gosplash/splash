@@ -3,6 +3,7 @@ package compiler
 import (
 	"io"
 	"slices"
+	"strconv"
 
 	"gosplash.dev/splash/internal/ast"
 	"gosplash.dev/splash/internal/bytecode"
@@ -17,10 +18,24 @@ type VMToolPermission struct {
 	Declaration AuthorityFunctionID
 }
 
+// VMToolRuntime retains one compiler-verified tool and its trusted role binding.
+type VMToolRuntime struct {
+	runtime     *vm.Runtime
+	declaration ir.ToolDeclaration
+	role        string
+}
+
 // BindVMTool gives the trusted host an invocation handle for one verified tool.
 // The handle exposes only the exact namespaced selector and does not retain SKU access.
-func (v *VerifiedProgram) BindVMTool(output io.Writer, limits vm.Limits, permission VMToolPermission) (*vm.ToolRuntime, error) {
-	program, err := v.lowerVMTools(ir.ToolDeclaration(permission.Declaration))
+func (v *VerifiedProgram) BindVMTool(output io.Writer, limits vm.Limits, permission VMToolPermission) (*VMToolRuntime, error) {
+	if v == nil || v.verified == nil {
+		return nil, ErrUnverifiedProgram
+	}
+	if permission.Role == "" {
+		return nil, &vm.Error{Code: vm.ToolInvocationDenied, Detail: "requested role is unavailable"}
+	}
+	declaration := ir.ToolDeclaration(permission.Declaration)
+	program, err := v.lowerVMTools(declaration)
 	if err != nil {
 		return nil, err
 	}
@@ -28,15 +43,26 @@ func (v *VerifiedProgram) BindVMTool(output io.Writer, limits vm.Limits, permiss
 	if err != nil {
 		return nil, err
 	}
-	return vm.NewToolRuntime(executable, output, limits, permission.Role, ir.ToolDeclaration(permission.Declaration))
+	runtime, err := vm.New(executable, output, limits)
+	if err != nil {
+		return nil, err
+	}
+	return &VMToolRuntime{runtime: runtime, declaration: declaration, role: permission.Role}, nil
+}
+
+// Invoke checks the trusted caller role and selector before entering the VM.
+// The host supplies fresh inventory scope for each invocation.
+func (tool *VMToolRuntime) Invoke(role, selector string, args []vm.Value, inventory vm.InventoryAccess) (vm.ToolResult, error) {
+	if tool == nil || tool.runtime == nil || role != tool.role || selector != tool.declaration.Selector() {
+		return vm.ToolResult{}, &vm.Error{Code: vm.ToolInvocationDenied, Detail: "requested role or tool is unavailable"}
+	}
+	return tool.runtime.InvokeInventoryTool(tool.declaration, args, inventory)
 }
 
 func (v *VerifiedProgram) lowerVMTools(selected ir.ToolDeclaration) (ir.Program, error) {
-	if v == nil || v.verified == nil {
-		return ir.Program{}, ErrUnverifiedProgram
-	}
-	tools := make(map[*ast.FunctionDecl]ir.ToolDeclaration)
-	found := false
+	var function *ast.FunctionDecl
+	selector := selected.Selector()
+	matches := 0
 	for _, module := range v.verified.modules {
 		file := module.File
 		if file.Module == nil {
@@ -49,12 +75,20 @@ func (v *VerifiedProgram) lowerVMTools(selected ir.ToolDeclaration) (ir.Program,
 				continue
 			}
 			id := ir.ToolDeclaration{Path: v.verified.sourcePath(fn.Pos().File), Module: file.Module.Name, Name: fn.Name}
-			tools[fn] = id
-			found = found || selected == id
+			if id.Selector() != selector {
+				continue
+			}
+			matches++
+			if selected == id {
+				function = fn
+			}
 		}
 	}
-	if !found {
+	if function == nil {
 		return ir.Program{}, &vm.Error{Code: vm.ToolInvocationDenied, Detail: "requested tool is unavailable"}
 	}
-	return lowering.LowerVM(v.verified.modules, v.verified.effects, tools)
+	if matches != 1 {
+		return ir.Program{}, &vm.Error{Code: vm.ToolInvocationDenied, Detail: "duplicate tool export selector " + strconv.Quote(selector)}
+	}
+	return lowering.LowerVM(v.verified.modules, v.verified.effects, &lowering.VMToolBinding{Function: function, Declaration: selected})
 }

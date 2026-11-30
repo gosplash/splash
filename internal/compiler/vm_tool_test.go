@@ -38,6 +38,7 @@ func TestVerifiedWarehouseToolChecksRoleSelectorAndInvocationGrant(t *testing.T)
 		t.Fatal(err)
 	}
 	stock := map[int64]int64{17: 42, 19: 0}
+	dispatches := 0
 	foreign := foreignToolArgument(t)
 	for _, test := range []struct {
 		name, role, selector string
@@ -69,6 +70,7 @@ func TestVerifiedWarehouseToolChecksRoleSelectorAndInvocationGrant(t *testing.T)
 			lookup := vm.NewInventoryLookup(test.scope, stock)
 			access := vm.InventoryAccess{GrantedSKU: test.scope, Lookup: func(sku int64) (int64, bool, error) {
 				calls++
+				dispatches++
 				return lookup(sku)
 			}}
 			result, err := runtime.Invoke(test.role, test.selector, test.arguments, access)
@@ -85,10 +87,21 @@ func TestVerifiedWarehouseToolChecksRoleSelectorAndInvocationGrant(t *testing.T)
 		})
 	}
 	output.Reset()
-	_, err = runtime.Invoke(grant.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 17}}, vm.InventoryAccess{})
+	result, err := runtime.Invoke(grant.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 17}}, vm.InventoryAccess{})
 	var fault *vm.Error
-	if !errors.As(err, &fault) || fault.Code != vm.HostOperationDenied || output.Len() != 0 {
-		t.Fatalf("same runtime reused inventory access: %q, %v", output.String(), err)
+	if !errors.As(err, &fault) || fault.Code != vm.HostOperationDenied || output.Len() != 0 || result != (vm.ToolResult{}) || dispatches != 3 {
+		t.Fatalf("empty inventory access = %+v, %q, %d total calls, %v", result, output.String(), dispatches, err)
+	}
+	output.Reset()
+	result, err = runtime.Invoke(grant.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 17}}, vm.InventoryAccess{
+		GrantedSKU: 17,
+		Lookup: func(int64) (int64, bool, error) {
+			dispatches++
+			return 0, false, errors.New("inventory storage unavailable")
+		},
+	})
+	if !errors.As(err, &fault) || fault.Code != vm.HostUnavailable || result != (vm.ToolResult{}) || dispatches != 4 || output.String() != "stock\n" {
+		t.Fatalf("adapter failure = %+v, %q, %d total calls, %v", result, output.String(), dispatches, err)
 	}
 }
 
@@ -108,6 +121,13 @@ func TestBindVMToolRequiresVerifiedExactDeclaration(t *testing.T) {
 	}
 	if runtime, err := (&compiler.VerifiedProgram{}).BindVMTool(nil, vm.Limits{}, compiler.VMToolPermission{}); runtime != nil || !errors.Is(err, compiler.ErrUnverifiedProgram) {
 		t.Fatalf("bind with zero verified handle = %v, %v", runtime, err)
+	}
+	for _, tool := range []*compiler.VMToolRuntime{nil, {}} {
+		result, err := tool.Invoke("reader", "warehouse.stock", nil, vm.InventoryAccess{})
+		var fault *vm.Error
+		if !errors.As(err, &fault) || fault.Code != vm.ToolInvocationDenied || result != (vm.ToolResult{}) {
+			t.Fatalf("unbound handle invocation = %+v, %v", result, err)
+		}
 	}
 }
 
@@ -227,5 +247,34 @@ use east as east
 	runtime, err := verified.BindVMTool(nil, vm.Limits{}, permission)
 	if runtime != nil || err == nil || !strings.Contains(err.Error(), `duplicate tool export selector "warehouse.stock"`) {
 		t.Fatalf("colliding tool bind = %v, %v", runtime, err)
+	}
+}
+
+func TestWarehouseToolBindingIsIndependentOfUnrelatedTool(t *testing.T) {
+	dir := t.TempDir()
+	writeSource(t, dir, "status.splash", `module status
+tool fn health() -> Bool { return true }
+`)
+	path := writeSource(t, dir, "warehouse.splash", `module warehouse
+use status
+use std/inventory
+tool fn stock(sku: Int) needs DB.read -> Int? { return inventory.lookup(sku) }
+`)
+	verified := verify(t, analyze(t, path))
+	permission := compiler.VMToolPermission{
+		Role:        "reader",
+		Declaration: compiler.AuthorityFunctionID{Path: "warehouse.splash", Module: "warehouse", Name: "stock"},
+	}
+	handle, err := verified.BindVMTool(nil, vm.Limits{Instructions: 100, Frames: 2}, permission)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := vm.InventoryAccess{GrantedSKU: 7, Lookup: vm.NewInventoryLookup(7, map[int64]int64{7: 21})}
+	result, err := handle.Invoke(permission.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 7}}, access)
+	if err != nil || result != (vm.ToolResult{Quantity: 21, Found: true}) {
+		t.Fatalf("selected tool invocation = %+v, %v", result, err)
+	}
+	if _, err := handle.Invoke(permission.Role, "status.health", nil, vm.InventoryAccess{}); err == nil {
+		t.Fatal("unrelated tool was callable through the inventory binding")
 	}
 }

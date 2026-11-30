@@ -162,37 +162,47 @@ func (runtime *Runtime) RunMainWithInventory(inventory InventoryAccess) error {
 	if entry < 0 || entry >= len(runtime.program.Functions) {
 		return &Error{Code: InvalidInvocation, Detail: "program has no main entry"}
 	}
-	_, err := runtime.invoke(entry, nil, inventory, false)
+	_, err := runtime.invoke(entry, nil, inventory)
 	return err
 }
 
 func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
-	return runtime.invoke(functionID, args, InventoryAccess{}, false)
+	if len(runtime.program.ToolExports) != 0 {
+		return Value{}, &Error{Code: InvalidInvocation, Detail: "tool artifacts require invocation by owned export"}
+	}
+	return runtime.invoke(functionID, args, InventoryAccess{})
 }
 
-func (runtime *Runtime) invoke(functionID int, args []Value, inventory InventoryAccess, tool bool) (Value, error) {
+func (runtime *Runtime) invoke(functionID int, args []Value, inventory InventoryAccess) (Value, error) {
 	if functionID < 0 || functionID >= len(runtime.program.Functions) {
 		return Value{}, &Error{Code: InvalidInvocation, Detail: "unknown function"}
 	}
 	fn := runtime.program.Functions[functionID]
+	if err := runtime.checkArguments(fn, args); err != nil {
+		return Value{}, err
+	}
+	return runtime.run(functionID, fn, args, inventory)
+}
+
+func (runtime *Runtime) checkArguments(fn bytecode.Function, args []Value) error {
 	if len(args) != len(fn.Params) {
-		return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument count does not match function signature"}
+		return &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument count does not match function signature"}
 	}
 	composites := runtime.program.Composites
 	for index, argument := range args {
 		if argument.Kind != fn.Params[index] {
-			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument type does not match function signature"}
+			return &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument type does not match function signature"}
 		}
 		payload := composites.OptionalPayload(argument.Kind)
 		if payload != 0 && argument.optionalKind != argument.Kind || payload == 0 && argument.optionalKind != 0 {
-			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument requires a value of the expected optional type"}
+			return &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument requires a value of the expected optional type"}
 		}
 		if (argument.Kind == ir.String || payload == ir.String && argument.present) && !utf8.ValidString(argument.Text) {
-			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "string argument must be valid UTF-8"}
+			return &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "string argument must be valid UTF-8"}
 		}
 		if payload >= ir.RecordBase && !argument.present {
 			if argument.aggregate != &runtime.absentAggregate {
-				return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "absent aggregate argument requires a value of this runtime"}
+				return &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "absent aggregate argument requires a value of this runtime"}
 			}
 			continue
 		}
@@ -202,35 +212,31 @@ func (runtime *Runtime) invoke(functionID int, args []Value, inventory Inventory
 		}
 		if (argument.aggregate != nil || aggregateKind >= ir.RecordBase) &&
 			(argument.aggregate == nil || argument.aggregate.owner != runtime || argument.aggregate.kind != aggregateKind) {
-			return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "record, list or enum argument requires a value of this runtime and type"}
+			return &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "record, list or enum argument requires a value of this runtime and type"}
 		}
 		if enum, ok := ir.EnumFor(runtime.program.Enums, argument.Kind); ok {
 			if argument.variant >= enum.VariantCount {
-				return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "enum argument has an invalid variant"}
+				return &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "enum argument has an invalid variant"}
 			}
 			payload := enum.VariantPayload(int(argument.variant))
 			identity := &runtime.enumIdentities[argument.Kind-ir.EnumBase]
 			if payload == 0 && argument.aggregate != identity ||
 				payload != 0 && (argument.aggregate.variant != argument.variant || len(argument.aggregate.values) != 1 ||
 					argument.aggregate.values[0].Kind != payload) {
-				return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "enum argument payload does not match its variant"}
+				return &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "enum argument payload does not match its variant"}
 			}
 		}
 	}
-	if tool {
-		sku := args[0].Int
-		if sku <= 0 {
-			return Value{}, &Error{Code: HostInvalidRequest, Source: fn.Source, Detail: "inventory tool requires a positive SKU"}
-		}
-		if inventory.GrantedSKU != sku {
-			return Value{}, &Error{Code: HostOperationDenied, Source: fn.Source, Detail: "inventory tool requires a grant for the requested SKU"}
-		}
-	}
+	return nil
+}
+
+func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, inventory InventoryAccess) (Value, error) {
 	if runtime.maxFrames < 1 {
 		return Value{}, &Error{Code: FrameLimit, Source: fn.Code[0].Source, Detail: "entry frame exceeds budget"}
 	}
 
 	frames := []frame{makeFrame(functionID, fn, args)}
+	composites := runtime.program.Composites
 	remainingAggregateSlots := runtime.maxAggregateSlots
 	var dispatched uint64
 	for {

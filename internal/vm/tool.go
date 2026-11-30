@@ -1,12 +1,6 @@
 package vm
 
-import (
-	"io"
-	"slices"
-
-	"gosplash.dev/splash/internal/bytecode"
-	"gosplash.dev/splash/internal/ir"
-)
+import "gosplash.dev/splash/internal/ir"
 
 // ToolResult is the checked Int? result of the read-only inventory tool.
 type ToolResult struct {
@@ -14,40 +8,30 @@ type ToolResult struct {
 	Found    bool
 }
 
-// ToolRuntime retains one trusted role binding and a validated tool artifact.
-// It resolves only that tool, and every call supplies its own inventory access.
-type ToolRuntime struct {
-	runtime *Runtime
-	export  ir.ToolExport
-	role    string
-}
-
-// NewToolRuntime is the internal artifact seam for a verified compiler caller.
-func NewToolRuntime(program bytecode.Program, output io.Writer, limits Limits, role string, declaration ir.ToolDeclaration) (*ToolRuntime, error) {
-	runtime, err := New(program, output, limits)
-	if err != nil {
-		return nil, err
+// InvokeInventoryTool executes an exact owned export in a validated artifact.
+// The trusted caller supplies the authorized declaration and invocation scope.
+func (runtime *Runtime) InvokeInventoryTool(declaration ir.ToolDeclaration, args []Value, inventory InventoryAccess) (ToolResult, error) {
+	exports := runtime.program.ToolExports
+	if len(exports) != 1 || exports[0].Declaration != declaration {
+		return ToolResult{}, &Error{Code: ToolInvocationDenied, Detail: "requested tool is unavailable"}
 	}
-	index := slices.IndexFunc(runtime.program.ToolExports, func(export ir.ToolExport) bool {
-		return export.Declaration == declaration
-	})
-	if role == "" || index < 0 {
-		return nil, &Error{Code: ToolInvocationDenied, Detail: "requested role or tool is unavailable"}
-	}
-	return &ToolRuntime{runtime: runtime, export: runtime.program.ToolExports[index], role: role}, nil
-}
-
-// Invoke checks the trusted caller role and the exact selector before invoking
-// the tool with one checked value. It never exposes executable function IDs.
-func (tool *ToolRuntime) Invoke(role, selector string, args []Value, inventory InventoryAccess) (ToolResult, error) {
-	if tool == nil || tool.runtime == nil || role != tool.role || selector != tool.export.Declaration.Selector() {
-		return ToolResult{}, &Error{Code: ToolInvocationDenied, Detail: "requested role or tool is unavailable"}
-	}
+	functionID := exports[0].Function
+	fn := runtime.program.Functions[functionID]
 	if len(args) != 1 {
-		return ToolResult{}, &Error{Code: InvalidInvocation, Detail: "tool requires one argument"}
+		return ToolResult{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "tool requires one argument"}
 	}
 	checkedArgument := [1]Value{args[0]}
-	value, err := tool.runtime.invoke(tool.export.Function, checkedArgument[:], inventory, true)
+	if err := runtime.checkArguments(fn, checkedArgument[:]); err != nil {
+		return ToolResult{}, err
+	}
+	sku := checkedArgument[0].Int
+	if sku <= 0 {
+		return ToolResult{}, &Error{Code: HostInvalidRequest, Source: fn.Source, Detail: "inventory tool requires a positive SKU"}
+	}
+	if inventory.GrantedSKU != sku {
+		return ToolResult{}, &Error{Code: HostOperationDenied, Source: fn.Source, Detail: "inventory tool requires a grant for the requested SKU"}
+	}
+	value, err := runtime.run(functionID, fn, checkedArgument[:], inventory)
 	if err != nil {
 		return ToolResult{}, err
 	}
