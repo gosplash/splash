@@ -76,6 +76,14 @@ def build_binding(binding, kotlin, env):
     )
 
 
+def build_warehouse_binding(binding, compiler_args, env):
+    subprocess.run(
+        [*compiler_args, "-module-name", "SplashWarehouse", PACKAGE / "SplashWarehouse.kt",
+         PACKAGE / "WarehouseNativeCalls.kt", "-d", binding],
+        cwd=binding.parent, env=env, check=True, timeout=120,
+    )
+
+
 def build_clients(stage, java_home, kotlinc, target, package=None):
     host_env = {
         **os.environ, "JAVA_HOME": str(java_home),

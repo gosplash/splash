@@ -110,7 +110,52 @@ python3 -B bindings/kotlin/governed_conformance.py \
   --java-home "$java_home" --kotlinc "$kotlinc"
 ```
 
-The conformance checks sizes, alignments, and field offsets against the C header. It exercises version rejection, pre-dispatch denial, overlapping JVM callbacks, and real SQLite commits across separate processes. A controlled Kotlin exception discards a reply after commit and exercises reconciliation. The host also verifies a business rejection and a VM fault with a known receipt. The promotion fixture uses real local build evidence with simulated GitHub metadata. Mobile validation and governed package provenance remain separate milestones. [JDK 25 Foreign Function and Memory API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/package-summary.html)
+The conformance checks sizes, alignments, and field offsets against the C header. It exercises version rejection, pre-dispatch denial, overlapping JVM callbacks, and real SQLite commits across separate processes. A controlled Kotlin exception discards a reply after commit and exercises reconciliation. The host also verifies a business rejection and a VM fault with a known receipt. The promotion fixture uses real local build evidence with simulated GitHub metadata. Governed mobile validation remains open. [JDK 25 Foreign Function and Memory API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/package-summary.html)
+
+## Governed Warehouse desktop packages
+
+The macOS and Linux arm64 ZIPs ship the Warehouse C ABI v1 header and a thin `kotlin/SplashWarehouse.jar`. macOS includes `lib/libsplash_warehouse.dylib`, `lib/libsplash_warehouse.a`, and the `SplashWarehouseABI` Clang module map for Swift. Linux includes `lib/libsplash_warehouse.so`. Each manifest records the profile-3 artifact format, compatibility floor, clean source revision, toolchains, and member digests.
+
+To prepare a local archive, use a clean checkout and the pinned toolchains above. The package tests compile fresh receiver clients against the extracted files. They use fixture approval inputs and compare the committed or reconciled outcome against SQLite.
+
+```sh
+approved_sha=$(git rev-parse HEAD)
+package_dir=$(mktemp -d)
+target=darwin-arm64 # Or linux-arm64
+archive="$package_dir/splash-warehouse-$target.zip"
+
+python3 -B bindings/package_warehouse.py --java-home "$java_home" --kotlinc "$kotlinc" build "$archive"
+python3 -B bindings/package_warehouse.py --java-home "$java_home" --kotlinc "$kotlinc" \
+  test "$archive" --expected-sha "$approved_sha"
+```
+
+The [governed runtime provenance workflow](../.github/workflows/governed-runtime-provenance.yml) builds and grades both archives on manual dispatch from the default branch. It checks `expected_sha` against the dispatch commit. A separate job verifies the graded digest and attests the same ZIP. Independently approve the full source and workflow commit and authenticate the ZIP before passing it to a receiver or extracting it. GitHub CLI v2.102.0 or later can match the signing workflow exactly. [GitHub CLI verification](https://cli.github.com/manual/gh_attestation_verify)
+
+```sh
+approved_sha=FULL_APPROVED_COMMIT_SHA
+run_id=SUCCESSFUL_RUN_ID
+attempt=BUILD_JOB_ATTEMPT_NUMBER
+target=darwin-arm64 # Or linux-arm64
+download_dir=$(mktemp -d)
+archive="$download_dir/splash-warehouse-$target.zip"
+
+gh run download "$run_id" --repo gosplash/splash \
+  --name "splash-governed-runtime-$target-$attempt" --dir "$download_dir" &&
+gh attestation verify "$archive" \
+  --repo gosplash/splash \
+  --signer-workflow gosplash/splash/.github/workflows/governed-runtime-provenance.yml@refs/heads/master \
+  --signer-digest "$approved_sha" \
+  --source-ref refs/heads/master \
+  --source-digest "$approved_sha" \
+  --predicate-type https://slsa.dev/provenance/v1 \
+  --deny-self-hosted-runners &&
+python3 -B bindings/package_warehouse.py --java-home "$java_home" --kotlinc "$kotlinc" \
+  test "$archive" --expected-sha "$approved_sha"
+```
+
+After authentication, extract the ZIP into a fresh directory. C consumers compile with `-I <package>/include` and link the packaged archive on macOS or the shared library on Linux. The Linux loader needs the packaged shared library on its search path. Swift 6 imports `SplashWarehouseABI` from the same include directory and links the static archive. Kotlin/JVM uses the packaged JAR and the Kotlin standard library on the Java 25 classpath, then opens the packaged shared library by its absolute path.
+
+The workflow attestation authenticates the runtime distribution. Production invocation still uses a separately authenticated promotion envelope and receipt digest, the host's grant and exact issuance, and a trusted store adapter. The receiver grade uses simulated GitHub promotion metadata.
 
 ## Run the Android arm64 native probe
 
