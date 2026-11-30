@@ -57,11 +57,26 @@ def verify_toolchains(java, kotlinc, stage, env, target):
 
     compiler = oracle.execute([kotlinc, "-version"], stage, env=env, timeout=15)
     version = compiler.stdout + compiler.stderr
-    if compiler.returncode or f"kotlinc-jvm {KOTLIN} (JRE {JDK})".encode() not in version:
+    version_line = f"kotlinc-jvm {KOTLIN} (JRE {JDK})"
+    if compiler.returncode or version_line.encode() not in version:
         raise ValueError(f"expected Kotlin/JVM {KOTLIN}: {version.decode(errors='replace')}")
+    return {"javaVendor": props["java.vendor"], "javaRuntime": props["java.runtime.version"], "kotlin": version_line}
 
 
-def build_clients(stage, java_home, kotlinc, target):
+def compiler_options(java_home, kotlinc):
+    return [kotlinc, "-jdk-home", java_home, "-jvm-target", "25", "-Werror"]
+
+
+def build_binding(binding, kotlin, env):
+    oracle.successful(
+        oracle.execute(
+            [*kotlin, "-module-name", "SplashVM", PACKAGE / "SplashVM.kt", PACKAGE / "NativeCalls.kt", "-d", binding],
+            binding.parent, env=env, timeout=120,
+        ), "Kotlin binding build",
+    )
+
+
+def build_clients(stage, java_home, kotlinc, target, package=None):
     host_env = {
         **os.environ, "JAVA_HOME": str(java_home),
         "CGO_ENABLED": "1", "GOTOOLCHAIN": "local", "GOOS": target.goos, "GOARCH": "arm64",
@@ -70,15 +85,24 @@ def build_clients(stage, java_home, kotlinc, target):
     java = java_home / "bin/java"
     verify_toolchains(java, kotlinc, stage, host_env, target)
 
-    library = stage / f"libsplash_vm{target.shared_suffix}"
-    oracle.successful(
-        oracle.execute(
-            ["go", "build", "-tags=splash_c_abi", "-buildmode=c-shared", "-o", library, "./cmd/splash-cabi"],
-            REPO, env=host_env, timeout=120,
-        ), "C shared library build",
-    )
+    kotlin = compiler_options(java_home, kotlinc)
+    if package is None:
+        includes = REPO / "cmd/splash-cabi"
+        library = stage / f"libsplash_vm{target.shared_suffix}"
+        oracle.successful(
+            oracle.execute(
+                ["go", "build", "-tags=splash_c_abi", "-buildmode=c-shared", "-o", library, "./cmd/splash-cabi"],
+                REPO, env=host_env, timeout=120,
+            ), "C shared library build",
+        )
+        binding = stage / "SplashVM.jar"
+        build_binding(binding, kotlin, host_env)
+    else:
+        includes = package / "include"
+        library = package / "lib/libsplash_vm.dylib"
+        binding = package / "kotlin/SplashVM.jar"
 
-    cc = [*target.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", REPO / "cmd/splash-cabi"]
+    cc = [*target.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", includes]
     for name, flags, output in (
         ("layout", (), "layout"),
         ("wrong_version", target.shared_flags, f"wrong_version{target.shared_suffix}"),
@@ -93,14 +117,6 @@ def build_clients(stage, java_home, kotlinc, target):
     layout = oracle.successful(oracle.execute([stage / "layout"], stage), "C layout probe")
     (stage / "layout.txt").write_bytes(layout)
 
-    kotlin = [kotlinc, "-jdk-home", java_home, "-jvm-target", "25", "-Werror"]
-    binding = stage / "SplashVM.jar"
-    oracle.successful(
-        oracle.execute(
-            [*kotlin, "-module-name", "SplashVM", PACKAGE / "SplashVM.kt", PACKAGE / "NativeCalls.kt", "-d", binding],
-            stage, env=host_env, timeout=120,
-        ), "Kotlin binding build",
-    )
     for name, main, extra_options in (
         ("Consumer", "dev.gosplash.vm.reference.ConsumerKt", []),
         ("Lifecycle", "dev.gosplash.vm.LifecycleKt", [f"-Xfriend-paths={binding}"]),
@@ -125,18 +141,22 @@ def main():
     parser.add_argument("splash", type=Path, help="path to the prebuilt Splash CLI")
     parser.add_argument("--java-home", required=True, type=Path, help="absolute path to the pinned Temurin JDK")
     parser.add_argument("--kotlinc", required=True, type=Path, help="absolute path to the pinned kotlinc executable")
+    parser.add_argument("--package-dir", type=Path, help="path to an extracted macOS arm64 runtime package")
     args = parser.parse_args()
     try:
         target = TARGETS.get((platform.system(), platform.machine()))
         if target is None:
             raise ValueError("native Kotlin/JVM conformance targets macOS arm64 and Linux arm64")
+        if args.package_dir and target.goos != "darwin":
+            raise ValueError("the packaged Kotlin/JVM runtime targets macOS arm64")
         compiler = args.splash.resolve(strict=True)
+        package = args.package_dir.resolve(strict=True) if args.package_dir else None
         java_home, kotlinc = absolute_path(args.java_home), absolute_path(args.kotlinc)
         with tempfile.TemporaryDirectory(prefix="splash-kotlin-conformance-") as temporary:
             stage = Path(temporary)
             runtime = stage / "empty"
             runtime.mkdir()
-            build_clients(stage, java_home, kotlinc, target)
+            build_clients(stage, java_home, kotlinc, target, package)
             source = stage / "ready.splash"
             source.write_text('module ready\nfn main() { println("ready") }\n', encoding="utf-8")
             ready = stage / "ready.spb"
