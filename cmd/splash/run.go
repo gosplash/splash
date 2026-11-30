@@ -17,7 +17,7 @@ func runVMCommand(args []string, output io.Writer) error {
 	backend := options.String("backend", "", "execution backend (vm required)")
 	instructions := options.Uint64("max-instructions", 1_000_000, "maximum dispatched VM instructions")
 	frames := options.Int("max-frames", 256, "maximum active VM frames, including main")
-	aggregateSlots := options.Uint64("max-aggregate-slots", vm.DefaultAggregateSlots, "maximum logical record and list allocation slots per invocation")
+	aggregateSlots := options.Uint64("max-aggregate-slots", vm.DefaultAggregateSlots, "maximum logical aggregate allocation slots per invocation")
 	help := func() {
 		fmt.Fprintln(output, usage)
 		options.SetOutput(output)

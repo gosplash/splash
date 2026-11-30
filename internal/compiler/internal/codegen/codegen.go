@@ -22,7 +22,7 @@ type Options struct {
 	// FunctionKey and FunctionReferences are produced by analyzed compilation.
 	FunctionKey        func(*ast.FunctionDecl) string
 	FunctionReferences map[ast.Expr]*ast.FunctionDecl
-	UnitEnumForms      map[ast.Expr]bool
+	EnumForms          map[ast.Expr]bool
 	PrintlnCalls       map[*ast.CallExpr]bool
 	LocalNames         map[string]bool
 	Entry              *ast.File
@@ -43,7 +43,7 @@ func (b *goBackend) Emit(f *ast.File, opts Options) (string, error) {
 	e.SetApprovalCallers(opts.ApprovalCallers)
 	e.declarationKey = opts.FunctionKey
 	e.functionReferences = opts.FunctionReferences
-	e.unitEnumForms = opts.UnitEnumForms
+	e.enumForms = opts.EnumForms
 	e.printlnCalls = opts.PrintlnCalls
 	if opts.FunctionKey != nil {
 		e.prepareFunctionNames(f, opts.Entry, opts.LocalNames)
@@ -67,7 +67,7 @@ type Emitter struct {
 	declarationKey     func(*ast.FunctionDecl) string
 	functionNames      map[*ast.FunctionDecl]string
 	functionReferences map[ast.Expr]*ast.FunctionDecl
-	unitEnumForms      map[ast.Expr]bool
+	enumForms          map[ast.Expr]bool
 	printlnCalls       map[*ast.CallExpr]bool
 	mainFunction       *ast.FunctionDecl
 	unsupported        error

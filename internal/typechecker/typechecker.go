@@ -24,8 +24,10 @@ type TypedFile struct {
 	GenericSignatures  map[*ast.FunctionDecl]*types.FunctionType
 	FunctionReferences map[ast.Expr]*ast.FunctionDecl
 	EnumVariants       map[*ast.MemberExpr]EnumVariantRef
-	// UnitMatches identifies analyzed arms even when the match has no typed result.
-	UnitMatches map[*ast.MatchExpr]*ast.EnumDecl
+	EnumConstructors   map[*ast.CallExpr]EnumVariantRef
+	EnumPatterns       map[ast.Expr]EnumPattern
+	// EnumMatches identifies analyzed arms even when the match has no typed result.
+	EnumMatches map[*ast.MatchExpr]*ast.EnumDecl
 	// ExhaustiveMatches identifies fully checked matches for artifact lowering.
 	ExhaustiveMatches map[*ast.MatchExpr]*ast.EnumDecl
 	LocalReferences   map[*ast.Ident]LocalBinding
@@ -418,11 +420,14 @@ func (tc *TypeChecker) resolveMemberType(objType types.Type, member string, opti
 	return types.Unknown
 }
 
-// pass2 resolves field types before checking bodies that may project them.
+// pass2 resolves aggregate types before checking bodies that may project them.
 func (tc *TypeChecker) pass2(file *ast.File, typed *TypedFile) {
 	for _, decl := range file.Declarations {
-		if d, ok := decl.(*ast.TypeDecl); ok {
+		switch d := decl.(type) {
+		case *ast.TypeDecl:
 			tc.checkTypeDecl(d, typed)
+		case *ast.EnumDecl:
+			tc.checkEnumDecl(d, typed)
 		}
 	}
 	for _, decl := range file.Declarations {
@@ -620,10 +625,19 @@ func contextualizeLiteral(typed *TypedFile, expr ast.Expr, actual, expected type
 }
 
 func (tc *TypeChecker) checkExpr(expr ast.Expr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type) types.Type {
-	return tc.checkExprInContext(expr, env, typed, typeParamEnv, false)
+	return tc.checkExprInContext(expr, env, typed, typeParamEnv, valueExpr)
 }
 
-func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type, allowEnumNamespace bool) types.Type {
+type exprContext uint8
+
+const (
+	valueExpr exprContext = iota
+	namespaceExpr
+	calleeExpr
+	patternExpr
+)
+
+func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type, context exprContext) types.Type {
 	var result types.Type
 	switch e := expr.(type) {
 	case *ast.IntLiteral:
@@ -657,9 +671,9 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 	case *ast.CallExpr:
 		result = tc.checkCallExpr(e, env, typed, typeParamEnv)
 	case *ast.MemberExpr:
-		objType := tc.checkExprInContext(e.Object, env, typed, typeParamEnv, true)
+		objType := tc.checkExprInContext(e.Object, env, typed, typeParamEnv, namespaceExpr)
 		if enum := enumNamespace(e.Object, objType, env, typed); enum != nil {
-			result = tc.checkEnumVariant(e, enum, typed)
+			result = tc.checkEnumVariant(e, enum, typed, context)
 			break
 		}
 		result = tc.resolveMemberType(objType, e.Member, e.Optional, e.Pos())
@@ -784,7 +798,7 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 		tc.markEffectGap(expr.Pos(), "unsupported expression")
 		result = types.Unknown
 	}
-	if !allowEnumNamespace {
+	if context != namespaceExpr {
 		if enum := enumNamespace(expr, result, env, typed); enum != nil {
 			tc.enumErrorf(expr.Pos(), "enum type %s is not a value", enum.TypeName())
 			result = types.Unknown
@@ -819,14 +833,14 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 		}
 	}
 
-	calleeType := tc.checkExpr(e.Callee, env, typed, typeParamEnv)
+	calleeType := tc.checkExprInContext(e.Callee, env, typed, typeParamEnv, calleeExpr)
 	argTypes := make([]types.Type, len(e.Args))
 	for i, arg := range e.Args {
 		argTypes[i] = tc.checkExpr(arg, env, typed, typeParamEnv)
 	}
 	if member, ok := e.Callee.(*ast.MemberExpr); ok {
-		if _, variant := typed.EnumVariants[member]; variant {
-			tc.enumErrorf(e.Pos(), "unit enum variant %q is a value and cannot be called", member.Member)
+		if variant, resolved := typed.EnumVariants[member]; resolved {
+			tc.checkEnumConstructor(e, member, variant, argTypes, typed)
 			return calleeType
 		}
 	}
@@ -948,6 +962,12 @@ func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]
 			}
 		}
 		if t := tc.resolveTypeName(e.Name, e.Pos(), reportAmbiguity); t != nil {
+			if record, ok := t.(*types.NamedType); ok && record.Declaration != nil && len(e.TypeArgs) != 0 {
+				// Keep the original declaration type available for plain uses.
+				application := *record
+				application.ErasedTypeArguments = true
+				return &application
+			}
 			return t
 		}
 		return types.Unknown

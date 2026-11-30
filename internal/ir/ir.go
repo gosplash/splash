@@ -174,6 +174,16 @@ func (types CompositeTypes) ValidateSchemas(records []Record, enums []Enum) erro
 		if enum.VariantCount == 0 {
 			return fmt.Errorf("enum %d has no variants", index)
 		}
+		if enum.Payloads != nil && uint64(len(enum.Payloads)) != uint64(enum.VariantCount) {
+			return fmt.Errorf("enum %d payload table length does not match its variants", index)
+		}
+		for ordinal, payload := range enum.Payloads {
+			if payload != 0 && !IsPrimitiveValue(payload) {
+				if _, ok := RecordFor(records, payload); !ok {
+					return fmt.Errorf("enum %d variant %d has invalid payload type %s", index, ordinal, payload)
+				}
+			}
+		}
 	}
 	if err := types.validate(records, enums); err != nil {
 		return err
@@ -269,6 +279,9 @@ const (
 	ListLength
 	EnumConst
 	EnumEqual
+	MakeEnum
+	EnumIs
+	EnumPayload
 )
 
 // Instruction defines a fresh temporary in Dest when Type is non-void.
@@ -430,12 +443,35 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 			return expect(Bool, Bool, Bool)
 		}
 		return expect(Bool, Int, Int)
-	case EnumConst:
+	case EnumConst, MakeEnum:
 		enum, ok := EnumFor(program.Enums, inst.Type)
 		if !ok || !enum.HasVariant(inst.Index) || inst.Int != 0 || inst.Bool || inst.Text != "" {
 			return invalid(inst.Source, "invalid enum variant")
 		}
-		return expect(inst.Type)
+		payload := enum.VariantPayload(inst.Index)
+		if inst.Op == EnumConst && payload == 0 {
+			return expect(inst.Type)
+		}
+		if inst.Op == MakeEnum && payload != 0 {
+			return expect(inst.Type, payload)
+		}
+		return invalid(inst.Source, "enum construction does not match the declared payload")
+	case EnumIs, EnumPayload:
+		if len(operands) != 1 || inst.Int != 0 || inst.Bool || inst.Text != "" {
+			return invalid(inst.Source, "enum test or projection requires one enum operand")
+		}
+		enum, ok := EnumFor(program.Enums, operands[0])
+		if !ok || !enum.HasVariant(inst.Index) {
+			return invalid(inst.Source, "invalid enum variant")
+		}
+		if inst.Op == EnumIs {
+			return expect(Bool, operands[0])
+		}
+		payload := enum.VariantPayload(inst.Index)
+		if payload == 0 {
+			return invalid(inst.Source, "enum variant has no payload")
+		}
+		return expect(payload, operands[0])
 	case EnumEqual:
 		if len(operands) != 2 || inst.Index != 0 || inst.Int != 0 || inst.Bool || inst.Text != "" {
 			return invalid(inst.Source, "enum comparison requires two enum operands")
