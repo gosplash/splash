@@ -57,6 +57,21 @@ Each lookup has fresh limits. Incidental output counts against the private byte 
 
 The promoted oracle's internal reservation approvals bind the exact hosted receipt, write role, and admitted bytecode in addition to the invocation and ordered request. The trusted host issues each approval from the prepared write runtime. These approvals are single-use within one process. Durable issuance, replay prevention across workers, and reconciliation of uncertain writes require a separate deployment contract.
 
+### Commit a promoted typed order from Go
+
+Load the single-commit envelope from the protected supervisor with `vm.LoadPromotedWarehouseCommitter(envelope, trustedPin, limits, reserve)`. The supervisor authenticates the promotion, checks freshness, and supplies the lowercase SHA-256 of the exact hosted receipt separately. The committer accepts the checked two-line order export and binds the trusted store adapter at load. `committer.Target()` returns the receipt, artifact, and role identity for the independent issuer.
+
+```go
+result, err := committer.Commit(ctx, vm.WarehouseOrder{
+    {SKU: 2307, Quantity: 3},
+    {SKU: 1412, Quantity: 4},
+}, authenticatedGrant, independentlyIssuedApproval)
+```
+
+The host assigns `vm.WarehouseCommitterRole` and independently authenticates the principal, invocation, and granted SKU scope. The issuance binds the same identity and canonical scope, exact ordered lines, target, issuer, issuance ID, and expiry. The scope accepts up to 32 distinct positive SKUs, and identities accept up to 1024 UTF-8 bytes each. The store callback receives the exact canonical request and its correlation digest after the authority checks. The store verifies the independently provisioned issuance, checks expiry, and records the decision, consumption, and any stock mutation in one transaction. The [SQLite reference](../warehouse-durable-reservation/README.md) illustrates this trust model with a single local database.
+
+Inspect the result even when the call returns an error. A known commit preserves its ordered receipt through later VM faults or cancellation. A known rejection carries its business reason. An unknown write outcome requires reconciliation through the trusted store before further action. Consumption describes this attempt independently of the write state. Use `errors.As` for a public `*vm.Error` and `errors.Is` for context and lifecycle errors. The committer and its copies share one active invocation. Each invocation gets fresh limits, and its incidental output is bounded and discarded.
+
 ## Source and trust boundaries
 
 - [read.splash](read.splash) captures a read-only closure with the exact `governed_read.stock(Int) -> Int?` tool. The trusted host supplies the authenticated reader role and a fresh grant for the requested SKU. The read adapter takes a separate, exact-SKU snapshot from live transaction state for each call.
