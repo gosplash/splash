@@ -1,0 +1,24 @@
+# Governed inventory artifact V1
+
+The governed inventory profile represents one verified inventory lookup tool or an application with the single atomic batch reservation import. The public `.spb` runner accepts the closed application profile. Governed profile decoding is internal and returns validated bytecode. A future trusted loader must authenticate the exact bytes and intended entry against protected build evidence before binding a runtime.
+
+## Frame
+
+The frame has the same `SPBC` magic, version 1, little-endian header, byte limit, type tables, function rows, and base opcode IDs as the [closed profile](closed-artifact.md). The profile ID is 2. The entry index is a zero-based function index for the batch application or `0xffff` for the tool-only form. Opcode 36 is `HostCall`, with a `u16` import index. The single import is index 0. Profile 1 has no `HostCall` opcode.
+
+A `u8` operation ID follows the last function. The ID determines the full import ABI, including its contract version, capability, argument types, and result type.
+
+| ID | Contract | Capability | Signature | Entry |
+| --- | --- | --- | --- | --- |
+| 1 | `inventory.lookup@1` | `DB.read` | `(Int) -> Int?` | Tool-only |
+| 2 | `inventory.reserve_batch@1` | `DB.write` | `(List<Int>, List<Int>) -> Int?` | Main |
+
+For ID 1, the operation byte is followed by the export's `u16` function index, `u16` parameter type ID, `u16` result type ID, and the declaration path, module, and name in that order. Each declaration field has a `u16` byte count and UTF-8 contents. The path is capture-relative, slash-separated, and at most 1,024 bytes. The module and name are each at most 128 bytes and use ASCII letters and underscores, with digits allowed after the first character. The export also supplies the declaration of its function-table owner, so the wire carries one copy of the declaration. The validator checks the function's signature, the typed export and the actual host call operands. For ID 2, the operation byte ends the payload.
+
+Both variants enforce the existing limits on frame length, table counts, type shape, string constants and typed validation work. As with the closed profile, source locations are omitted. The inventory profiles exclude the single-item reservation import, additional imports, source-approval metadata, and extended composite types.
+
+## Compiler and runtime boundary
+
+`VerifiedProgram.EmitGovernedVM` lowers a verified main program. `VerifiedProgram.EmitGovernedVMTool` selects a single exact declaration through the same source-closure lookup as `BindVMTool`. The codec validates either form independently. Decoding checks the framing, typed representation, and supported inventory profile. These checks establish that the bytes fit the format and VM invariants. The exact source, verification report, selected declaration, and artifact digest need separate protected provenance for deployment.
+
+Role bindings, per-invocation scopes, adapter state, and request-bound approvals remain with the host. They are absent from the frame. The Warehouse Governed test suite runs separately prepared source and decoded artifacts through the existing scenario with fresh fixture-owned host inputs.

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"gosplash.dev/splash/internal/bytecode"
+	"gosplash.dev/splash/internal/compiler"
 )
 
 func TestPortableVMCLI(t *testing.T) {
@@ -70,6 +71,37 @@ func TestPortableVMCLI(t *testing.T) {
 		raw, err := os.ReadFile(artifact)
 		if err != nil || string(raw) != "original" {
 			t.Fatalf("failed build replaced existing artifact: %q, %v", raw, err)
+		}
+	})
+	t.Run("closed loader rejects governed profiles", func(t *testing.T) {
+		fixture := filepath.Join("..", "..", "examples", "warehouse-governed")
+		for _, entry := range []string{"read.splash", "commit.splash", "shortage.splash"} {
+			program, err := analyzeProgram(filepath.Join(fixture, entry))
+			if err != nil {
+				t.Fatal(err)
+			}
+			verified, err := verifyProgram(program)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var raw []byte
+			if entry == "read.splash" {
+				raw, err = verified.EmitGovernedVMTool(compiler.AuthorityFunctionID{Path: entry, Module: "governed_read", Name: "stock"})
+			} else {
+				raw, err = verified.EmitGovernedVM()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := writeSplashFile(t, dir, entry+".spb", string(raw))
+			cmd := exec.Command(binary, "run", path, "--backend", "vm")
+			cmd.Env = []string{"PATH="}
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err == nil || stdout.Len() != 0 ||
+				!strings.Contains(stderr.String(), "SPLASH_VM_INVALID_BYTECODE: unsupported closed bytecode profile") {
+				t.Fatalf("raw load of %s gave stdout %q, stderr %q, error %v", entry, &stdout, &stderr, err)
+			}
 		}
 	})
 	t.Run("bounded output", func(t *testing.T) {

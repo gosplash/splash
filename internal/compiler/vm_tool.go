@@ -35,11 +35,7 @@ func (v *VerifiedProgram) BindVMTool(output io.Writer, limits vm.Limits, permiss
 		return nil, &vm.Error{Code: vm.ToolInvocationDenied, Detail: "requested role is unavailable"}
 	}
 	declaration := ir.ToolDeclaration(permission.Declaration)
-	program, err := v.lowerVMTools(declaration)
-	if err != nil {
-		return nil, err
-	}
-	executable, err := bytecode.Lower(program)
+	executable, err := v.lowerVMToolBytecode(declaration)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +55,18 @@ func (tool *VMToolRuntime) Invoke(role, selector string, args []vm.Value, invent
 	return tool.runtime.InvokeInventoryTool(tool.declaration, args, inventory)
 }
 
+func (v *VerifiedProgram) lowerVMToolBytecode(selected ir.ToolDeclaration) (bytecode.Program, error) {
+	program, err := v.lowerVMTools(selected)
+	if err != nil {
+		return bytecode.Program{}, err
+	}
+	return bytecode.Lower(program)
+}
+
 func (v *VerifiedProgram) lowerVMTools(selected ir.ToolDeclaration) (ir.Program, error) {
+	if v == nil || v.verified == nil {
+		return ir.Program{}, ErrUnverifiedProgram
+	}
 	var function *ast.FunctionDecl
 	selector := selected.Selector()
 	matches := 0

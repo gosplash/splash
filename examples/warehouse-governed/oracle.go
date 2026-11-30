@@ -92,7 +92,7 @@ func authorize(lines []vm.ReservationRequest, skus []int64, invocation string) (
 }
 
 type readProgram struct {
-	tool   *compiler.VMToolRuntime
+	invoke func(string, string, []vm.Value, vm.InventoryAccess) (vm.ToolResult, error)
 	output bytes.Buffer
 }
 
@@ -100,7 +100,7 @@ func (read *readProgram) check(stock *vm.ReservationBatchStock, role string, sku
 	var calls []int64
 	balances, _ := stock.Snapshot()
 	lookup := vm.NewInventoryLookup(grant, balances)
-	result, err := read.tool.Invoke(role, readSelector, []vm.Value{{Kind: ir.Int, Int: sku}}, vm.InventoryAccess{
+	result, err := read.invoke(role, readSelector, []vm.Value{{Kind: ir.Int, Int: sku}}, vm.InventoryAccess{
 		GrantedSKU: grant,
 		Lookup: func(requested int64) (int64, bool, error) {
 			calls = append(calls, requested)
@@ -215,7 +215,7 @@ func grade(dir string, output io.Writer) error {
 		return err
 	}
 	read := new(readProgram)
-	read.tool, err = readVerified.BindVMTool(&read.output, limits, compiler.VMToolPermission{
+	tool, err := readVerified.BindVMTool(&read.output, limits, compiler.VMToolPermission{
 		Role: readRole,
 		Declaration: compiler.AuthorityFunctionID{
 			Path: "read.splash", Module: "governed_read", Name: "stock",
@@ -224,6 +224,7 @@ func grade(dir string, output io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read.splash tool binding: %w", err)
 	}
+	read.invoke = tool.Invoke
 	commit, err := captureWrite(dir, "commit.splash")
 	if err != nil {
 		return err
@@ -232,7 +233,10 @@ func grade(dir string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return gradePrepared(read, commit, shortage, output)
+}
 
+func gradePrepared(read *readProgram, commit, shortage *writeProgram, output io.Writer) error {
 	// The trusted scenario owns all fixture values. Nothing read from Splash
 	// constructs the approvals or determines the expected results.
 	opening := map[int64]int64{2307: 9, 1412: 10, 8080: 11}
