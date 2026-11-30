@@ -356,6 +356,24 @@ fn main() { `+test.body+` }
 	}
 }
 
+func TestInventoryNamespaceCannotBeUsedAsType(t *testing.T) {
+	for _, spelling := range []string{"stock", "stock.lookup"} {
+		t.Run(spelling, func(t *testing.T) {
+			path := writeSource(t, t.TempDir(), "main.splash", `module warehouse
+use std/inventory as stock
+fn handle(value: `+spelling+`) {}
+fn main() {}
+`)
+			program, diagnostics, err := compiler.Analyze(path)
+			if program != nil || err == nil || len(diagnostics) != 1 ||
+				string(diagnostics[0].Code) != "INVALID_HOST_EXPRESSION" ||
+				!strings.Contains(diagnostics[0].Message, "inventory namespace is not a type") {
+				t.Fatalf("analysis = %v, %v, %v", program, diagnostics, err)
+			}
+		})
+	}
+}
+
 func TestInventoryAliasCannotCollideWithAIError(t *testing.T) {
 	for _, imports := range []string{
 		"use std/inventory as AIError\nuse std/ai",

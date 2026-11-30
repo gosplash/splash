@@ -965,7 +965,7 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 	return types.Void
 }
 
-func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]types.Type, reportAmbiguity bool) types.Type {
+func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]types.Type, reportTypeErrors bool) types.Type {
 	if expr == nil {
 		return types.Void
 	}
@@ -989,17 +989,17 @@ func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]
 			return types.Void
 		}
 		if e.Name == "List" && len(e.TypeArgs) == 1 {
-			return &types.ListType{Element: tc.resolveTypeExpr(e.TypeArgs[0], typeParams, reportAmbiguity)}
+			return &types.ListType{Element: tc.resolveTypeExpr(e.TypeArgs[0], typeParams, reportTypeErrors)}
 		}
 		if e.Name == "Result" && len(e.TypeArgs) == 2 {
 			result := &types.ResultType{
-				Ok:  tc.resolveTypeExpr(e.TypeArgs[0], typeParams, reportAmbiguity),
-				Err: tc.resolveTypeExpr(e.TypeArgs[1], typeParams, reportAmbiguity),
+				Ok:  tc.resolveTypeExpr(e.TypeArgs[0], typeParams, reportTypeErrors),
+				Err: tc.resolveTypeExpr(e.TypeArgs[1], typeParams, reportTypeErrors),
 			}
 			result.ErasedTypeArguments = !types.RetainsTypeArguments(e, result)
 			return result
 		}
-		if t := tc.resolveTypeName(e.Name, e.Pos(), reportAmbiguity); t != nil {
+		if t := tc.resolveTypeName(e.Name, e.Pos(), reportTypeErrors); t != nil {
 			if record, ok := t.(*types.NamedType); ok && record.Declaration != nil && len(e.TypeArgs) != 0 {
 				// Keep the original declaration type available for plain uses.
 				application := *record
@@ -1010,15 +1010,15 @@ func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]
 		}
 		return types.Unknown
 	case *ast.OptionalTypeExpr:
-		inner := tc.resolveTypeExpr(e.Inner, typeParams, reportAmbiguity)
+		inner := tc.resolveTypeExpr(e.Inner, typeParams, reportTypeErrors)
 		return &types.OptionalType{Inner: inner}
 	case *ast.FnTypeExpr:
 		ft := &types.FunctionType{}
 		for _, p := range e.Params {
-			ft.Params = append(ft.Params, tc.resolveTypeExpr(p, typeParams, reportAmbiguity))
+			ft.Params = append(ft.Params, tc.resolveTypeExpr(p, typeParams, reportTypeErrors))
 		}
 		if e.ReturnType != nil {
-			ft.Return = tc.resolveTypeExpr(e.ReturnType, typeParams, reportAmbiguity)
+			ft.Return = tc.resolveTypeExpr(e.ReturnType, typeParams, reportTypeErrors)
 		} else {
 			ft.Return = types.Void
 		}
@@ -1027,15 +1027,21 @@ func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]
 	return types.Unknown
 }
 
-func (tc *TypeChecker) resolveTypeName(name string, pos token.Position, reportAmbiguity bool) types.Type {
+func (tc *TypeChecker) resolveTypeName(name string, pos token.Position, reportTypeErrors bool) types.Type {
 	prefix, member, qualified := strings.Cut(name, ".")
 	b, ok := tc.globals.lookup(prefix)
 	if !ok {
 		return nil
 	}
 	if b.ambiguous {
-		if reportAmbiguity {
+		if reportTypeErrors {
 			tc.errorf(pos, "ambiguous imported name %q; use a qualified name or distinct import alias", name)
+		}
+		return nil
+	}
+	if b.inventory {
+		if reportTypeErrors {
+			tc.hostErrorf(pos, "inventory namespace is not a type")
 		}
 		return nil
 	}
