@@ -36,7 +36,7 @@ The runtime roadmap is organized around complete, independently graded applicati
 
 ### 1. Warehouse VM 2.0 — independent application execution
 
-The VM supports aggregate composition and allocation accounting, unit and one-payload enums, exhaustive matching, and checked Result construction and propagation. The [standalone Warehouse example](examples/warehouse-vm2/README.md) exercises these features with an independently graded source fixture.
+The VM supports aggregate composition and allocation accounting, unit and one-payload enums, exhaustive matching, and checked Result construction and propagation. The independently graded [standalone Warehouse example](examples/warehouse-vm2/README.md) uses immutable stock records, unit-enum fulfillment states, checked Results and propagation.
 
 - Keep recoverable Result propagation, arithmetic faults, authorization failures and exhausted budgets independently tested.
 - Preserve the multi-line, multi-SKU, multi-warehouse regression fixture with shared pricing and allocation rules, typed lookup failures, explicit fulfillment states and deterministic structured output.

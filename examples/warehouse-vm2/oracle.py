@@ -110,11 +110,25 @@ def check_conservation(fixture, report):
             raise ValueError(f"order {order_id} line count differs from the request")
         subtotal = 0
         for position, (request, fulfilled) in enumerate(zip(source["lines"], actual["lines"]), 1):
-            ordinal, sku, quantity, price, west, east, backordered, _ = fulfilled
+            ordinal, sku, quantity, price, west, east, backordered, state = fulfilled
             if ordinal != position or [sku, quantity, price] != request:
                 raise ValueError(f"order {order_id} line {position} differs from the request")
             if min(west, east, backordered) < 0 or west + east + backordered != quantity:
                 raise ValueError(f"order {order_id} line {position} does not conserve quantity")
+            available_west, available_east = balances[sku]
+            expected_west = min(quantity, available_west)
+            expected_east = min(quantity - expected_west, available_east)
+            if not source["allow_partial"] and expected_west + expected_east < quantity:
+                expected_west = expected_east = 0
+            if (west, east) != (expected_west, expected_east):
+                raise ValueError(f"order {order_id} line {position} violates the allocation policy")
+            expected_state = "filled"
+            if west + east == 0:
+                expected_state = "backordered"
+            elif backordered:
+                expected_state = "partial"
+            if state != expected_state:
+                raise ValueError(f"order {order_id} line {position} has the wrong fulfillment state")
             balances[sku][0] -= west
             balances[sku][1] -= east
             if min(balances[sku]) < 0:
@@ -189,7 +203,7 @@ def main():
     except (ValueError, KeyError, OSError, subprocess.TimeoutExpired) as err:
         print(f"Warehouse VM 2.0 oracle: {err}", file=sys.stderr)
         return 1
-    print(f"Accepted {count} orders, conservation, deterministic output, and exact VM limits with Go absent from PATH.")
+    print(f"Graded {count} orders, conservation, deterministic output, and exact VM limits with Go absent from PATH.")
     return 0
 
 

@@ -35,3 +35,35 @@ The provided report succeeds with 813 aggregate slots and 25,961 dispatched inst
 ## Source-to-result measurement
 
 On an Apple M5, the macOS arm64 CI compiler built with Go 1.26.2 ran the fixture in 4.116 ms median and 4.760 ms p95 over 24 fresh processes. Each run used an empty `PATH` and checked all 1,396 output bytes. Timing includes process startup, analysis, lowering, execution, and output. The measurement used a priming run and inherited OS caches. [Raw samples and artifact hashes](benchmark.json)
+
+Run the oracle first, then use its VM runner to repeat the fresh-process timing. Use the same compiler and machine when comparing with the recorded run.
+
+```sh
+cd examples/warehouse-vm2
+python3 -B - /absolute/path/to/splash <<'PYCODE'
+import json
+import math
+from pathlib import Path
+import statistics
+import sys
+import time
+
+from oracle import ROOT, grade, run_vm
+
+compiler = Path(sys.argv[1]).resolve()
+entry = ROOT / "main.splash"
+grade(compiler)
+expected = run_vm(compiler, entry).stdout
+samples = []
+for _ in range(24):
+    start = time.perf_counter_ns()
+    result = run_vm(compiler, entry)
+    samples.append(time.perf_counter_ns() - start)
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected, b"")
+print(json.dumps({
+    "samples_ns": samples,
+    "median_ns": statistics.median(samples),
+    "p95_ns": sorted(samples)[math.ceil(0.95 * len(samples)) - 1],
+}))
+PYCODE
+```
