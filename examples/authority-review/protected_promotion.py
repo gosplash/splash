@@ -33,11 +33,14 @@ ORACLE_TIMEOUT = 10
 
 
 class GitHub:
+    @staticmethod
+    def api_command(route):
+        return ["gh", "api", "--hostname", "github.com", "--method", "GET",
+                "-H", "Cache-Control: no-cache", route]
+
     def api(self, route, output=subprocess.PIPE):
         completed = subprocess.run(
-            ["gh", "api", "--hostname", "github.com", "--method", "GET",
-             "-H", "Cache-Control: no-cache", route],
-            stdout=output, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60,
+            self.api_command(route), stdout=output, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60,
         )
         if completed.returncode:
             raise ReviewFailure("github_evidence_unavailable")
@@ -46,9 +49,30 @@ class GitHub:
     def get(self, route):
         return read_object(self.api(route))
 
-    def download(self, route, destination):
+    def download(self, route, destination, *, limit=None):
         with destination.open("xb") as archive:
-            self.api(route, output=archive)
+            if limit is None:
+                self.api(route, output=archive)
+                return
+            deadline = monotonic() + 60
+            with subprocess.Popen(self.api_command(route), stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL) as process:
+                try:
+                    remaining = limit
+                    while select.select([process.stdout], [], [], max(0, deadline - monotonic()))[0]:
+                        data = os.read(process.stdout.fileno(), min(remaining + 1, 64 * 1024))
+                        if not data:
+                            if process.wait(timeout=max(0, deadline - monotonic())):
+                                raise ReviewFailure("github_evidence_unavailable")
+                            return
+                        remaining -= len(data)
+                        if remaining < 0:
+                            raise ReviewFailure("artifact_archive_mismatch")
+                        archive.write(data)
+                    raise ReviewFailure("github_evidence_unavailable")
+                finally:
+                    if process.poll() is None:
+                        process.kill()
 
     def capture_review(self, policy, workspace):
         objects = workspace / "review.git"
@@ -127,30 +151,42 @@ def current_candidate(provider, policy):
     return head["commit"]["sha"]
 
 
-def authenticate_artifact(provider, policy, run_id, artifact_id):
+def authenticate_run(provider, policy, run_id, *workflow_paths):
     reviewer = policy["reviewRepository"]
     reviewer_id, branch, revision = (policy[key] for key in ("reviewRepositoryId", "reviewBranch", "reviewRevision"))
     run = provider.get(f"repos/{reviewer}/actions/runs/{run_id}")
     if (run.get("id") != run_id or run.get("status") != "completed" or run.get("conclusion") != "success"
-            or run.get("run_attempt") != 1 or run.get("event") != "workflow_dispatch"
-            or run.get("workflow_id") != policy["workflowId"] or run.get("path") != INTEGRATION_WORKFLOW
+            or type(run.get("run_attempt")) is not int or run["run_attempt"] != 1
+            or run.get("event") != "workflow_dispatch"
+            or run.get("workflow_id") != policy["workflowId"] or run.get("path") not in workflow_paths
             or run.get("head_branch") != branch or run.get("head_sha") != revision
             or run["repository"]["id"] != reviewer_id or run["head_repository"]["id"] != reviewer_id):
         raise ReviewFailure("run_metadata_mismatch")
+    return run
 
+
+def authenticate_run_artifact(provider, policy, run_id, artifact_id, artifact_name, max_archive):
+    reviewer = policy["reviewRepository"]
+    reviewer_id, branch, revision = (policy[key] for key in ("reviewRepositoryId", "reviewBranch", "reviewRevision"))
     artifact_route = f"repos/{reviewer}/actions/artifacts/{artifact_id}"
     artifact = provider.get(artifact_route)
     association = artifact.get("workflow_run")
-    if (artifact.get("id") != artifact_id or artifact.get("name") != INTEGRATION_ARTIFACT
+    if (artifact.get("id") != artifact_id or artifact.get("name") != artifact_name
             or artifact.get("expired") is not False or not matches(DIGEST, artifact.get("digest"))
-            or type(artifact.get("size_in_bytes")) is not int or not 0 < artifact["size_in_bytes"] <= MAX_ARCHIVE
+            or type(artifact.get("size_in_bytes")) is not int or not 0 < artifact["size_in_bytes"] <= max_archive
             or not isinstance(association, dict)
             or any(association.get(key) != value for key, value in (
                 ("id", run_id), ("repository_id", reviewer_id), ("head_repository_id", reviewer_id),
                 ("head_branch", branch), ("head_sha", revision),
             ))):
         raise ReviewFailure("artifact_metadata_mismatch")
-    return artifact_route, artifact["digest"], artifact["size_in_bytes"]
+    return artifact_route, artifact
+
+
+def authenticate_artifact(provider, policy, run_id, artifact_id):
+    authenticate_run(provider, policy, run_id, INTEGRATION_WORKFLOW)
+    route, artifact = authenticate_run_artifact(provider, policy, run_id, artifact_id, INTEGRATION_ARTIFACT, MAX_ARCHIVE)
+    return route, artifact["digest"], artifact["size_in_bytes"]
 
 
 def check_case(command, stdin, expected):
