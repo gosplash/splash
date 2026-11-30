@@ -101,3 +101,38 @@ The runner requires a successful first-attempt integration dispatch at the curre
 Each oracle case provides an argument list, standard-input bytes encoded as text, and exact expected stdout from a zero-exit invocation. The protected runner compares stdout outside the container. It executes only the digest-checked bytes in the digest-pinned image with network access disabled, a read-only root filesystem and executable mount, an unprivileged user, and resource limits. It rechecks the bytes and current candidate and reviewer revisions before staging. The initial profile accepts ZIP archives up to 64 MiB and uses bounded per-file and oracle input limits.
 
 Successful runs upload `splash-promoted-native`, containing the exact checked executable and a versioned promotion receipt. The receipt records artifact kind and identity, integration and authority evidence, and oracle identity. The native verifier checks the exact Go source, build receipt, toolchain settings, and the executable’s ELF64 x86-64 target header. A portable bytecode profile can define its own representation checks and artifact kind while using the same candidate, authority, and promotion evidence. The reference stages a release artifact for deployment. Production deployment remains a separate operation using the authenticated promotion result.
+
+## Hosted release conformance
+
+The [AUTH-004e evidence manifest](hosted-release-evidence.json) pins the compiler, synthetic candidate, reviewer and promotion repositories, hosted run identities, downloaded ZIP digests, decisions and executable digests. One administrator operated all three fixture repositories. The reviewer and promotion workflows used separate protected branches, roles and read credentials. The candidate contained only a synthetic Warehouse-shaped application.
+
+| Control | Observed result |
+| --- | --- |
+| Preserving integration with a passing oracle | Promotion staged the exact integration executable |
+| Composition of two separately preserving edits | The combined candidate added an `inventory.preview` → `supplier.plan` privilege edge. Integration rejected it until an exact signed decision was present. |
+| Fresh authorized integration | Promotion staged the exact authorized executable |
+| Successful but unrelated workflow or wrong run and artifact pairing | Promotion rejected the evidence and produced no artifact |
+| New commit with identical source and a prior signature | Promotion rejected the earlier integration evidence. A separate signature for the new commit allowed a fresh build and promotion. |
+| Revoked signer policy | Promotion rejected the earlier successful run. A fresh integration rejected the revoked signature. |
+| Build input outside the approved source scope | Integration rejected the change |
+| Verified authority with the wrong functional result | The independent oracle rejected promotion |
+| Passing standalone functional grade with incomplete selected effects | Protected integration rejected the candidate and staged nothing |
+| Changed Go, forged receipt, substituted binary, or wrong kind or target | Local controls using downloaded hosted evidence rejected the change before staging |
+| Executable bytes replaced during grading | The staging regression test detected the changed digest and published nothing |
+
+Across 27 hosted runs, four successful promotions were downloaded and compared byte for byte with their authenticated integration executables. The final preserving and authorized promotions exercised the native target guard. Two repeated hosted integrations produced identical generated Go, module files, native receipts and executables. The authority reports retain run-local entry paths, so the integration receipts and ZIP archives can have different digests.
+
+To check the exact bytes for the authorized promotion, use the run and artifact IDs recorded in the manifest. GitHub requires read authentication for the ZIP downloads. Downloaded Actions artifacts remain subject to GitHub retention.
+
+```sh
+file=examples/authority-review/hosted-release-evidence.json
+build=$(jq -r '.runs["integrate-new-authorization"].artifact.id' "$file")
+release=$(jq -r '.runs["promote-new-authorization"].artifact.id' "$file")
+gh api "repos/gosplash/splash-release-review-fixture/actions/artifacts/$build/zip" > integration.zip
+gh api "repos/gosplash/splash-release-promotion-fixture/actions/artifacts/$release/zip" > promotion.zip
+shasum -a 256 integration.zip promotion.zip
+unzip -p integration.zip splash-app | shasum -a 256
+unzip -p promotion.zip splash-app | shasum -a 256
+```
+
+Match each archive digest to its manifest entry, then match both executable digests. The promotion receipt also names the source run, artifact and exact integration receipt. The gate stages a release artifact for later deployment.
