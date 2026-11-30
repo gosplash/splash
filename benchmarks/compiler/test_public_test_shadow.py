@@ -201,7 +201,9 @@ class ShadowScoringTest(unittest.TestCase):
             command = [sys.executable, "-B", experiment.__file__, "--baseline", "0" * 40, "--output", str(output)]
             replay = subprocess.run(command, capture_output=True, check=False, timeout=30)
         self.assertEqual(replay.returncode, 2, replay.stderr)
-        self.assertIn(b"could not resolve output path", replay.stderr)
+        self.assertEqual(replay.stdout, b"")
+        self.assertTrue(replay.stderr.startswith(b"public shadow experiment:"), replay.stderr)
+        self.assertIn(os.fsencode(output), replay.stderr)
         self.assertNotIn(b"Traceback", replay.stderr)
 
     def test_harness_identity_is_bound_to_captured_bytes_and_detects_drift(self):
