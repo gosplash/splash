@@ -388,6 +388,26 @@ The Invoice IDs cover the positive Splash reference commands. The public starter
 - `declaredRuntimeState` identifies where the harness declares fixtures and state. The Governed oracle supplies synthetic principals, grants, approvals, a fixed clock, opening stock, adapter behavior, and expected results. The `inspectionCompiler` digest applies to the attribution queries. The Governed runner embeds compiler packages in a separately built host. Its actual executable, build closure, and linkage to the inspecting compiler remain unknown.
 - `dependencies` records unknown completeness and no observed execution dependencies. Actual and transitive reads, selected tools and caches, external behavior, and runtime state and outputs need separate evidence. The record contains no executed test result or authenticated build receipt. `requiresFullSuite` remains true.
 
+## Local public shadow verification experiment
+
+Run the opt-in public experiment from a trusted checkout with a local Go toolchain and Python 3.9 or later. The baseline revision below is the reviewed CV-002 merge used by the public pilot.
+
+```sh
+python3 -B benchmarks/compiler/public_shadow_experiment.py \
+  --baseline db3ee99ecff875b9b5d91658119b3110e6797101 \
+  --output /absolute/path/to/a/new/evidence-directory
+```
+
+The experiment extracts a fixed set of tracked public paths from the pinned commit, builds one compiler, and creates a temporary copy for each fixture. The fixture manifest pins the bytes before and after each edit and records expected witnesses independently of the proposal. The candidate copies contain only the staged public repository paths. The synthetic survivor probe writes its case table to temporary storage outside those copies.
+
+The proposal compares declared and generated inputs from public test attribution. A changed Splash capture is reconstructed from staged byte digests. `splash impact` must return the same source and analysis IDs on both sides before a checked root can contribute a proposal reason. The root matches by declaration path, module, name, and kind. Raw root reasons require a checked declaration or dependency witness and retain its kind and capture. Coverage widening alone requires fallback evidence. Non-source input changes can independently propose the owning lane. `proposals.json` records these raw reasons separately from coverage gaps and fallback causes. An altered candidate Python grader cannot execute in the proposal stage. A mismatched capture, omitted rows, unknown dependencies, and changes outside attribution remain visible.
+
+The runner freezes `proposals.json` before the first oracle command with the impact limit, the digest of the fixture manifest bytes it loaded, and the measured harness digests. It rejects fixture or harness drift across proposal and replay. `outcomes.json` binds the proposal file digest and repeats the pinned inputs. It also records candidate snapshot digests, compiler and tool measurements, elapsed times, and hashed stdout and stderr logs. Go runs with persisted configuration disabled, empty build flag and experiment overrides, and the measured toolchain first on `PATH` for nested builds. Caches and other external execution state remain outside the recorded source model. Every candidate runs all four primary commands from the trusted baseline registry, regardless of its raw proposal. A failed build, missing executable, timeout, or other infrastructure failure stays in the observed outcomes. The native Go Invoice monitor and scratch-only sentinel are reported outside the primary universe.
+
+The primary recall denominator consists of classified behavioral failures observed across candidate–test pairs in the four public lanes. Expectations only cross-check observed outcomes. Source-policy rejections, indeterminate source evidence, surviving fixtures, infrastructure failures, and ambiguous oracle failures have separate fields. An unclassified nonzero result marks recall partial and retains whether the proposal selected that pair. A failed positive baseline stops mutation replay and makes candidate recall unavailable. An empty denominator also has no recall value. Raw selection fraction and effective oracle-start fraction use the same four-lane universe. A lower raw selection fraction does not measure saved CI time because every runnable oracle still runs.
+
+Use `--limit 1` to exercise how bounded impact can hide roots from the raw proposal while the full suite still runs. The public fixture families cover body-only arithmetic, removed and rebound calls, record layout and VM limits, fixture-only changes, detached synthetic state, source-policy rejection, an outside-attribution command, and a surviving mutant detected by the separate sentinel. These local measurements supply no authorization to skip tests, reuse results, or promote a candidate.
+
 ## Snapshot and artifact provenance
 
 Check, inspect, and dependency reports expose `identity.sourceId` and `identity.analysisId` for one successful capture. The analysis computes them lazily from captured data.

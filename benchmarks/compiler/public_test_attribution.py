@@ -246,13 +246,18 @@ def invoice_staged_inputs(directory, entry, candidate_bytes):
     return staged, len(staged) == 2 and actual == {item["path"] for item in staged}
 
 
-def invoice_lanes(repo, splash, stage, compiler_digest):
+def invoice_lanes(repo, splash, stage, compiler_digest, trusted_grader_digest):
     roles = {INVOICE_GRADER: "harness", INVOICE_CASES: "public_case_table", INVOICE_REFERENCE: "candidate_source"}
     inputs, contents = input_records(repo, roles)
     cases = None
     entry = "probe.splash"
     stage_error = "required_staged_input_unavailable"
-    if len(contents) == len(roles):
+    if (
+        trusted_grader_digest is not None and INVOICE_GRADER in contents
+        and digest(contents[INVOICE_GRADER]) != trusted_grader_digest
+    ):
+        stage_error = "public_grader_differs_from_trusted_copy"
+    elif len(contents) == len(roles):
         harness = stage / "grade.py"
         harness.write_bytes(contents[INVOICE_GRADER])
         case_table = stage / "cases.json"
@@ -414,7 +419,7 @@ def warehouse_governed_lane(repo, splash, stage):
     return test
 
 
-def build_report(repo, compiler):
+def build_report(repo, compiler, *, trusted_grader_digest=None):
     repo = repo.resolve()
     with tempfile.TemporaryDirectory(prefix="splash-public-attribution-") as temp:
         stage = Path(temp)
@@ -424,7 +429,7 @@ def build_report(repo, compiler):
         compiler_digest = digest(splash.read_bytes())
         invoice = stage / "invoice"
         invoice.mkdir()
-        tests = invoice_lanes(repo, splash, invoice, compiler_digest)
+        tests = invoice_lanes(repo, splash, invoice, compiler_digest, trusted_grader_digest)
         tests.append(warehouse_vm_lane(repo, splash, stage / "warehouse-vm"))
         tests.append(warehouse_governed_lane(repo, splash, stage / "warehouse-governed"))
     return {
