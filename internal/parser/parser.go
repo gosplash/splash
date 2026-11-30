@@ -22,7 +22,7 @@ const (
 	precCompare            // < <= > >=
 	precAdd                // + - ??
 	precMul                // * / %
-	precUnary              // ! -
+	precUnary              // ! - try
 	precCall               // f()
 	precMember             // . ?.
 )
@@ -57,6 +57,7 @@ type Parser struct {
 	diags                []diagnostic.Diagnostic
 	ambiguousMatchBrace  token.Position
 	preferEmptyMatchArms bool
+	allowTry             bool
 }
 
 // New creates a new Parser for the given token stream.
@@ -475,7 +476,9 @@ func (p *Parser) parseFunctionDecl(annots []ast.Annotation, isAsync bool, isAgen
 	}
 
 	// body
+	p.allowTry = true
 	body := p.parseBlockStmt()
+	p.allowTry = false
 
 	return &ast.FunctionDecl{
 		Doc:         doc,
@@ -1045,8 +1048,11 @@ func (p *Parser) parsePrefix(matchSubject bool) ast.Expr {
 		p.advance()
 		return &ast.Ident{Name: cur.Literal, Position: cur.Pos}
 
-	case token.BANG, token.MINUS:
+	case token.BANG, token.MINUS, token.TRY:
 		p.advance()
+		if cur.Kind == token.TRY && !p.allowTry {
+			p.errorf(cur.Pos, "try is only allowed in function body expressions")
+		}
 		// The minimum signed Int has a magnitude that cannot be represented
 		// as a positive Int literal. Consume it together with the minus sign.
 		if cur.Kind == token.MINUS && p.check(token.INT) &&
@@ -1245,7 +1251,10 @@ func (p *Parser) parseMatchExpr() *ast.MatchExpr {
 	var arms []ast.MatchArm
 	for !p.check(token.RBRACE) && !p.check(token.EOF) {
 		apos := p.current().Pos
+		allowTry := p.allowTry
+		p.allowTry = false
 		pat := p.parseExpr(precLowest)
+		p.allowTry = allowTry
 		p.eat(token.FAT_ARROW)
 		body := p.parseExpr(precLowest)
 		arms = append(arms, ast.MatchArm{Pattern: pat, Body: body, Pos: apos})

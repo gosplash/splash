@@ -104,3 +104,26 @@ func (tc *TypeChecker) checkResultPattern(expr ast.Expr, result *types.ResultTyp
 	}
 	return &MatchPattern{Index: index, Payload: payload, Binding: binding}, false
 }
+
+func (tc *TypeChecker) checkTry(expr *ast.UnaryExpr, operand types.Type, typed *TypedFile) types.Type {
+	input, ok := operand.(*types.ResultType)
+	if !ok || !supportsResult(input) {
+		tc.resultErrorf(expr.Pos(), "try requires a supported Result operand, got %s", operand.TypeName())
+		return types.Unknown
+	}
+	returnType, ok := typed.Types[tc.currentFacts.Function.ReturnType].(*types.ResultType)
+	if !ok || !supportsResult(returnType) {
+		tc.resultErrorf(expr.Pos(), "try requires a function returning a supported Result")
+		return types.Unknown
+	}
+	if !input.Err.IsAssignableTo(returnType.Err) || !returnType.Err.IsAssignableTo(input.Err) {
+		tc.resultErrorf(expr.Pos(), "try requires the same error payload type in the operand and function return (%s and %s)",
+			input.Err.TypeName(), returnType.Err.TypeName())
+		return types.Unknown
+	}
+	if typed.ResultPropagations == nil {
+		typed.ResultPropagations = make(map[*ast.UnaryExpr]bool)
+	}
+	typed.ResultPropagations[expr] = true
+	return input.Ok
+}
