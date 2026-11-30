@@ -201,6 +201,26 @@ func instructionOp(op ir.Op) Op {
 // Validate checks all instruction encodings and runs typed stack and local
 // initialization analysis over every reachable control-flow edge.
 func Validate(program Program) error {
+	return validate(program, nil)
+}
+
+// The portable profile budgets the same type-flow checker used by the VM.
+// Ordinary in-memory validation retains its existing behavior.
+type flowBudget struct {
+	remaining int
+}
+
+func (budget *flowBudget) spend(work int) bool {
+	if work > budget.remaining {
+		return false
+	}
+	budget.remaining -= work
+	return true
+}
+
+const flowLimitDetail = "bytecode validation work limit exceeded"
+
+func validate(program Program, budget *flowBudget) error {
 	if err := ir.ValidateHostImports(program.HostImports); err != nil {
 		return &ValidationError{Detail: err.Error()}
 	}
@@ -235,7 +255,7 @@ func Validate(program Program) error {
 		}
 	}
 	for _, fn := range program.Functions {
-		if err := validateFlow(fn, program); err != nil {
+		if err := validateFlow(fn, program, budget); err != nil {
 			return err
 		}
 	}
@@ -334,7 +354,7 @@ type flowState struct {
 	initialized []bool
 }
 
-func validateFlow(fn Function, program Program) error {
+func validateFlow(fn Function, program Program, budget *flowBudget) error {
 	// Encoding validation has already checked every branch target. A block
 	// starts at the entry, a branch target, or just after a control transfer.
 	leaders := make([]bool, len(fn.Code))
@@ -362,10 +382,17 @@ func validateFlow(fn Function, program Program) error {
 		pc := queue[0]
 		queue = queue[1:]
 		prev := states[pc]
+		if budget != nil && !budget.spend(1+len(prev.stack)+len(prev.initialized)) {
+			return &ValidationError{Source: fn.Code[pc].Source, Detail: flowLimitDetail}
+		}
 		next := flowState{stack: slices.Clone(prev.stack), initialized: slices.Clone(prev.initialized)}
 		// Advance one working state through the block. Only entries need
 		// snapshots for joins and the fixed-point worklist.
 		for {
+			// A typed operation may scan or copy stack operands.
+			if budget != nil && !budget.spend(1+len(next.stack)) {
+				return &ValidationError{Source: fn.Code[pc].Source, Detail: flowLimitDetail}
+			}
 			if err := next.apply(&fn, program, fn.Code[pc]); err != nil {
 				return err
 			}
@@ -388,6 +415,9 @@ func validateFlow(fn Function, program Program) error {
 			count = 2
 		}
 		for _, target := range successors[:count] {
+			if budget != nil && !budget.spend(1+len(next.stack)+len(next.initialized)) {
+				return &ValidationError{Source: instruction.Source, Detail: flowLimitDetail}
+			}
 			if target >= len(fn.Code) {
 				return &ValidationError{Source: instruction.Source, Detail: "control flow falls through the end of the function"}
 			}
