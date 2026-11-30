@@ -13,15 +13,17 @@ from tempfile import TemporaryDirectory
 import uuid
 import zipfile
 
-from apk_conformance import AndroidAPK, app_fixture_path, assemble_apk, decode_receipt, run_build
-from conformance import AndroidEmulator, REPO, android_toolchain, oracle
-from package_aar import verify_elf
+PACKAGE = Path(__file__).resolve().parent
+REPO = PACKAGE.parents[3]
+WAREHOUSE_C_ABI = PACKAGE.parents[1] / "cabi"
+sys.path[:0] = [str(REPO / "bindings/android"), str(WAREHOUSE_C_ABI)]
 
-WAREHOUSE_C_ABI = REPO / "examples/warehouse-governed/cabi"
-sys.path.insert(0, str(WAREHOUSE_C_ABI))
+from apk_conformance import AndroidAPK, app_fixture_path, assemble_apk, decode_receipt, run_build
+from conformance import AndroidEmulator, android_toolchain, oracle
+from package_aar import verify_elf
 from warehouse_conformance import mobile_cases, stage_mobile_fixtures, verify_mobile_store
 
-SOURCES = Path(__file__).resolve().parent / "governed"
+SOURCES = PACKAGE / "governed"
 RUNNER = "dev.gosplash.governed.Probe"
 RUNTIME = "libsplash_warehouse.so"
 JNI = "libsplash_warehouse_probe.so"

@@ -76,7 +76,84 @@ Inspect the result even when the call returns an error. A known commit preserves
 
 The Warehouse C ABI v1 header and adapter belong to this example. Source builds use `./examples/warehouse-governed/cabi` with the `splash_warehouse_c_abi` tag. That command exports the Warehouse v1 symbols. The ordinary closed command remains `./cmd/splash-cabi` with the `splash_c_abi` tag.
 
-See the source conformance commands for [C and Swift](../../bindings/swift/README.md#governed-warehouse-on-macos-arm64), [iOS Simulator](../../bindings/swift/README.md#governed-warehouse-on-ios-simulator), [Kotlin/JVM](../../bindings/README.md#governed-warehouse-on-kotlinjvm), and [Android](../../bindings/README.md#governed-warehouse-on-android-arm64). The [pinned packaging instructions](../README.md#warehouse-package-experiment) retain the earlier Go import and combined native build for reproducing those archives.
+The [pinned packaging instructions](../README.md#warehouse-package-experiment) retain the earlier Go import and combined native build for archive reproduction.
+
+### Governed Warehouse on macOS arm64
+
+The opt-in [Warehouse C interface](cabi/splash_warehouse.h) runs one synchronous profile-3 commit with a trusted store callback. It accepts the [supervisor's exact protected promotion input](../warehouse-durable-reservation/README.md#stage-and-run-a-hosted-typed-promotion), an independent raw receipt digest, and separate order, grant, and issuance values. The store validates the issued request against its own state and records the decision and stock update together.
+
+Build the example's static archive and import its header through a Clang module.
+
+```sh
+build_dir=$(mktemp -d)
+CGO_ENABLED=1 go build -trimpath -tags=splash_warehouse_c_abi \
+  -buildmode=c-archive -o "$build_dir/libsplash.a" ./examples/warehouse-governed/cabi
+cp examples/warehouse-governed/cabi/splash_warehouse.h "$build_dir/"
+printf '%s\n' 'module SplashWarehouseABI { header "splash_warehouse.h" export * }' \
+  > "$build_dir/module.modulemap"
+```
+
+Import `SplashWarehouseABI` from Swift and supply a C-compatible synchronous callback. The [Swift conformance host](receivers/swift/testdata/WarehouseGoverned.swift) calls the reference SQLite adapter and passes its checked reply back to the committer. The callback's request and reply storage are borrowed for the call. The C function stores disposition and receipt in the caller-owned result even when it reports a VM fault. Reconcile an unknown outcome through the independently controlled store. The synchronous callback owns its own timeout policy.
+
+Run the C and Swift conformance with the local Go toolchain, Python, Xcode and the Swift compiler.
+
+```sh
+python3 -B examples/warehouse-governed/cabi/warehouse_conformance.py
+```
+
+The direct C client checks admission, handoff, limits, and malformed results with a simulated store. The Swift client uses actual SQLite in separate processes to verify one durable commit under competing invocations, replay denial after restart, a rejected order, a lost reply, and a VM output fault after commit. The fixture uses profile-3 bytecode and real locally protected build evidence with simulated GitHub metadata. See the [desktop Kotlin/JVM replay](#governed-warehouse-on-kotlinjvm) for the same governed ABI. Android and iOS Simulator source replays also exercise the reference adapter. Physical and independently administered hosted replay have separate evidence.
+
+### Governed Warehouse on iOS Simulator
+
+Use a macOS arm64 host with Xcode, Go, Python and an already booted arm64 iOS simulator. Select its UUID with `xcrun simctl list devices booted`.
+
+```sh
+python3 -B examples/warehouse-governed/receivers/swift/ios_governed_conformance.py --device "$simulator_uuid"
+```
+
+The Swift 6 probe links the Warehouse C ABI and SQLite into the iOS app. The host stages the exact profile-3 envelope, separate receipt pin, grant, issuance and independently provisioned databases in the private app container after installation. Every launch gets a fresh run ID. The host grades the report and durable state separately, including a successful commit, replay denial after restart, a wrong pin before dispatch, insufficient stock, a lost reply after commit and receipt retention after an output fault.
+
+This probe uses the reference SQLite schema and simulated GitHub promotion metadata. Its in-process adapter is a conformance fixture. The script removes its temporary app after grading.
+
+### Governed Warehouse on Kotlin/JVM
+
+The opt-in `dev.gosplash.warehouse.WarehouseVM` binding uses the [governed Warehouse C ABI v1](cabi/splash_warehouse.h) through JDK 25's Foreign Function and Memory API. Build the example's shared library and compile the two Kotlin binding files with Eclipse Temurin 25.0.5.1+2 and Kotlin/JVM 2.4.21.
+
+```sh
+build_dir=$(mktemp -d)
+suffix=dylib # Use so on Linux
+CGO_ENABLED=1 go build -trimpath -tags=splash_warehouse_c_abi \
+  -buildmode=c-shared -o "$build_dir/libsplash_warehouse.$suffix" ./examples/warehouse-governed/cabi
+JAVA_HOME="$java_home" "$kotlinc" -jdk-home "$java_home" -jvm-target 25 \
+  examples/warehouse-governed/receivers/kotlin/SplashWarehouse.kt examples/warehouse-governed/receivers/kotlin/WarehouseNativeCalls.kt \
+  -d "$build_dir/SplashWarehouse.jar"
+```
+
+Open the trusted library with `WarehouseVM.open(path)` on an ARM64 host. The native library stays loaded for the JVM process lifetime. The call to `commit` uses the [supervisor's protected envelope](../warehouse-durable-reservation/README.md#stage-and-run-a-hosted-typed-promotion), its separate raw-receipt SHA-256 in lowercase hex, and independently provided order, grant, and issuance. Supply a synchronous `WarehouseStore` that verifies the issued request, owns the transaction, and reports the durable outcome with the binding digest. Request and result values are detached from native storage. An exception in the callback returns a failure to the runtime. Inspect the durable outcome even on a VM fault, and reconcile unknown results in the store using the original issuer and issuance ID.
+
+Use `--enable-native-access=ALL-UNNAMED --illegal-native-access=deny` for classpath consumers. Run the conformance on macOS or Linux arm64.
+
+```sh
+python3 -B examples/warehouse-governed/receivers/kotlin/governed_conformance.py \
+  --java-home "$java_home" --kotlinc "$kotlinc"
+```
+
+The conformance checks sizes, alignments, and field offsets against the C header. It exercises version rejection, pre-dispatch denial, overlapping JVM callbacks, and real SQLite commits across separate processes. A controlled Kotlin exception discards a reply after commit and exercises reconciliation. The host also verifies a business rejection and a VM fault with a known receipt. The promotion fixture uses real local build evidence with simulated GitHub metadata. Governed simulator and emulator probes also use the reference adapter. [JDK 25 Foreign Function and Memory API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/package-summary.html)
+
+### Governed Warehouse on Android arm64
+
+Run the instrumentation probe with the same NDK, SDK and JDK as the [closed APK probe](../../bindings/README.md#run-the-android-arm64-apk-probe). Supply one or more already booted ARM64 emulator serials.
+
+```sh
+python3 -B examples/warehouse-governed/receivers/android/governed_conformance.py \
+  --adb "$ADB" --ndk-bin "$NDK_BIN" --android-jar "$ANDROID_JAR" \
+  --build-tools "$BUILD_TOOLS" --java-home "$java_home" \
+  --serial "$api24_serial" --serial "$api36_serial"
+```
+
+The signed debug APK calls the Warehouse C ABI through JNI and uses Android's SQLite API inside the app. The host stages a separately pinned profile-3 envelope, invocation inputs and seeded ledgers in private app storage after installation. Each launch returns a nonce-bound disposition. The host checks the returned disposition and the retrieved SQLite state for wrong-pin denial, commit, restart replay denial, insufficient stock, lost-reply reconciliation and receipt retention after a VM fault. Both targets in one run use the same captured fixture and signed APK.
+
+The fixture uses simulated GitHub promotion metadata. The harness removes its temporary package after grading.
 
 ## Source and trust boundaries
 

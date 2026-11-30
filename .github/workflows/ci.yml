@@ -35,6 +35,10 @@ jobs:
         run: python3 -B -m unittest discover -s bindings/swift -p 'test_ios*probe.py'
       - name: Test Android probe host handling
         run: python3 -B -m unittest discover -s bindings/android -p 'test_*conformance.py'
+      - name: Test Warehouse mobile example probes
+        run: |
+          python3 -B -m unittest discover -s examples/warehouse-governed/receivers/swift -p 'test_*.py'
+          python3 -B -m unittest discover -s examples/warehouse-governed/receivers/android -p 'test_*.py'
       - name: Test Warehouse Governed without a Go toolchain on PATH
         shell: bash
         run: |

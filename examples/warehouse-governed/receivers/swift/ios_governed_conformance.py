@@ -15,12 +15,14 @@ from tempfile import TemporaryDirectory
 import time
 import uuid
 
-from ios_simulator_conformance import (
-    PACKAGE, REPO, booted_ios, build_runtime_archive, host_command, interrupt, read_bounded, write_probe_info,
-)
+PACKAGE = Path(__file__).resolve().parent
+REPO = PACKAGE.parents[3]
+WAREHOUSE_C_ABI = PACKAGE.parents[1] / "cabi"
+sys.path[:0] = [str(REPO / "bindings/swift"), str(WAREHOUSE_C_ABI)]
 
-WAREHOUSE_C_ABI = REPO / "examples/warehouse-governed/cabi"
-sys.path.insert(0, str(WAREHOUSE_C_ABI))
+from ios_simulator_conformance import (
+    booted_ios, build_runtime_archive, host_command, interrupt, read_bounded, write_probe_info,
+)
 from warehouse_conformance import mobile_cases, stage_mobile_fixtures as stage_fixtures, verify_mobile_store
 
 BUNDLE_PREFIX = "dev.gosplash.local.warehouseconformance."

@@ -1,8 +1,7 @@
 import json
 import unittest
 
-from apk_conformance import app_fixture_path
-from governed_conformance import verify_launch
+from governed_conformance import app_fixture_path, verify_launch
 
 
 class GovernedAndroidProbeTests(unittest.TestCase):
