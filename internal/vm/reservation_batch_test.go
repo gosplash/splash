@@ -3,10 +3,32 @@ package vm
 import (
 	"maps"
 	"math"
+	"slices"
 	"testing"
 
 	"gosplash.dev/splash/internal/ir"
 )
+
+func TestReservationBatchTrustedConstructorsRejectInvalidInputs(t *testing.T) {
+	for _, lines := range [][]ReservationRequest{
+		nil, {{SKU: 0, Quantity: 1}}, {{SKU: 31, Quantity: 0}},
+		slices.Repeat([]ReservationRequest{{SKU: 31, Quantity: 1}}, MaxReservationBatchLines+1),
+	} {
+		if request, err := NewReservationBatchRequest(lines); err == nil || request != (ReservationBatchRequest{}) {
+			t.Fatalf("invalid request with %d lines produced %+v, %v", len(lines), request, err)
+		}
+	}
+	for _, skus := range [][]int64{nil, {0}, {-1}, {31, 37, 31}} {
+		if scope, err := NewReservationBatchScope(skus); err == nil || len(scope.skus) != 0 {
+			t.Fatalf("invalid scope %v produced %+v, %v", skus, scope, err)
+		}
+	}
+	for _, quantities := range []map[int64]int64{{0: 5}, {31: -1}} {
+		if stock, err := NewReservationBatchStock(quantities); stock != nil || err == nil {
+			t.Fatalf("invalid opening stock %v produced %v, %v", quantities, stock, err)
+		}
+	}
+}
 
 func TestReservationBatchReceiptExhaustionKeepsPriorStockAndReceipt(t *testing.T) {
 	stock, err := NewReservationBatchStock(map[int64]int64{17: 10, 23: 10})
@@ -45,9 +67,11 @@ func TestReservationBatchRuntimeChecksListOwnershipAndShape(t *testing.T) {
 		value Value
 	}{
 		{"missing handle", Value{Kind: listKind}},
+		{"optional list metadata", Value{Kind: listKind, optionalKind: ir.CompositeKind(0), aggregate: skus.aggregate}},
 		{"foreign handle", Value{Kind: listKind, aggregate: &aggregateValue{kind: listKind, owner: other, values: []Value{{Kind: ir.Int, Int: 1}}}}},
 		{"mismatched handle", Value{Kind: listKind, aggregate: &aggregateValue{kind: ir.ListKind(ir.Bool), owner: runtime, values: []Value{{Kind: ir.Int, Int: 1}}}}},
 		{"mismatched element", Value{Kind: listKind, aggregate: &aggregateValue{kind: listKind, owner: runtime, values: []Value{{Kind: ir.Bool, Int: 1}}}}},
+		{"element metadata", Value{Kind: listKind, aggregate: &aggregateValue{kind: listKind, owner: runtime, values: []Value{{Kind: ir.Int, Int: 1, optionalKind: ir.IntOptional}}}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if _, ok := runtime.reservationBatchRequest(skus, test.value); ok {

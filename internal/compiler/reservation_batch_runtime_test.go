@@ -111,6 +111,7 @@ func TestInventoryBatchBusinessRejectionPreservesPriorTransaction(t *testing.T) 
 		{"last line shortage", "[17, 23], [3, 9]", []vm.ReservationRequest{{SKU: 17, Quantity: 3}, {SKU: 23, Quantity: 9}}, vm.ReservationInsufficientStock},
 		{"aggregate shortage", "[17, 17], [6, 6]", []vm.ReservationRequest{{SKU: 17, Quantity: 6}, {SKU: 17, Quantity: 6}}, vm.ReservationInsufficientStock},
 		{"aggregate overflow", "[23, 17, 17], [2, 9223372036854775807, 1]", []vm.ReservationRequest{{SKU: 23, Quantity: 2}, {SKU: 17, Quantity: math.MaxInt64}, {SKU: 17, Quantity: 1}}, vm.ReservationQuantityOverflow},
+		{"receipt exhaustion", "[17, 23], [3, 4]", standardBatchLines(), vm.ReservationReceiptExhausted},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			source := strings.Replace(reservationBatchSource, "[17, 23], [3, 4]", test.operands, 1)
@@ -120,6 +121,12 @@ func TestInventoryBatchBusinessRejectionPreservesPriorTransaction(t *testing.T) 
 			prior, err := fixture.stock.Reserve(initial)
 			if err != nil || prior.Outcome != vm.ReservationCommitted || prior.Receipt.ID != 1 || prior.Receipt.Request != initial {
 				t.Fatalf("prior commit = %+v, %v", prior, err)
+			}
+			if test.rejection == vm.ReservationReceiptExhausted {
+				access.Reserve = func(vm.ReservationBatchRequest) (vm.ReservationBatchResult, error) {
+					fixture.calls.Add(1)
+					return vm.ReservationBatchResult{Outcome: vm.ReservationReceiptExhausted}, nil
+				}
 			}
 			var output bytes.Buffer
 			host := vm.HostAccess{ReservationBatch: access}
@@ -142,7 +149,7 @@ func TestInventoryBatchDenialChecksEveryLineAndExactApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"uncovered second SKU", "different approval scope", "changed order", "changed quantity",
-		"missing approval", "expired approval", "different version", "different principal", "different invocation"} {
+		"missing approval", "zero approval", "missing clock", "zero clock", "expired approval", "different version", "different principal", "different invocation"} {
 		t.Run(name, func(t *testing.T) {
 			stock := map[int64]int64{17: 10, 23: 9}
 			fixture, access, auth := newBatchFixture(t, stock, standardBatchLines())
@@ -160,6 +167,12 @@ func TestInventoryBatchDenialChecksEveryLineAndExactApproval(t *testing.T) {
 				deniedProgram = changedQuantity
 			case "missing approval":
 				deniedAccess.Approval = nil
+			case "zero approval":
+				deniedAccess.Approval = &vm.ReservationBatchApproval{}
+			case "missing clock":
+				deniedAccess.Clock = nil
+			case "zero clock":
+				deniedAccess.Clock = func() time.Time { return time.Time{} }
 			case "expired approval":
 				deniedAccess.Clock = func() time.Time { return auth.ExpiresAt }
 			case "different version":
@@ -181,6 +194,22 @@ func TestInventoryBatchDenialChecksEveryLineAndExactApproval(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInventoryBatchMissingAdapterLeavesApprovalUsable(t *testing.T) {
+	program := verifiedReservation(t, reservationBatchSource)
+	opening := map[int64]int64{17: 10, 23: 9}
+	fixture, access, auth := newBatchFixture(t, opening, standardBatchLines())
+	missing := access
+	missing.Reserve = nil
+	err := program.RunVMWithHost(io.Discard, batchLimits, vm.HostAccess{ReservationBatch: missing})
+	requireReservationError(t, err, vm.HostUnavailable, false)
+	requireBatchState(t, fixture, opening, vm.ReservationBatchReceipt{}, 0)
+	requireReservationAudit(t, fixture.events, batchAudit(vm.ReservationUnavailable))
+	if err := program.RunVMWithHost(io.Discard, batchLimits, vm.HostAccess{ReservationBatch: access}); err != nil {
+		t.Fatalf("missing adapter consumed approval: %v", err)
+	}
+	requireBatchState(t, fixture, map[int64]int64{17: 7, 23: 5}, vm.ReservationBatchReceipt{ID: 1, Request: auth.Request}, 1)
 }
 
 func TestInventoryBatchDispatchChecksLineBounds(t *testing.T) {

@@ -51,10 +51,26 @@ fn main() needs DB.read, DB.write {
 		t.Fatalf("imports = %v, lowered = %v", program.HostImports, code.HostImports)
 	}
 	batchIndex := slices.Index(program.HostImports, batchImport)
-	program.HostImports[batchIndex].Params[1] = ir.ListKind(ir.Bool)
-	code.HostImports[batchIndex].Params[1] = ir.ListKind(ir.Bool)
-	if ir.Validate(program) == nil || bytecode.Validate(code) == nil {
-		t.Fatal("accepted a batch host import with a noncanonical parameter type")
+	for _, edit := range []func(*ir.HostImport){
+		func(imp *ir.HostImport) { imp.Params[1] = ir.ListKind(ir.Bool) },
+		func(imp *ir.HostImport) { imp.Contract.Version++ },
+		func(imp *ir.HostImport) { imp.Capability = "DB.read" },
+	} {
+		changed := batchImport
+		edit(&changed)
+		program.HostImports[batchIndex], code.HostImports[batchIndex] = changed, changed
+		if ir.Validate(program) == nil || bytecode.Validate(code) == nil {
+			t.Fatalf("accepted noncanonical batch host import %+v", changed)
+		}
+	}
+	program.HostImports[batchIndex], code.HostImports[batchIndex] = batchImport, batchImport
+	program.HostImports[2], code.HostImports[2] = program.HostImports[1], code.HostImports[1]
+	const duplicate = "duplicate host import"
+	if err := ir.Validate(program); err == nil || !strings.Contains(err.Error(), duplicate) {
+		t.Fatalf("IR duplicate import validation = %v", err)
+	}
+	if err := bytecode.Validate(code); err == nil || !strings.Contains(err.Error(), duplicate) {
+		t.Fatalf("bytecode duplicate import validation = %v", err)
 	}
 	batchOnly := verifiedReservation(t, reservationBatchSource)
 	for _, emit := range []func() (string, error){batchOnly.EmitGo, batchOnly.EmitExecutableGo} {
@@ -82,6 +98,42 @@ func TestInventoryBatchRequiresCheckedWriteEffect(t *testing.T) {
 	}
 }
 
+func TestInventoryBatchRejectsWrongOperandInEachRepresentation(t *testing.T) {
+	source := `module warehouse
+use std/inventory as stock
+fn main() needs DB.write {
+    let flags = [true]
+    println(stock.reserve_batch([17], [3]) ?? -1)
+}
+`
+	verified := verifiedReservation(t, source)
+	program, err := verified.LowerVM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := bytecode.Lower(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := program.Functions[program.Entry].Blocks[0].Ops
+	host := slices.IndexFunc(ops, func(op ir.Instruction) bool { return op.Op == ir.HostCall })
+	flags := slices.IndexFunc(ops, func(op ir.Instruction) bool { return op.Op == ir.MakeList && op.Type == ir.ListKind(ir.Bool) })
+	fn := &code.Functions[code.Entry]
+	pc := slices.IndexFunc(fn.Code, func(op bytecode.Instruction) bool { return op.Op == bytecode.HostCall })
+	slot := slices.Index(fn.Locals, ir.ListKind(ir.Bool))
+	if flags < 0 || host <= flags || pc < 1 || slot < 0 || fn.Code[pc-1].Op != bytecode.Load {
+		t.Fatal("fixture did not retain the prior Boolean list and batch call")
+	}
+	ops[host].Args[1] = ops[flags].Dest
+	fn.Code[pc-1].Index = slot
+	if err := ir.Validate(program); err == nil {
+		t.Fatal("IR accepted a Boolean list as the batch quantity operand")
+	}
+	if err := bytecode.Validate(code); err == nil {
+		t.Fatal("bytecode accepted a Boolean list as the batch quantity operand")
+	}
+}
+
 func TestInventoryBatchRejectsMalformedSourceOperands(t *testing.T) {
 	for _, test := range []struct{ call, detail string }{
 		{"stock.reserve_batch([17])", "requires two List<Int> arguments"},
@@ -104,4 +156,20 @@ func TestInventoryBatchRejectsMalformedSourceOperands(t *testing.T) {
 func TestInventoryBatchOrdinaryVMRunHasNoGrant(t *testing.T) {
 	verified := verifiedReservation(t, reservationBatchSource)
 	requireReservationError(t, verified.RunVM(io.Discard, reservationLimits), vm.HostOperationDenied, false)
+}
+
+func TestInventoryBatchVMRejectsHeterogeneousListPassedThroughLocal(t *testing.T) {
+	source := `module warehouse
+use std/inventory as stock
+fn main() needs DB.write {
+    let skus = [17, true]
+    println(stock.reserve_batch(skus, [3, 4]) ?? -1)
+}
+`
+	verified := verifiedReservation(t, source)
+	var admission *compiler.VMAdmissionError
+	err := verified.RunVM(io.Discard, reservationLimits)
+	if !errors.As(err, &admission) || !strings.Contains(err.Error(), "VM list construction requires the declared element type") {
+		t.Fatalf("VM heterogeneous operand admission = %v", err)
+	}
 }
