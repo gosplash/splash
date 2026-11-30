@@ -15,6 +15,7 @@ import (
 	"gosplash.dev/splash/internal/hostops"
 	"gosplash.dev/splash/internal/ir"
 	"gosplash.dev/splash/internal/vm"
+	"gosplash.dev/splash/internal/warehouse"
 )
 
 const (
@@ -25,7 +26,7 @@ const (
 )
 
 var (
-	readDeclaration = ir.ToolDeclaration{Path: "read.splash", Module: "governed_read", Name: "stock"}
+	readDeclaration = warehouse.StockDeclaration()
 	batchOperation  = hostops.Contract{Name: "inventory.reserve_batch", Version: 1}
 	limits          = vm.Limits{Instructions: 4096, Frames: 12}
 )
@@ -64,12 +65,14 @@ func captureWrite(dir, entry string) (*writeProgram, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s bytecode: %w", entry, err)
 	}
-	return newWriteProgram(executable, entry)
+	return newWriteProgram(entry, func(output io.Writer, limits vm.Limits) (*vm.Runtime, error) {
+		return vm.New(executable, output, limits)
+	})
 }
 
-func newWriteProgram(executable bytecode.Program, entry string) (*writeProgram, error) {
+func newWriteProgram(entry string, instantiate func(io.Writer, vm.Limits) (*vm.Runtime, error)) (*writeProgram, error) {
 	target := new(writeProgram)
-	runtime, err := vm.New(executable, &target.output, limits)
+	runtime, err := instantiate(&target.output, limits)
 	if err != nil {
 		return nil, fmt.Errorf("%s runtime: %w", entry, err)
 	}

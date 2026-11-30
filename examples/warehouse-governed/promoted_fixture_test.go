@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"gosplash.dev/splash/internal/compiler"
+	"gosplash.dev/splash/internal/warehouse"
 )
 
 func TestPromotedFixtureCLI(t *testing.T) {
@@ -27,21 +29,7 @@ func TestPromotedFixtureCLI(t *testing.T) {
 	if err := grade(".", &expected); err != nil {
 		t.Fatal(err)
 	}
-	artifacts := make(map[string][]byte, 3)
-	for _, role := range []string{"read", "commit", "shortage"} {
-		verified, err := capture(".", role+".splash")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if role == "read" {
-			artifacts[role], err = verified.EmitGovernedVMTool(compiler.AuthorityFunctionID(readDeclaration))
-		} else {
-			artifacts[role], err = verified.EmitGovernedVM()
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
+	artifacts := compilePromotedArtifacts(t)
 	undecodableRead := []byte("invalid portable Warehouse test frame")
 	for _, test := range []struct {
 		name         string
@@ -134,11 +122,57 @@ func TestPromotedFixtureCLI(t *testing.T) {
 	}
 }
 
+func TestPromotedFixtureOwnsPreparedPrograms(t *testing.T) {
+	var source bytes.Buffer
+	if err := grade(".", &source); err != nil {
+		t.Fatal(err)
+	}
+	files, pin := promotedTestEnvelope(t, compilePromotedArtifacts(t), source.Bytes(), nil)
+	envelope, err := json.Marshal(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	promoted, err := warehouse.LoadPromotedFixture(bytes.NewReader(envelope), pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(envelope)
+	if got, want := promoted.TranscriptDigest(), fmt.Sprintf("sha256:%x", sha256.Sum256(source.Bytes())); got != want {
+		t.Fatalf("transcript digest = %q, want %q", got, want)
+	}
+	for range 2 {
+		var output bytes.Buffer
+		if err := gradeArtifactPrograms(promoted.Programs(), &output); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(output.Bytes(), source.Bytes()) {
+			t.Fatalf("prepared fixture output = %q, want %q", &output, &source)
+		}
+	}
+}
+
+func compilePromotedArtifacts(t *testing.T) map[string][]byte {
+	t.Helper()
+	artifacts := make(map[string][]byte, 3)
+	for _, role := range []string{"read", "commit", "shortage"} {
+		verified, err := capture(".", role+".splash")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if role == "read" {
+			artifacts[role], err = verified.EmitGovernedVMTool(compiler.AuthorityFunctionID(readDeclaration))
+		} else {
+			artifacts[role], err = verified.EmitGovernedVM()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return artifacts
+}
+
 func TestPromotionReceiptProjection(t *testing.T) {
-	artifacts := fixtureArtifacts{Read: []byte("read"), Commit: []byte("commit"), Shortage: []byte("shortage")}
-	data, _ := promotedTestEnvelope(t, map[string][]byte{
-		"read": artifacts.Read, "commit": artifacts.Commit, "shortage": artifacts.Shortage,
-	}, []byte("fixture transcript"), nil)
+	data, _ := promotedTestEnvelope(t, compilePromotedArtifacts(t), []byte("fixture transcript"), nil)
 	for _, test := range []struct {
 		name, old, new, want string
 		local                bool
@@ -169,13 +203,20 @@ func TestPromotionReceiptProjection(t *testing.T) {
 				}
 				hosted = updated
 			}
-			_, err := admitPromotedArtifacts(hosted, local, artifacts)
+			files := maps.Clone(data)
+			files["hostedReceipt"], files["localReceipt"] = hosted, local
+			envelope, err := json.Marshal(files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pin := fmt.Sprintf("%x", sha256.Sum256(hosted))
+			fixture, err := warehouse.LoadPromotedFixture(bytes.NewReader(envelope), pin)
 			if test.want == "" {
-				if err != nil {
-					t.Fatal(err)
+				if fixture == nil || err != nil {
+					t.Fatalf("fixture = %v, admission error = %v", fixture, err)
 				}
-			} else if err == nil || err.Error() != test.want {
-				t.Fatalf("admission error = %v, want %q", err, test.want)
+			} else if fixture != nil || err == nil || err.Error() != test.want {
+				t.Fatalf("fixture = %v, admission error = %v, want %q", fixture, err, test.want)
 			}
 		})
 	}
