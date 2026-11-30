@@ -1,7 +1,6 @@
 """Grade governed Warehouse in an already booted iOS arm64 simulator."""
 
 import argparse
-from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -21,11 +20,10 @@ from ios_simulator_conformance import (
 )
 
 sys.path.insert(0, str(REPO / "cmd/splash-cabi"))
-from warehouse_conformance import CLOSING, OPENING, ORDER, issued_order, report, reservation_store, stage_promotion, verify_store
+from warehouse_conformance import mobile_cases, stage_mobile_fixtures as stage_fixtures, verify_mobile_store
 
 BUNDLE_PREFIX = "dev.gosplash.local.warehouseconformance."
 REPORT_LIMIT = 8192
-SHORTAGE = {1412: 3, 2307: 9}
 
 
 def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
@@ -53,32 +51,6 @@ def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
     write_probe_info(app, bundle, sdk_name, executable.name, "Splash Warehouse Probe")
 
 
-def stage_fixtures(stage, fixtures):
-    # Use the same captured profile-3 artifact and separate pin in every launch.
-    envelope, pins = stage_promotion(stage)
-    issued = issued_order(pins)
-    auth = issued["authorization"]
-    invocation = {
-        "receiptPin": pins["receiptSha256"],
-        "order": ORDER,
-        "grant": {"role": "commit", "principal": auth["principal"], "invocation": auth["invocation"],
-                  "scope": list(reversed(auth["scope"]))},
-        "issued": issued,
-        "expectedDigest": reservation_store.binding_digest(issued),
-    }
-    for name, stock in (("normal", OPENING), ("shortage", SHORTAGE), ("lost", OPENING), ("post-fault", OPENING)):
-        case = fixtures / name
-        case.mkdir(parents=True)
-        shutil.copyfile(envelope, case / "envelope.json")
-        (case / "invocation.json").write_text(json.dumps(invocation), encoding="utf-8")
-        database = case / "stock.sqlite"
-        reservation_store.create(database, stock)
-        reservation_store.register_issuer(database, issued["issuer"])
-        reservation_store.issue(database, issued)
-    print(f"Profile-3 bytecode {pins['artifactSha256']} · admission receipt {pins['receiptSha256']}")
-    return issued
-
-
 def verify_launch(raw, run_id, fixture, mode, expected, *, sdk_name="iphonesimulator"):
     captured = json.loads(raw)
     identity = {"runId": run_id, "fixture": fixture, "mode": mode, "sdk": sdk_name}
@@ -93,23 +65,12 @@ def verify_launch(raw, run_id, fixture, mode, expected, *, sdk_name="iphonesimul
     return captured["result"]
 
 
-def ledger_snapshot(path):
-    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as database:
-        return tuple(database.iterdump())
-
-
 def simulator_probe(device, stage, app, bundle, fixtures, issued):
     env = {key: value for key, value in os.environ.items() if not key.startswith("SIMCTL_CHILD_")}
 
     def simctl(*args):
         return host_command(["xcrun", "simctl", *args], stage, env=env)
 
-    bad_pin = {**report(2, 0, 0), "callbackCount": 0}
-    committed = report(0, 1, 1, receipt=1)
-    denied = report(4, 0, 0, code="SPLASH_VM_HOST_OPERATION_DENIED")
-    shortage = report(0, 2, 1, rejection=1)
-    lost = report(4, 3, 2, code="SPLASH_VM_HOST_UNAVAILABLE")
-    post_fault = report(4, 1, 1, receipt=1, code="SPLASH_VM_OUTPUT_LIMIT")
     try:
         simctl("install", device, app)
         directory = Path(simctl("get_app_container", device, bundle, "data").decode().strip()) / "Documents"
@@ -117,14 +78,7 @@ def simulator_probe(device, stage, app, bundle, fixtures, issued):
         staged = directory / "warehouse"
         shutil.copytree(fixtures, staged)
         pids = set()
-        for name, fixture, mode, expected, stock, outcome in (
-            ("wrong-pin", "normal", "wrong-pin", bad_pin, OPENING, None),
-            ("committed", "normal", "commit", committed, CLOSING, "committed"),
-            ("restart", "normal", "commit", denied, CLOSING, "committed"),
-            ("shortage", "shortage", "commit", shortage, SHORTAGE, "insufficient_stock"),
-            ("lost", "lost", "lost", lost, CLOSING, "committed"),
-            ("post-fault", "post-fault", "post-fault", post_fault, CLOSING, "committed"),
-        ):
+        for name, fixture, mode, expected, stock, outcome in mobile_cases():
             run_id = str(uuid.uuid4())
             launch = simctl("launch", "--terminate-running-process", device, bundle, run_id, fixture, mode).decode().strip()
             matched = re.fullmatch(re.escape(bundle) + r": ([1-9][0-9]*)", launch)
@@ -139,12 +93,7 @@ def simulator_probe(device, stage, app, bundle, fixtures, issued):
                 time.sleep(0.1)
             verify_launch(read_bounded(result_file, REPORT_LIMIT), run_id, fixture, mode, expected)
             database = staged / fixture / "stock.sqlite"
-            if outcome is None:
-                original = fixtures / fixture / database.name
-                if database.read_bytes() != original.read_bytes() or ledger_snapshot(database) != ledger_snapshot(original):
-                    raise ValueError("rejection before dispatch changed SQLite state")
-            else:
-                verify_store(database, issued, stock, outcome)
+            verify_mobile_store(database, fixtures / fixture / database.name, issued, stock, outcome)
             print(f"iOS simulator {name} matched the disposition and SQLite oracle (pid {matched[1]})", flush=True)
     finally:
         # A timed-out install can still have reached the simulator.

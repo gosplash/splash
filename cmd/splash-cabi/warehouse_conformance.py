@@ -152,6 +152,65 @@ def report(status, state, consumption, *, receipt=0, rejection=0, code=""):
             "receipt": receipt, "callbackCount": 1, "code": code, "lines": lines}
 
 
+SHORTAGE = {1412: 3, 2307: 9}
+
+
+def stage_mobile_fixtures(stage, fixtures):
+    # Use the same captured profile-3 artifact and separate pin in every launch.
+    envelope, pins = stage_promotion(stage)
+    issued = issued_order(pins)
+    auth = issued["authorization"]
+    invocation = {
+        "receiptPin": pins["receiptSha256"],
+        "order": ORDER,
+        "grant": {"role": "commit", "principal": auth["principal"], "invocation": auth["invocation"],
+                  "scope": list(reversed(auth["scope"]))},
+        "issued": issued,
+        "expectedDigest": reservation_store.binding_digest(issued),
+    }
+    for name, stock in (("normal", OPENING), ("shortage", SHORTAGE), ("lost", OPENING), ("post-fault", OPENING)):
+        case = fixtures / name
+        case.mkdir(parents=True)
+        shutil.copyfile(envelope, case / "envelope.json")
+        (case / "invocation.json").write_text(json.dumps(invocation), encoding="utf-8")
+        database = case / "stock.sqlite"
+        reservation_store.create(database, stock)
+        reservation_store.register_issuer(database, issued["issuer"])
+        reservation_store.issue(database, issued)
+    print(f"Profile-3 bytecode {pins['artifactSha256']} · admission receipt {pins['receiptSha256']}")
+    return issued
+
+
+def ledger_snapshot(path):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as database:
+        return tuple(database.iterdump())
+
+
+def mobile_cases():
+    bad_pin = {**report(2, 0, 0), "callbackCount": 0}
+    committed = report(0, 1, 1, receipt=1)
+    denied = report(4, 0, 0, code="SPLASH_VM_HOST_OPERATION_DENIED")
+    shortage = report(0, 2, 1, rejection=1)
+    lost = report(4, 3, 2, code="SPLASH_VM_HOST_UNAVAILABLE")
+    post_fault = report(4, 1, 1, receipt=1, code="SPLASH_VM_OUTPUT_LIMIT")
+    return (
+        ("wrong-pin", "normal", "wrong-pin", bad_pin, OPENING, None),
+        ("committed", "normal", "commit", committed, CLOSING, "committed"),
+        ("restart", "normal", "commit", denied, CLOSING, "committed"),
+        ("shortage", "shortage", "commit", shortage, SHORTAGE, "insufficient_stock"),
+        ("lost", "lost", "lost", lost, CLOSING, "committed"),
+        ("post-fault", "post-fault", "post-fault", post_fault, CLOSING, "committed"),
+    )
+
+
+def verify_mobile_store(database, original, issued, stock, outcome):
+    if outcome is None:
+        if database.read_bytes() != original.read_bytes() or ledger_snapshot(database) != ledger_snapshot(original):
+            raise ValueError("rejection before dispatch changed SQLite state")
+    else:
+        verify_store(database, issued, stock, outcome)
+
+
 def verify_durable_host(root, runtime, client, envelope, issued, digest, *, label, adapter, race_adapter):
     target = issued["target"]
     args = [client, envelope, target["receiptSha256"], target["artifactSha256"], digest,

@@ -65,6 +65,12 @@ def run_arguments(options):
     return [part for key, value in mapped.items() for part in ("-e", key, value)]
 
 
+def app_fixture_path(name):
+    if re.fullmatch(r"(?:[A-Za-z0-9_-]+/)?[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*", name) is None:
+        raise ValueError("expected a file relative to the Android probe's files directory")
+    return Path("files") / name
+
+
 class AndroidAPK:
     def __init__(self, device, package):
         self.device = device
@@ -103,13 +109,14 @@ class AndroidAPK:
         else:
             self.remove()
 
-    def stage_fixture(self, artifact, name):
+    def stage_fixture(self, artifact, name, *, limit=MAX_ARTIFACT):
         with artifact.open("rb") as source:
-            content = source.read(MAX_ARTIFACT + 1)
-        if not 0 < len(content) <= MAX_ARTIFACT:
+            content = source.read(limit + 1)
+        if not 0 < len(content) <= limit:
             raise ValueError("Android APK fixture is outside the C ABI artifact limit")
-        target = shlex.quote(f"files/{name}")
-        script = f"mkdir -p files && cat > {target} && cat {target}"
+        target = app_fixture_path(name)
+        directory, target = shlex.quote(str(target.parent)), shlex.quote(str(target))
+        script = f"mkdir -p {directory} && cat > {target} && cat {target}"
         command = [
             self.device.adb, "-s", self.device.serial, "shell", "-T",
             shlex.join(["run-as", self.package, "/system/bin/sh", "-c", script]),
@@ -134,12 +141,13 @@ class AndroidAPK:
         return self.instrument("run", *run_arguments(options))
 
 
-def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage, *, aar):
-    def build(command, label, env=None):
-        result = oracle.execute(command, stage, timeout=120, env=os.environ if env is None else env)
-        if result.returncode:
-            raise ValueError(f"{label} failed ({result.stdout[:2048]!r}, {result.stderr[:2048]!r})")
+def run_build(command, stage, label, *, env=None):
+    result = oracle.execute(command, stage, timeout=120, env=os.environ if env is None else env)
+    if result.returncode:
+        raise ValueError(f"{label} failed ({result.stdout[:2048]!r}, {result.stderr[:2048]!r})")
 
+
+def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage, *, aar):
     entries = read_aar(aar)
     (stage / LIBRARY).write_bytes(entries[RUNTIME])
     (stage / BRIDGE).write_bytes(entries[JNI])
@@ -149,17 +157,26 @@ def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage, *, a
     cc, native_env = android_toolchain(ndk_bin)
     lifecycle = stage / "lifecycle.o"
     native_flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC", "-pthread", "-I", C_ABI]
-    build(
+    run_build(
         [cc, *native_flags, "-Dmain=splash_probe_lifecycle_main", "-c", C_ABI / "testdata/lifecycle.c",
          "-o", lifecycle],
-        "Android APK lifecycle compilation", native_env,
+        stage, "Android APK lifecycle compilation", env=native_env,
     )
     probe = stage / "libsplash_probe.so"
-    build(
+    run_build(
         [cc, *native_flags, "-shared", "-Wl,-z,defs", "-Wl,-z,max-page-size=16384", APK_SOURCE / "probe.c", lifecycle,
          "-L", stage, "-lsplash_vm", "-o", probe],
-        "Android APK JNI link", native_env,
+        stage, "Android APK JNI link", env=native_env,
     )
+
+    return assemble_apk(stage, package, RUNNER, [APK_SOURCE / "Probe.java"],
+                        [stage / LIBRARY, stage / BRIDGE, probe], android_jar, build_tools, java_home,
+                        class_jars=[classes_jar])
+
+
+def assemble_apk(stage, package, runner, java_sources, libraries, android_jar, build_tools, java_home, *, class_jars=()):
+    def build(command, label, env=None):
+        run_build(command, stage, label, env=env)
 
     java_bin = java_home / "bin"
     sdk_env = {**os.environ, "JAVA_HOME": str(java_home)}
@@ -167,16 +184,16 @@ def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage, *, a
     dex = stage / "dex"
     classes.mkdir()
     dex.mkdir()
-    classpath = os.pathsep.join(map(str, (android_jar, classes_jar)))
-    build([java_bin / "javac", "--release", "8", "-proc:none", "-cp", classpath, "-d", classes, APK_SOURCE / "Probe.java"],
+    classpath = os.pathsep.join(map(str, (android_jar, *class_jars)))
+    build([java_bin / "javac", "--release", "8", "-proc:none", "-cp", classpath, "-d", classes, *java_sources],
           "Android APK Java compilation", sdk_env)
     build([build_tools / "d8", "--min-api", str(MIN_API), "--lib", android_jar, "--output", dex,
-           classes_jar, *sorted(classes.rglob("*.class"))], "Android APK DEX build", sdk_env)
+           *class_jars, *sorted(classes.rglob("*.class"))], "Android APK DEX build", sdk_env)
 
     manifest = stage / "AndroidManifest.xml"
     manifest.write_text(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">
     <application android:debuggable="true" android:extractNativeLibs="false" android:label="Splash Probe"/>
-    <instrumentation android:name="{RUNNER}" android:targetPackage="{package}"/>
+    <instrumentation android:name="{runner}" android:targetPackage="{package}"/>
 </manifest>
 """, encoding="utf-8")
     unsigned = stage / "unsigned.apk"
@@ -184,9 +201,8 @@ def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage, *, a
            "--min-sdk-version", str(MIN_API), "--target-sdk-version", "35"], "Android APK manifest link")
     with zipfile.ZipFile(unsigned, "a", compression=zipfile.ZIP_STORED) as archive:
         archive.write(dex / "classes.dex", "classes.dex")
-        archive.write(stage / LIBRARY, f"lib/arm64-v8a/{LIBRARY}")
-        archive.write(stage / BRIDGE, f"lib/arm64-v8a/{BRIDGE}")
-        archive.write(probe, "lib/arm64-v8a/libsplash_probe.so")
+        for library in libraries:
+            archive.write(library, f"lib/arm64-v8a/{library.name}")
 
     apk = stage / f"{package}.apk"
     align = build_tools / "zipalign"
