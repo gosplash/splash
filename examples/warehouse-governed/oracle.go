@@ -25,8 +25,9 @@ const (
 )
 
 var (
-	batchOperation = hostops.Contract{Name: "inventory.reserve_batch", Version: 1}
-	limits         = vm.Limits{Instructions: 4096, Frames: 12}
+	readDeclaration = ir.ToolDeclaration{Path: "read.splash", Module: "governed_read", Name: "stock"}
+	batchOperation  = hostops.Contract{Name: "inventory.reserve_batch", Version: 1}
+	limits          = vm.Limits{Instructions: 4096, Frames: 12}
 )
 
 func capture(dir, entry string) (*compiler.VerifiedProgram, error) {
@@ -63,11 +64,16 @@ func captureWrite(dir, entry string) (*writeProgram, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s bytecode: %w", entry, err)
 	}
+	return newWriteProgram(executable, entry)
+}
+
+func newWriteProgram(executable bytecode.Program, entry string) (*writeProgram, error) {
 	target := new(writeProgram)
-	target.runtime, err = vm.New(executable, &target.output, limits)
+	runtime, err := vm.New(executable, &target.output, limits)
 	if err != nil {
 		return nil, fmt.Errorf("%s runtime: %w", entry, err)
 	}
+	target.runtime = runtime
 	return target, nil
 }
 
@@ -216,10 +222,8 @@ func grade(dir string, output io.Writer) error {
 	}
 	read := new(readProgram)
 	tool, err := readVerified.BindVMTool(&read.output, limits, compiler.VMToolPermission{
-		Role: readRole,
-		Declaration: compiler.AuthorityFunctionID{
-			Path: "read.splash", Module: "governed_read", Name: "stock",
-		},
+		Role:        readRole,
+		Declaration: compiler.AuthorityFunctionID(readDeclaration),
 	})
 	if err != nil {
 		return fmt.Errorf("read.splash tool binding: %w", err)
