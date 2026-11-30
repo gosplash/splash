@@ -70,6 +70,7 @@ class TypedWarehouseShadowTest(unittest.TestCase):
             "path": "commit_order.splash", "module": "governed_order", "name": "commit_order",
         })
         self.assertEqual(capture["root"]["invocationKind"], "tool")
+        self.assertEqual(capture["root"]["invocationKindEvidence"], "declared_recipe")
         self.assertEqual({item["path"] for item in capture["stagedInputs"]},
                          {"commit_order.splash", "fulfillment.splash", "planning.splash", "catalog.splash"})
         inputs = {item["path"]: item["role"] for item in lane["inputs"]}

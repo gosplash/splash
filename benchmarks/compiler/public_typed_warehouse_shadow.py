@@ -85,7 +85,10 @@ def typed_lane(repo, compiler, stage):
         ),
     )
     directory, staged = stage_sources(stage, WAREHOUSE_HOST, SOURCE_NAMES, contents)
-    attributed["sourceCaptures"].append(inspect_capture(compiler, directory, ENTRY, SELECTOR, "tool", staged))
+    capture = inspect_capture(compiler, directory, ENTRY, SELECTOR, "tool", staged)
+    # Inspection matches the declaration. Typed tool admission requires replay.
+    capture["root"]["invocationKindEvidence"] = "declared_recipe"
+    attributed["sourceCaptures"].append(capture)
     attributed["generatedArtifacts"] = [
         {"kind": kind, "status": "declared", "source": SUITE}
         for kind in ("native_worker_and_promotion_build_tools", "synthetic_promotion_receipts_and_profile_3_bytecode",
