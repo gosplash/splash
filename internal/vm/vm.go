@@ -468,7 +468,11 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 					return fail(HostInvalidRequest, "inventory.reserve_batch requires equal Int lists of 1 to 32 positive SKU and quantity pairs")
 				}
 				var cancelErr error
-				result, fault, cancelErr = access.ReservationBatch.dispatch(ctx, host.Contract, request, runtime.batchTarget, batch)
+				if access.durableReservation != nil {
+					result, fault, cancelErr = access.durableReservation.dispatch(ctx, host.Contract, request)
+				} else {
+					result, fault, cancelErr = access.ReservationBatch.dispatch(ctx, host.Contract, request, runtime.batchTarget, batch)
+				}
 				if cancelErr != nil {
 					return Value{}, cancelErr
 				}

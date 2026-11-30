@@ -48,6 +48,11 @@ type ReservationBatchScope struct {
 	skus []int64
 }
 
+// SKUs returns a detached copy of the canonical grant scope.
+func (scope ReservationBatchScope) SKUs() []int64 {
+	return slices.Clone(scope.skus)
+}
+
 func NewReservationBatchScope(skus []int64) (ReservationBatchScope, error) {
 	if len(skus) == 0 {
 		return ReservationBatchScope{}, errors.New("reservation batch scope requires at least one SKU")
