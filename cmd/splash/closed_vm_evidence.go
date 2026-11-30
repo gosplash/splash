@@ -178,19 +178,30 @@ func captureClosedVMInput(root *os.Root, path, role string, limit int64) (closed
 }
 
 func parseClosedVMLimits(raw []byte) *closedVMLimits {
-	wire := struct {
-		Instructions   *uint64 `json:"instructions"`
-		Frames         *int    `json:"frames"`
-		AggregateSlots *uint64 `json:"aggregateSlots"`
-		OutputBytes    *int    `json:"outputBytes"`
-	}{}
+	var instructions, slots *uint64
+	var frames, output *int
+	fields := map[string]any{
+		"instructions": &instructions, "frames": &frames, "aggregateSlots": &slots, "outputBytes": &output,
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&wire) != nil || decoder.Decode(new(json.RawMessage)) != io.EOF ||
-		wire.Instructions == nil || wire.Frames == nil || wire.AggregateSlots == nil || wire.OutputBytes == nil {
+	if opening, err := decoder.Token(); err != nil || opening != json.Delim('{') {
 		return nil
 	}
-	limits := closedVMLimits{*wire.Instructions, *wire.Frames, *wire.AggregateSlots, *wire.OutputBytes}
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		field := fields[key]
+		if err != nil || !ok || field == nil || decoder.Decode(field) != nil {
+			return nil
+		}
+		delete(fields, key)
+	}
+	if closing, err := decoder.Token(); err != nil || closing != json.Delim('}') ||
+		len(fields) != 0 || decoder.Decode(new(json.RawMessage)) != io.EOF ||
+		instructions == nil || frames == nil || slots == nil || output == nil {
+		return nil
+	}
+	limits := closedVMLimits{*instructions, *frames, *slots, *output}
 	if limits.Instructions > closedVMProfileLimits.Instructions || limits.Frames < 0 || limits.Frames > closedVMProfileLimits.Frames ||
 		limits.AggregateSlots > closedVMProfileLimits.AggregateSlots || limits.OutputBytes < 0 || limits.OutputBytes > closedVMProfileLimits.OutputBytes {
 		return nil
@@ -204,7 +215,7 @@ func prepareClosedVM(dir string) closedVMPrepared {
 	}}
 	evidence := &prepared.evidence
 	var root *os.Root
-	dir = filepath.Clean(dir)
+	dir = trimClosedVMSeparators(dir)
 	if info, err := os.Lstat(dir); err == nil && info.IsDir() {
 		if opened, err := os.OpenRoot(dir); err == nil {
 			defer opened.Close()
@@ -392,32 +403,68 @@ func closedVMProposalMatches(root *os.Root, frozen []byte) bool {
 	return input.Status == "captured" && bytes.Equal(current, frozen)
 }
 
-func closedVMOutputPath(base, candidate, output string) (string, error) {
-	output, err := filepath.Abs(output)
+func trimClosedVMSeparators(path string) string {
+	minimum := len(filepath.VolumeName(path)) + 1
+	for len(path) > minimum && os.IsPathSeparator(path[len(path)-1]) {
+		path = path[:len(path)-1]
+	}
+	return path
+}
+
+func closedVMNamedPath(path string) (string, error) {
+	directory, leaf := filepath.Split(trimClosedVMSeparators(path))
+	if leaf == "" || leaf == "." || leaf == ".." {
+		return "", errors.New("evidence directory must have a new name")
+	}
+	if directory == "" {
+		directory = "."
+	}
+	// Resolve the parent before joining the new leaf. Cleaning the raw
+	// spelling can move a '..' across a symlink and change its meaning.
+	selected, err := os.Stat(directory)
 	if err != nil {
 		return "", err
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(output))
+	parent, err := filepath.EvalSymlinks(directory)
 	if err != nil {
-		return "", fmt.Errorf("resolve evidence directory parent: %w", err)
+		return "", err
 	}
-	output = filepath.Join(parent, filepath.Base(output))
+	parent, err = filepath.Abs(parent)
+	if err != nil {
+		return "", err
+	}
+	physical, err := os.Stat(parent)
+	if err != nil || !physical.IsDir() || !os.SameFile(selected, physical) {
+		return "", errors.New("evidence directory parent could not be identified")
+	}
+	return filepath.Join(parent, leaf), nil
+}
+
+func closedVMOutputPath(base, candidate, output string) (string, error) {
+	output, err := closedVMNamedPath(output)
+	if err != nil {
+		return "", err
+	}
+	parent := filepath.Dir(output)
 	overlap := errors.New("evidence directory must be outside both fixture directories")
 	var fixtures []os.FileInfo
 	for _, input := range []string{base, candidate} {
-		path, err := filepath.Abs(input)
-		if err != nil {
-			return "", err
+		if info, err := os.Stat(trimClosedVMSeparators(input)); err == nil && info.IsDir() {
+			fixtures = append(fixtures, info)
+			continue
 		}
-		if resolved, err := filepath.EvalSymlinks(path); err == nil {
-			path = resolved
+		// The absent root has no directory identity. Guard its selected path
+		// as well so publishing evidence cannot create the fixture itself.
+		path, err := closedVMNamedPath(input)
+		if err != nil {
+			path, err = filepath.Abs(input)
+			if err != nil {
+				return "", err
+			}
 		}
 		relative, err := filepath.Rel(path, output)
 		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
 			return "", overlap
-		}
-		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			fixtures = append(fixtures, info)
 		}
 	}
 	// Path spelling can differ for the same directory on case-insensitive

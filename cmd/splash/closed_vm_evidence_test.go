@@ -267,3 +267,52 @@ func TestClosedVMEvidenceRejectsFixtureDirectoryAliases(t *testing.T) {
 		t.Fatalf("evidence directory should not exist: %v", err)
 	}
 }
+
+func TestClosedVMEvidencePreservesSymlinkParentResolution(t *testing.T) {
+	parent := t.TempDir()
+	actual := filepath.Join(parent, "actual")
+	lexical := filepath.Join(parent, "lexical")
+	for _, dir := range []string{filepath.Join(actual, "nested"), filepath.Join(actual, "candidate"), filepath.Join(lexical, "candidate")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(lexical, "link")
+	if err := os.Symlink(filepath.Join(actual, "nested"), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for dir, text := range map[string]string{
+		filepath.Join(actual, "candidate"):  strings.Replace(closedVMFixture, "total(19, 23)", "total(20, 23)", 1),
+		filepath.Join(lexical, "candidate"): closedVMFixture,
+	} {
+		writeSplashFile(t, dir, "main.splash", text)
+		writeSplashFile(t, dir, "oracle.txt", "42\n")
+		writeSplashFile(t, dir, "limits.json", closedVMFixtureLimits)
+	}
+	sep := string(filepath.Separator)
+	candidate := link + sep + ".." + sep + "candidate"
+	binary := buildSplashCLI(t)
+	proposal, replay := testRunClosedVM(t, binary, filepath.Join(lexical, "candidate"), candidate)
+	if proposal.Decision != "required" || replay.ConfirmedUnaffected || replay.Candidate.Output != "43\n" {
+		t.Fatalf("expected the directory selected by the filesystem: %+v %+v", proposal, replay)
+	}
+	output := candidate + sep + "new-evidence"
+	if err := runClosedVMEvidenceCommand([]string{filepath.Join(lexical, "candidate"), candidate, output}); err == nil ||
+		!strings.Contains(err.Error(), "outside both fixture directories") {
+		t.Fatalf("output should not be written into the actual candidate directory: %v", err)
+	}
+}
+
+func TestClosedVMEvidenceLimitsRequireExactUniqueFields(t *testing.T) {
+	if parsed := parseClosedVMLimits([]byte(closedVMFixtureLimits)); parsed == nil || *parsed != closedVMProfileLimits {
+		t.Fatalf("valid limits were not read: %+v", parsed)
+	}
+	for _, value := range []string{
+		strings.Replace(closedVMFixtureLimits, "\"instructions\":100", "\"instructions\":101,\"instructions\":100", 1),
+		strings.Replace(closedVMFixtureLimits, "\"instructions\"", "\"Instructions\"", 1),
+	} {
+		if parsed := parseClosedVMLimits([]byte(value)); parsed != nil {
+			t.Fatalf("ambiguous profile must be unavailable: %s -> %+v", value, parsed)
+		}
+	}
+}

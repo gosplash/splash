@@ -124,7 +124,7 @@ def main():
             raise ValueError("use a regular Splash executable and an output directory outside the checkout")
         output.mkdir()
         summary = run(splash, output)
-    except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
+    except (KeyError, OSError, RuntimeError, subprocess.SubprocessError, TypeError, ValueError) as error:
         parser.exit(1, f"closed VM controls: {error}\n")
     print(f"Replayed {len(summary['controls'])} closed pure-VM shadow controls with no Go on PATH.")
 
