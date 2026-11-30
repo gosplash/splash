@@ -6,7 +6,7 @@ import unittest
 
 import public_typed_warehouse_calibration as calibration
 from public_test_attribution import digest, manifest_identity
-from public_typed_warehouse_grading import bind_artifact, native_grade_status, source_quote_witness
+from public_typed_warehouse_grading import bind_artifact, native_grade_status, transcript_failure_witness
 
 
 TESTS = (
@@ -33,6 +33,17 @@ AssertionError: worker result differs
                                     {'quantity': 4, 'sku': 1412}]}},
    'state': 'committed'}
 """
+
+
+STOCK_FAILURE = '''  File "/scratch/examples/warehouse-durable-reservation/test_worker_integration.py", line 301, in test_distinct_orders_and_stock_rejection_share_admitted_artifact
+    self.assertEqual(self.read_database()[0], {1412: 4, 2307: 5})
+AssertionError: {1412: 4, 2307: 6} != {1412: 4, 2307: 5}
+- {1412: 4, 2307: 6}
+?                 ^
+
++ {1412: 4, 2307: 5}
+?                 ^
+'''
 
 
 def diagnostics(failures=None, *, qualified_method=False):
@@ -79,6 +90,40 @@ class TypedWarehouseCalibrationTest(unittest.TestCase):
             with self.subTest(failures=tuple(failures)):
                 result = calibration.classify_replay(step(1), diagnostics(failures))
                 self.assertEqual(result, {"classification": "unclassified_oracle_failure", "witnesses": []})
+
+    def test_stock_control_requires_the_exact_read_only_sql_failure(self):
+        expected = {"test": TESTS[0], "kind": "persisted_stock_2307", "expected": 5, "observed": 6}
+        result = calibration.classify_replay(step(1), diagnostics({TESTS[0]: STOCK_FAILURE}))
+        self.assertEqual(result, {"classification": "behavioral_failure", "witnesses": [expected]})
+        for failures in (
+            {TESTS[1]: STOCK_FAILURE},
+            {TESTS[0]: STOCK_FAILURE.replace("self.read_database()[0]", "reported_stock")},
+            {TESTS[0]: STOCK_FAILURE.replace("- {1412: 4, 2307: 6}", "- {1412: 3, 2307: 6}")},
+            {TESTS[0]: STOCK_FAILURE, TESTS[1]: "AssertionError: unexpected worker exit"},
+        ):
+            report = calibration.classify_replay(step(1), diagnostics(failures))
+            self.assertEqual(report, {"classification": "unclassified_oracle_failure", "witnesses": []})
+
+    def test_unmodeled_runtime_attribution_requires_open_world_fallback(self):
+        fixture = {"name": "unmodeled-runtime-print", "edit": {"path": "internal/vm/vm.go"}}
+        comparison = {"captures": [{"status": "unchanged"}], "reasons": [], "gaps": ["open_world_dependencies"]}
+        self.assertTrue(calibration.attribution_matches(fixture, comparison))
+        self.assertFalse(calibration.attribution_matches(fixture, dict(comparison, gaps=[])))
+        self.assertFalse(calibration.attribution_matches(fixture, dict(comparison, reasons=[{"kind": "changed"}])))
+
+    def test_runtime_failure_requires_identical_artifact_and_independent_edited_runtime(self):
+        artifact = {"digest": "sha256:artifact"}
+        baseline = {"status": "passed", "artifact": artifact, "graderDigest": "sha256:base",
+                    "oracleDigest": "sha256:oracle"}
+        observed = {**baseline, "status": "behavioral_failure", "graderDigest": "sha256:candidate"}
+        self.assertTrue(calibration.matches_runtime_grade(baseline, observed))
+        for changed in (
+            {**observed, "artifact": {"digest": "sha256:changed"}},
+            {**observed, "graderDigest": baseline["graderDigest"]},
+            {**observed, "oracleDigest": "sha256:other-oracle"},
+            {**observed, "status": "infrastructure_ungraded"},
+        ):
+            self.assertFalse(calibration.matches_runtime_grade(baseline, changed))
 
     def test_positive_baseline_requires_all_six_pinned_tests(self):
         self.assertEqual(calibration.classify_replay(step(0), diagnostics())["classification"], "passed")
@@ -157,7 +202,7 @@ class TypedWarehouseCalibrationTest(unittest.TestCase):
         self.assertEqual(calibration.classify_replay(step(1), setup), {
             "classification": "infrastructure_ungraded", "witnesses": [],
         })
-        self.assertEqual(source_quote_witness(step(1), b"", setup, "behavioral_failure"), {
+        self.assertEqual(transcript_failure_witness(step(1), b"", setup, "behavioral_failure"), {
             "kind": "typed_quote_transcript", "expected": "matches_literal_oracle", "observed": "first_order_output_mismatch",
         })
         for stdout, diagnostics, grade in (
@@ -166,7 +211,7 @@ class TypedWarehouseCalibrationTest(unittest.TestCase):
             (b"", setup, "infrastructure_ungraded"),
             (b"", "protected_review.ReviewFailure: oracle_failed\n", "behavioral_failure"),
         ):
-            self.assertIsNone(source_quote_witness(step(1), stdout, diagnostics, grade))
+            self.assertIsNone(transcript_failure_witness(step(1), stdout, diagnostics, grade))
 
     def test_source_control_requires_exact_call_witnesses_for_the_typed_root(self):
         root = {"path": "commit_order.splash", "module": "governed_order", "name": "commit_order", "kind": "function"}

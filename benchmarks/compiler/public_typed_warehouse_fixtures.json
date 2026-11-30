@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "baselineCommit": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
   "fixtures": [
     {
@@ -43,6 +43,37 @@
       },
       "expectedWitness": {
         "kind": "typed_quote_transcript", "expected": "matches_literal_oracle", "observed": "first_order_output_mismatch"
+      }
+    },
+    {
+      "name": "sqlite-stock",
+      "expectedInputRole": "sqlite_adapter",
+      "edit": {
+        "path": "examples/warehouse-durable-reservation/reservation_store.py",
+        "beforeDigest": "sha256:e2c0b342826b4141dd75862623feff4f2707acde25032dc8d132a5437cc6cacf",
+        "afterDigest": "sha256:82a23ba54f51c74199cae0ae905bb064768869b4a4635f814396f13025e969cd",
+        "find": "((quantity, sku) for sku, quantity in totals.items()))",
+        "replace": "((quantity, sku) for sku, quantity in totals.items() if quantity > 1))"
+      },
+      "expectedWitness": {
+        "kind": "persisted_stock_2307",
+        "expected": 5,
+        "observed": 6
+      }
+    },
+    {
+      "name": "unmodeled-runtime-print",
+      "edit": {
+        "path": "internal/vm/vm.go",
+        "beforeDigest": "sha256:0d0dd044a243046a653f133427053b572be01dcf0dcc613c10e1d1c3ce7510e8",
+        "afterDigest": "sha256:a78eed406d2fbf9c28b59fb12ae4be8951297f3eedcf669d9c525854c8958ce8",
+        "find": "return value.Text\n",
+        "replace": "return value.Text + \"!\"\n"
+      },
+      "expectedWitness": {
+        "kind": "typed_runtime_transcript",
+        "expected": "matches_literal_oracle",
+        "observed": "first_order_output_mismatch"
       }
     }
   ]

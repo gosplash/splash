@@ -1,4 +1,4 @@
-"""Independent native grading for the typed Warehouse source control."""
+"""Independent native transcript grading for typed Warehouse controls."""
 
 import base64
 import json
@@ -38,10 +38,10 @@ def native_grade_status(step, stdout, stderr, transcript):
     return "unclassified_oracle_failure"
 
 
-def source_quote_witness(step, stdout, diagnostics, grade_status):
+def transcript_failure_witness(step, stdout, diagnostics, grade_status, *, kind="typed_quote_transcript"):
     if (grade_status == "behavioral_failure" and step["phase"] == "oracle" and step["fault"] is None
             and step["exitCode"] == 1 and not stdout and PROMOTION_ERROR.search(diagnostics)):
-        return {"kind": "typed_quote_transcript", "expected": "matches_literal_oracle",
+        return {"kind": kind, "expected": "matches_literal_oracle",
                 "observed": "first_order_output_mismatch"}
     return None
 
@@ -54,10 +54,10 @@ def read_log(step, output, stream):
     return data
 
 
-def build_grader(base, grader, output):
+def build_grader(base, grader, output, *, label="native-grader"):
     step, _ = run_command(
         ["go", "build", "-trimpath", "-buildvcs=false", "-o", str(grader), f"./{WAREHOUSE_HOST}"],
-        base, {**os.environ, **REPLAY_ENV, "CGO_ENABLED": "0"}, output, "native-grader", phase="native_grader_build",
+        base, {**os.environ, **REPLAY_ENV, "CGO_ENABLED": "0"}, output, label, phase="native_grader_build",
     )
     return step
 
@@ -147,3 +147,22 @@ def grade_capture(compiler, compiler_digest, grader, grader_digest, transcript, 
         raise ValueError("native grader or its empty working directory changed during replay")
     result["status"] = native_grade_status(step, stdout, stderr, transcript)
     return result
+
+
+def grade_runtime_control(compiler, compiler_digest, suffix, transcript, candidate, captures, output, work):
+    grader = work / ("edited-runtime-grader" + suffix)
+    build = build_grader(candidate, grader, output, label=f"{candidate.name}.native-grader")
+    if build["fault"] is not None or build["exitCode"] != 0 or not grader.is_file():
+        return {"status": "infrastructure_ungraded", "reason": "native_grader_build_failed", "buildStep": build}
+    result = grade_capture(compiler, compiler_digest, grader, digest(grader.read_bytes()), transcript,
+                           candidate, captures, output, work)
+    return {**result, "buildStep": build}
+
+
+def matches_runtime_grade(baseline, observed):
+    """Require the same checked artifact and literal oracle on two native runtimes."""
+    return (baseline["status"] == "passed" and observed["status"] == "behavioral_failure"
+            and baseline["artifact"] == observed.get("artifact")
+            and baseline["oracleDigest"] == observed.get("oracleDigest")
+            and observed.get("graderDigest") is not None
+            and baseline["graderDigest"] != observed["graderDigest"])
