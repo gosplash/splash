@@ -94,7 +94,7 @@ fn main() {
     for item in empty { 1 }
 }
 `,
-			diagnostic: "VM supports only call expressions as statements",
+			diagnostic: "VM supports calls and checked try expressions as statements",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

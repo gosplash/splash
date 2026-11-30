@@ -374,7 +374,7 @@ func (b *functionBuilder) statement(stmt ast.Stmt) error {
 		_, call := s.Expr.(*ast.CallExpr)
 		unary, _ := s.Expr.(*ast.UnaryExpr)
 		if !call && !b.module.ResultPropagations[unary] {
-			return unsupported(s.Pos(), "VM supports only call expressions as statements")
+			return unsupported(s.Pos(), "VM supports calls and checked try expressions as statements")
 		}
 		_, err := b.expression(s.Expr)
 		return err
