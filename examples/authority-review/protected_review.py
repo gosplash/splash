@@ -142,7 +142,8 @@ def check(verifier, entry, side):
 
 def check_preserved_result(result, contract_bytes, baseline_id, candidate_id, properties):
     digest = "splash-preservation-contract-v1:sha256:" + hashlib.sha256(contract_bytes).hexdigest()
-    if result.get("contractId") != digest or not isinstance(result.get("comparison"), dict):
+    comparison = result.get("comparison")
+    if result.get("contractId") != digest or not isinstance(comparison, dict):
         raise ReviewFailure("invalid_verifier_result")
     for side, expected in (("base", baseline_id), ("head", candidate_id)):
         check_report = result.get(side)
@@ -156,6 +157,10 @@ def check_preserved_result(result, contract_bytes, baseline_id, candidate_id, pr
     for row, name in zip(rows, properties):
         if (not isinstance(row, dict) or row.get("property") != name
                 or row.get("status") != "unchanged" or row.get("complete") is not True):
+            raise ReviewFailure("invalid_verifier_result")
+        detail = comparison.get(name)
+        if (not isinstance(detail, dict) or detail.get("status") != "unchanged"
+                or detail.get("complete", True) is not True or detail.get("changes") != []):
             raise ReviewFailure("invalid_verifier_result")
 
 
@@ -214,7 +219,7 @@ def evaluate(policy_path, objects, candidate, binary):
                 raise ReviewFailure("invalid_verifier_result")
             if verdict == "preserved":
                 check_preserved_result(result, contract_bytes, baseline_id, candidate_id, policy["preserve"])
-            report.update(verdict=verdict, preservation=result)
+        report.update(verdict=verdict, preservation=result)
     except ReviewFailure as failure:
         report.update(reason=failure.reason, **failure.evidence)
     except OSError:

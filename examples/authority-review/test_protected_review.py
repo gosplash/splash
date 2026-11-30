@@ -96,6 +96,9 @@ class ProtectedReviewTests(unittest.TestCase):
 
     def test_legitimate_edit_is_evaluated_and_bound_to_both_commits(self):
         head = self.commit({"app/inventory.splash": self.files["app/inventory.splash"].replace("5", "6")})
+        example_policy = json.loads((HERE / "policy.example.json").read_text())
+        self.policy["preserve"] = example_policy["preserve"]
+        self.policy_path.write_text(json.dumps(self.policy))
         objects = self.root / "objects.git"
         subprocess.run(["git", "init", "-q", "--bare", objects], check=True)
         subprocess.run(["git", "--git-dir", objects, "fetch", "-q", "--no-tags", "--depth=1",
@@ -118,6 +121,16 @@ class ProtectedReviewTests(unittest.TestCase):
         report = self.run_review(head)
         self.assertEqual(report["verdict"], "indeterminate")
         self.assertEqual(report["reason"], "baseline_identity_mismatch")
+
+    def test_nonregular_source_entries_are_rejected(self):
+        source = self.repository / "app/inventory.splash"
+        source.unlink()
+        source.symlink_to("main.splash")
+        head = self.commit({})
+        report = self.run_review(head)
+        self.assertEqual(report["verdict"], "indeterminate")
+        self.assertEqual(report["reason"], "nonregular_source")
+        self.assertEqual(report["paths"], ["app/inventory.splash"])
 
     def test_protected_verifier_digest_is_checked_before_execution(self):
         head = self.commit({"app/inventory.splash": self.files["app/inventory.splash"].replace("5", "7")})
@@ -166,6 +179,28 @@ class ProtectedReviewTests(unittest.TestCase):
             report = protected_review.evaluate(self.policy_path, self.repository / ".git", head, self.binary)
         self.assertEqual(report["verdict"], "indeterminate")
         self.assertEqual(report["reason"], "invalid_verifier_result")
+
+    def test_passing_summary_requires_matching_comparison_evidence(self):
+        import protected_review
+
+        head = self.commit({"app/inventory.splash": self.files["app/inventory.splash"].replace("5", "6")})
+        invoke = protected_review.invoke
+        property_name = self.policy["preserve"][0]
+        for detail in (None, {"status": "changed", "changes": []}):
+            with self.subTest(detail=detail):
+                def change_details(verifier, *args):
+                    status, result = invoke(verifier, *args)
+                    if args[:2] == ("authority", "preserve"):
+                        self.assertEqual(status, 0)
+                        del result["comparison"][property_name]
+                        if detail is not None:
+                            result["comparison"][property_name] = detail
+                    return status, result
+
+                with patch.object(protected_review, "invoke", change_details):
+                    report = protected_review.evaluate(self.policy_path, self.repository / ".git", head, self.binary)
+                self.assertEqual(report["verdict"], "indeterminate")
+                self.assertEqual(report["reason"], "invalid_verifier_result")
 
 
 if __name__ == "__main__":

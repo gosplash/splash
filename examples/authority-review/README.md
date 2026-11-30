@@ -8,7 +8,7 @@ Copy `protected_review.py`, `.github/workflows/authority-review.yml` and `policy
 
 Set `candidateRepository` to the public GitHub repository under review. Choose an approved baseline commit and an application directory holding the reviewable `.splash` sources. Set `entry` to its repository-relative entry file. Capture the approved baseline with the trusted compiler and store the `identity.analysisId` from `splash check ENTRY --json`. Select the required properties in `preserve` using their v2 wire names. [Preservation contract](../../docs/design/semantic-compiler-interface.md#entry-closure-preservation-contracts)
 
-Provide an HTTPS URL for the approved Linux amd64 Splash executable and record its SHA-256 from the independently approved binary. The runner checks the downloaded bytes against this digest and invokes a private executable copy of those bytes. It fetches the two exact commits into a bare Git repository and materializes regular application source blobs. Changes to any other paths are out of scope and fail this gate.
+Provide an HTTPS URL for the approved Linux amd64 Splash executable and record its SHA-256 from the independently approved binary. The runner checks the downloaded bytes against this digest and invokes a private executable copy of those bytes. It fetches the two exact commits into a bare Git repository and materializes regular application source blobs. Tracked file and submodule changes outside the source allowlist fail this gate.
 
 Dispatch **Protected Splash authority review** from the protected default branch with the full candidate SHA. The runner verifies the captured baseline identity against the policy, verifies the candidate snapshot, and generates the preservation contract in a temporary review directory. It calls the verifier again to evaluate that contract against fresh captures.
 
@@ -16,7 +16,7 @@ Dispatch **Protected Splash authority review** from the protected default branch
 
 Use the authenticated run in the reviewer-owned repository and its `splash-authority-review` artifact. Match the trusted workflow and policy revision, success conclusion, configured repository, and exact candidate SHA. The report binds both Git commits, the protected policy digest, the verifier digest and the nested preservation result. A passing result requires `preserved` with complete agreement for every selected property. A prerequisite failure can leave the artifact absent, so require both a successful trusted run and its matching report.
 
-The reference covers source-only changes in the configured application directory. Artifact promotion and acceptance of authorized authority changes require separate workflow stages.
+The path allowlist permits source-only changes in the configured application directory. The preservation evidence covers the configured entry and its transitive imports. Unimported files and other entry points need their own review before relying on any preservation guarantee for them. Artifact promotion and acceptance of authorized authority changes require separate workflow stages.
 
 ## Exercise the gate locally
 
@@ -26,4 +26,4 @@ From the Splash repository root with Go, Git, and Python 3 installed:
 python3 -B -m unittest discover -s examples/authority-review -p test_protected_review.py -v
 ```
 
-The fixture builds the current Splash binary, creates disposable Git repositories, and invokes the same local evaluator used by the workflow. It includes changes to candidate copies of the baseline, policy, compiler, and workflow, a reported success supplied as candidate data, a stale imported snapshot, and a preserving edit. The tests also confirm executable digest checking, a selected change requiring review, and rejection when successful comparison evidence is missing.
+The fixture builds the current Splash binary, creates disposable Git repositories, and invokes the same local evaluator used by the workflow. It covers changes to candidate copies of the baseline, policy, compiler, and workflow, a reported success supplied as candidate data, a stale imported snapshot, and a preserving edit. The tests also confirm executable digest checking, rejection of a nonregular source entry, a selected change requiring review, and rejection when comparison evidence is missing or contradicts the summary.

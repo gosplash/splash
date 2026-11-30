@@ -36,12 +36,13 @@ jobs:
           verifier_url="$(jq -er '.verifierUrl | strings' policy.json)"
           [[ "$baseline" =~ ^[0-9a-f]{40}$ ]]
           [[ "$repository" =~ ^https://github\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]
+          [[ "$verifier_url" == https://* ]]
           review_dir="$(mktemp -d "$RUNNER_TEMP/splash-authority.XXXXXX")"
           git init --bare "$review_dir/objects.git"
           git --git-dir="$review_dir/objects.git" fetch --no-tags --depth=1 \
             "$repository" "$baseline" "$CANDIDATE_SHA"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            "$verifier_url" -o "$review_dir/verifier"
+            --url "$verifier_url" --output "$review_dir/verifier"
           python3 -B protected_review.py --policy policy.json --objects "$review_dir/objects.git" \
             --candidate "$CANDIDATE_SHA" --verifier "$review_dir/verifier" \
             | tee "$RUNNER_TEMP/splash-authority-review.json"
