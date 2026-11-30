@@ -205,7 +205,6 @@ func (tc *TypeChecker) checkEnumPattern(expr ast.Expr, enum *types.EnumType, env
 func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFile, typeParams map[string]types.Type) types.Type {
 	facts, diagnostics := *tc.currentFacts, len(tc.diags)
 	subject := tc.checkExprInContext(expr.Subject, env, typed, typeParams, namespaceExpr)
-	subjectFacts := *tc.currentFacts
 	enum, isEnum := subject.(*types.EnumType)
 	if !isEnum {
 		return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
@@ -220,6 +219,7 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 	if enumNamespace(expr.Subject, subject, env, typed) != nil {
 		tc.enumErrorf(expr.Subject.Pos(), "enum type %s is not a value", enum.TypeName())
 	}
+	subjectFacts, patternDiagnostics := *tc.currentFacts, len(tc.diags)
 	patterns := make([]EnumPattern, len(expr.Arms))
 	hasCheckedArm := false
 	for index, arm := range expr.Arms {
@@ -228,17 +228,18 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		legacy = legacy || opaque
 		hasCheckedArm = hasCheckedArm || pattern.Variant.Declaration != nil
 	}
-	keepCheckedArms := legacy && enum.Payloads != nil && hasCheckedArm
-	if keepCheckedArms {
-		// Pattern probes can see expressions the legacy lowering never evaluates.
-		*tc.currentFacts = subjectFacts
-	}
-	if !legacy || keepCheckedArms {
-		if typed.EnumMatches == nil {
-			typed.EnumMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
+	if legacy {
+		if !hasCheckedArm {
+			return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
 		}
-		typed.EnumMatches[expr] = enum.Declaration
+		// Legacy lowering never evaluates the probed pattern expressions.
+		*tc.currentFacts = subjectFacts
+		tc.retainEnumDiagnostics(patternDiagnostics)
 	}
+	if typed.EnumMatches == nil {
+		typed.EnumMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
+	}
+	typed.EnumMatches[expr] = enum.Declaration
 	seen := make([]bool, len(enum.Declaration.Variants))
 	var result types.Type
 	// Variant-only matches contribute every arm to source verification.
@@ -280,17 +281,13 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 			result = body
 		} else if !body.IsAssignableTo(result) || !result.IsAssignableTo(body) {
 			tc.enumErrorf(arm.Body.Pos(), "cannot use %s as match arm result of type %s", body.TypeName(), result.TypeName())
-		} else if record, ok := body.(*types.NamedType); ok && record.ErasedTypeArguments {
-			// Nominal assignability tolerates erased applications for Go
-			// compatibility. Keep the unresolved evidence for consumers of the result.
-			result = record
+		} else {
+			result = retainErasedTypeArguments(result, body)
 		}
 	}
 	if legacy {
-		if keepCheckedArms {
-			facts = *tc.currentFacts
-		}
-		return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
+		tc.markEffectGap(expr.Pos(), "unsupported expression")
+		return types.Unknown
 	}
 	for index, covered := range seen {
 		if !covered {
@@ -314,6 +311,12 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 // the probe. The remaining legacy expression leaves coverage incomplete.
 func (tc *TypeChecker) markOpaqueMatch(pos token.Position, facts effects.FunctionFacts, diagnostics int) types.Type {
 	*tc.currentFacts = facts
+	tc.retainEnumDiagnostics(diagnostics)
+	tc.markEffectGap(pos, "unsupported expression")
+	return types.Unknown
+}
+
+func (tc *TypeChecker) retainEnumDiagnostics(diagnostics int) {
 	keep := tc.diags[:diagnostics]
 	for _, diag := range tc.diags[diagnostics:] {
 		if diag.Code == diagnostic.InvalidEnumExpression {
@@ -321,8 +324,6 @@ func (tc *TypeChecker) markOpaqueMatch(pos token.Position, facts effects.Functio
 		}
 	}
 	tc.diags = keep
-	tc.markEffectGap(pos, "unsupported expression")
-	return types.Unknown
 }
 
 func resolvedMatchResult(typ types.Type) bool {

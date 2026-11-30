@@ -213,6 +213,11 @@ func TestPayloadEnumRejectsErasedRecordApplication(t *testing.T) {
 		{"return", "fn legacy(p: Pack) -> Pack<String> { return p }", "fn bad(p: Pack) -> E { return E.A(legacy(p)) }"},
 		{"plain then unresolved match arm", "enum Choice { First Second }", "fn bad(p: Pack, q: Pack<String>) -> E { return E.A(match Choice.Second { Choice.First => p, Choice.Second => q }) }"},
 		{"unresolved then plain match arm", "enum Choice { First Second }", "fn bad(p: Pack, q: Pack<String>) -> E { return E.A(match Choice.Second { Choice.First => q, Choice.Second => p }) }"},
+		{"list match plain then unresolved", "enum Choice { First Second }", "fn bad(s: Choice, p: List<Pack>, q: List<Pack<String>>) -> E { return E.A((match s { Choice.First => p, Choice.Second => q })[0]) }"},
+		{"list match unresolved then plain", "enum Choice { First Second }", "fn bad(s: Choice, p: List<Pack>, q: List<Pack<String>>) -> E { return E.A((match s { Choice.First => q, Choice.Second => p })[0]) }"},
+		{"optional match plain then unresolved", "enum Choice { First Second }", "fn bad(s: Choice, p: Pack?, q: Pack<String>?, fallback: Pack) -> E { return E.A((match s { Choice.First => p, Choice.Second => q }) ?? fallback) }"},
+		{"optional match unresolved then plain", "enum Choice { First Second }", "fn bad(s: Choice, p: Pack?, q: Pack<String>?, fallback: Pack) -> E { return E.A((match s { Choice.First => q, Choice.Second => p }) ?? fallback) }"},
+		{"coalesced fallback", "", "fn bad(p: Pack?, q: Pack<String>) -> E { return E.A(p ?? q) }"},
 		{"qualified parameter", "use shipping\nenum Other { Seal(shipping.Pack) }", "fn bad(p: shipping.Pack<String>) -> Other { return Other.Seal(p) }"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -259,6 +264,44 @@ func TestMixedPayloadMatchKeepsKnownPolicyEvidence(t *testing.T) {
 				t.Fatalf("effects returned %q, %v, want incomplete mixed match", effects, err)
 			}
 		})
+	}
+}
+
+func TestMixedEnumMatchKeepsNestedKnownPolicyEvidence(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", `module app
+enum Outer { First Second }
+enum Inner { A(Int) B }
+redline fn forbidden(n: Int) -> Int { return n }
+agent fn choose(s: Outer, p: Inner) -> Int {
+    return match s {
+        Outer.First => match p { Inner.A(n) => forbidden(n), Inner.B => 0 },
+        _ => 0
+    }
+}
+fn main() {}
+`)
+	_, diagnostics, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+	if err == nil || !strings.Contains(diagnostics, "choose → forbidden") {
+		t.Fatalf("check returned %v, stderr %q, want known redline path", err, diagnostics)
+	}
+	effects, err := captureStdout(t, func() error { return runEffects(entry) })
+	if err != nil || !strings.Contains(effects, "unsupported expression") {
+		t.Fatalf("effects returned %q, %v, want incomplete outer match", effects, err)
+	}
+}
+
+func TestMixedPayloadMatchKeepsKnownClassificationError(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", `module app
+type Record { @sensitive value: String }
+enum S { A(Record) B }
+fn classify(s: S) {
+    match s { S.A(record) => println(record), _ => 0 }
+}
+fn main() {}
+`)
+	_, diagnostics, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+	if err == nil || !strings.Contains(diagnostics, "cannot pass sensitive type Record to println") {
+		t.Fatalf("check returned %v, stderr %q, want known classification error", err, diagnostics)
 	}
 }
 

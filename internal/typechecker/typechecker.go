@@ -713,7 +713,7 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 			if _, isList := opt.Inner.(*types.ListType); isList {
 				contextualizeLiteral(typed, e.Right, right, opt.Inner)
 			}
-			result = opt.Inner
+			result = retainErasedTypeArguments(opt.Inner, right)
 		} else {
 			result = left
 		}
