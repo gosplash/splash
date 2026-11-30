@@ -15,6 +15,11 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./...
+      - name: Test standalone Warehouse VM 2.0
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/splash-warehouse-vm2" ./cmd/splash
+          python3 -B examples/warehouse-vm2/oracle.py "$RUNNER_TEMP/splash-warehouse-vm2"
       - name: Test protected review and native integration
         shell: bash
         run: |

@@ -1,0 +1,59 @@
+module fixture
+expose opening_stock, catalog, orders
+use inventory as stock
+use fulfillment as flow
+
+fn opening_stock() -> stock.Stock {
+    let sku_101 = stock.Stock { sku: 101, west: 1, east: 2, previous: none }
+    let sku_73 = stock.Stock { sku: 73, west: 2, east: 6, previous: sku_101 }
+    let sku_41 = stock.Stock { sku: 41, west: 4, east: 5, previous: sku_73 }
+    return sku_41
+}
+
+fn catalog() -> List<Int> {
+    return [41, 73, 101]
+}
+
+fn orders() -> flow.Order {
+    let line_21_1 = flow.Line { present: true, sku: 41, quantity: 2, unit_cents: 1000, next: none }
+    let order_21 = flow.Order { id: 21, allow_partial: true, lines: line_21_1, next: none }
+
+    let line_20_1 = flow.Line { present: true, sku: 73, quantity: 1, unit_cents: 0, next: none }
+    let order_20 = flow.Order { id: 20, allow_partial: false, lines: line_20_1, next: order_21 }
+
+    let line_19_1 = flow.Line { present: true, sku: 0, quantity: 1, unit_cents: 100, next: none }
+    let order_19 = flow.Order { id: 19, allow_partial: false, lines: line_19_1, next: order_20 }
+
+    let line_18_2 = flow.Line { present: true, sku: 73, quantity: 1, unit_cents: 1000, next: none }
+    let line_18_1 = flow.Line { present: true, sku: 101, quantity: 3, unit_cents: 1000, next: line_18_2 }
+    let order_18 = flow.Order { id: 18, allow_partial: true, lines: line_18_1, next: order_19 }
+
+    let line_17_2 = flow.Line { present: true, sku: 73, quantity: 0, unit_cents: 100, next: none }
+    let line_17_1 = flow.Line { present: true, sku: 101, quantity: 1, unit_cents: 100, next: line_17_2 }
+    let order_17 = flow.Order { id: 17, allow_partial: true, lines: line_17_1, next: order_18 }
+
+    let order_16 = flow.Order { id: 16, allow_partial: true, lines: none, next: order_17 }
+
+    let line_15_2 = flow.Line { present: true, sku: 73, quantity: 2, unit_cents: 5000, next: none }
+    let line_15_1 = flow.Line { present: true, sku: 41, quantity: 1, unit_cents: 100, next: line_15_2 }
+    let order_15 = flow.Order { id: 15, allow_partial: true, lines: line_15_1, next: order_16 }
+
+    let line_14_2 = flow.Line { present: true, sku: 73, quantity: 2, unit_cents: 2499, next: none }
+    let line_14_1 = flow.Line { present: true, sku: 41, quantity: 4, unit_cents: 2500, next: line_14_2 }
+    let order_14 = flow.Order { id: 14, allow_partial: true, lines: line_14_1, next: order_15 }
+
+    let line_13_2 = flow.Line { present: true, sku: 101, quantity: 1, unit_cents: 200, next: none }
+    let line_13_1 = flow.Line { present: true, sku: 41, quantity: 3, unit_cents: 1000, next: line_13_2 }
+    let order_13 = flow.Order { id: 13, allow_partial: false, lines: line_13_1, next: order_14 }
+
+    let line_12_2 = flow.Line { present: true, sku: 555, quantity: 1, unit_cents: 250, next: none }
+    let line_12_1 = flow.Line { present: true, sku: 41, quantity: 4, unit_cents: 400, next: line_12_2 }
+    let order_12 = flow.Order { id: 12, allow_partial: true, lines: line_12_1, next: order_13 }
+
+    let line_11_3 = flow.Line { present: true, sku: 41, quantity: 4, unit_cents: 450, next: none }
+    let line_11_2 = flow.Line { present: true, sku: 73, quantity: 3, unit_cents: 2000, next: line_11_3 }
+    let line_11_1 = flow.Line { present: true, sku: 41, quantity: 3, unit_cents: 450, next: line_11_2 }
+    let order_11 = flow.Order { id: 11, allow_partial: true, lines: line_11_1, next: order_12 }
+
+    return order_11
+}

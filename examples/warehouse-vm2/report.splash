@@ -1,0 +1,80 @@
+module report
+expose snapshot, run
+use fulfillment as flow
+use inventory as stock
+use model as problem
+use pricing as money
+
+fn snapshot(history: stock.Stock, catalog: List<Int>) {
+    println("inventory")
+    for sku in catalog {
+        let balance = stock.find(history, sku)
+        println("stock")
+        println(balance.sku)
+        println(balance.west)
+        println(balance.east)
+    }
+}
+
+fn print_lines(lines: flow.PlannedLine?) {
+    let line = lines ?? flow.empty_planned_line()
+    if line.number > 0 {
+        println("line")
+        println(line.number)
+        println(line.sku)
+        println(line.quantity)
+        println(line.unit_cents)
+        println(line.west)
+        println(line.east)
+        println(line.backordered)
+        println(match line.state {
+            flow.LineState.Filled => "filled",
+            flow.LineState.Partial => "partial",
+            flow.LineState.Backordered => "backordered"
+        })
+        print_lines(line.next)
+    }
+}
+
+fn accepted(plan: flow.Plan) -> stock.Stock {
+    let quote = money.quote(plan.subtotal, plan.west, plan.east)
+    println("accepted")
+    println(quote.subtotal)
+    println(quote.discount)
+    println(quote.freight)
+    println(quote.tax)
+    println(quote.total)
+    print_lines(plan.lines)
+    return plan.stock
+}
+
+fn rejected(history: stock.Stock, failure: problem.Failure) -> stock.Stock {
+    println("rejected")
+    println(match failure.kind {
+        problem.FailureKind.UnknownSku => "unknown_sku",
+        problem.FailureKind.InvalidSku => "invalid_sku",
+        problem.FailureKind.InvalidQuantity => "invalid_quantity",
+        problem.FailureKind.InvalidUnitCents => "invalid_unit_cents"
+    })
+    println(failure.line)
+    println(failure.sku)
+    return history
+}
+
+fn empty_order() -> flow.Order {
+    return flow.Order { id: 0, allow_partial: false, lines: none, next: none }
+}
+
+fn run(orders: flow.Order?, history: stock.Stock, catalog: List<Int>) {
+    let order = orders ?? empty_order()
+    if order.id > 0 {
+        println("order")
+        println(order.id)
+        let remaining = match flow.plan_order(history, order) {
+            Result.Ok(plan) => accepted(plan),
+            Result.Err(failure) => rejected(history, failure)
+        }
+        snapshot(remaining, catalog)
+        run(order.next, remaining, catalog)
+    }
+}

@@ -1,0 +1,54 @@
+module inventory
+expose Stock, find, reserve
+use model as problem
+
+type Stock {
+    sku: Int
+    west: Int
+    east: Int
+    previous: Stock?
+}
+
+type Allocation {
+    stock: Stock
+    west: Int
+    east: Int
+}
+
+fn bottom() -> Stock {
+    return Stock { sku: 0, west: 0, east: 0, previous: none }
+}
+
+// The nearest row for a SKU is its balance at this snapshot.
+fn find(history: Stock?, sku: Int) -> Stock {
+    let row = history ?? bottom()
+    if row.sku == sku || row.sku == 0 { return row }
+    return find(row.previous, sku)
+}
+
+fn lookup(history: Stock, sku: Int, line: Int) -> Result<Stock, problem.Failure> {
+    let row = find(history, sku)
+    if row.sku == 0 {
+        return Result.Err(problem.Failure { kind: problem.FailureKind.UnknownSku, line: line, sku: sku })
+    }
+    return Result.Ok(row)
+}
+
+fn smaller(a: Int, b: Int) -> Int {
+    if a < b { return a }
+    return b
+}
+
+fn reserve(history: Stock, sku: Int, quantity: Int, allow_partial: Bool, line: Int) -> Result<Allocation, problem.Failure> {
+    let row = try lookup(history, sku, line)
+    if !allow_partial && row.west + row.east < quantity {
+        return Result.Ok(Allocation { stock: history, west: 0, east: 0 })
+    }
+    let west = smaller(row.west, quantity)
+    let east = smaller(row.east, quantity - west)
+    if west + east == 0 {
+        return Result.Ok(Allocation { stock: history, west: 0, east: 0 })
+    }
+    let remaining = Stock { sku: sku, west: row.west - west, east: row.east - east, previous: history }
+    return Result.Ok(Allocation { stock: remaining, west: west, east: east })
+}

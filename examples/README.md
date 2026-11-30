@@ -2,11 +2,14 @@
 
 These examples focus on Splash's actual design center: control-plane software whose authority must be statically understood before it runs. They are intentionally centered on agent entrypoints, tool surfaces, approval gates, containment, and data-flow boundaries rather than generic application code.
 
+[Warehouse VM 2.0](warehouse-vm2/README.md) demonstrates standalone VM execution of multi-line fulfillment and includes an independent acceptance oracle.
+
 These files include native examples and illustrative language examples. Start with the [supported subset](../docs/design/supported-subset.md) for native builds. The finance and health examples check statically at the audited revision and use features that fail native compilation. `splash tools` emits tool argument schemas, and `splash emit` prints Go after the currently implemented safety passes. [Implementation status](../README.md#implementation-status)
 
 ```
 splash check <file.splash>         # parse + type check + safety enforcement
 splash build <file.splash>         # codegen → go build → binary
+splash run <file.splash> --backend vm  # checked source → standalone VM
 splash emit  <file.splash>         # print generated Go source
 splash tools <file.splash>         # emit JSON Schema for tool declarations
 splash graph <file.splash>         # print agent roots + direct call graph

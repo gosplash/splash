@@ -1,0 +1,12 @@
+module warehouse
+use fixture as fixtures
+use report as output
+
+fn main() {
+    let inventory = fixtures.opening_stock()
+    let catalog = fixtures.catalog()
+    println("warehouse-vm2-v1")
+    output.snapshot(inventory, catalog)
+    output.run(fixtures.orders(), inventory, catalog)
+    println("end")
+}
