@@ -85,6 +85,8 @@ type WarehouseCommitRequest struct {
 type WarehouseCommitState uint8
 
 const (
+	// WarehouseCommitNoDispatch means the reservation did not run. The host
+	// store can report it after receiving and declining an invocation.
 	WarehouseCommitNoDispatch WarehouseCommitState = WarehouseCommitState(runtimevm.BatchNoDispatch)
 	WarehouseCommitCommitted  WarehouseCommitState = WarehouseCommitState(runtimevm.BatchCommitted)
 	WarehouseCommitRejected   WarehouseCommitState = WarehouseCommitState(runtimevm.BatchRejected)
@@ -126,6 +128,9 @@ type WarehouseCommitResult struct {
 }
 
 // WarehouseCommitReply reports the store's outcome and echoes the request digest.
+// A declined reservation pairs NoDispatch with Unconsumed. A commit or known
+// rejection pairs its terminal state with Consumed. An unknown write pairs
+// Unknown with Consumed or ConsumptionUnknown, according to the store's evidence.
 type WarehouseCommitReply struct {
 	RequestDigest [sha256.Size]byte
 	WarehouseCommitResult
@@ -181,8 +186,9 @@ func (committer *WarehouseCommitter) Target() (WarehouseCommitTarget, error) {
 
 // Commit runs one ordered invocation with separate grant and issuance. Keep
 // grant and issuance scopes unchanged during the call. Each invocation gets
-// fresh limits. Tool output is bounded and discarded. An overlapping call on
-// the same committer or a copy returns ErrInstanceBusy. A validated durable
+// fresh limits. Tool output is bounded and discarded. An overlapping call with
+// a live context and the commit role returns ErrInstanceBusy when the same
+// committer or a copy is active. A validated durable
 // result can accompany cancellation or a VM fault after dispatch.
 func (committer *WarehouseCommitter) Commit(ctx context.Context, order WarehouseOrder, grant WarehouseCommitGrant,
 	issued WarehouseCommitIssuance) (WarehouseCommitResult, error) {

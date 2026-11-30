@@ -422,6 +422,65 @@ func TestPromotedWarehouseCommitterKeepsStoreFactsAndSanitizesFaults(t *testing.
 	}
 }
 
+func TestPromotedWarehouseCommitterResourceBoundaries(t *testing.T) {
+	envelope, pin := promotedWarehouseOrder(t)
+	order := sampleWarehouseCommits[0]
+	committed := committedWarehouseOrder(order, 1)
+	for _, resource := range []struct {
+		name          string
+		code          vm.ErrorCode
+		exact         uint64
+		oneUnderCalls int
+		setLimit      func(*vm.Limits, uint64)
+	}{
+		{"instructions", vm.InstructionLimit, 918, 1, func(limits *vm.Limits, n uint64) { limits.Instructions = n }},
+		{"frames", vm.FrameLimit, 5, 0, func(limits *vm.Limits, n uint64) { limits.Frames = int(n) }},
+		{"aggregate slots", vm.AggregateSlotLimit, 48, 1, func(limits *vm.Limits, n uint64) { limits.AggregateSlots = n }},
+	} {
+		t.Run(resource.name, func(t *testing.T) {
+			for _, budget := range []struct {
+				limit uint64
+				calls int
+				code  vm.ErrorCode
+			}{
+				{resource.exact, 1, ""},
+				{resource.exact - 1, resource.oneUnderCalls, resource.code},
+				{0, 0, resource.code},
+			} {
+				limits := vm.DefaultLimits()
+				resource.setLimit(&limits, budget.limit)
+				calls := 0
+				committer, err := vm.LoadPromotedWarehouseCommitter(envelope, pin, limits,
+					func(_ context.Context, request vm.WarehouseCommitRequest) (vm.WarehouseCommitReply, error) {
+						calls++
+						return vm.WarehouseCommitReply{RequestDigest: request.RequestDigest, WarehouseCommitResult: committed}, nil
+					})
+				if err != nil {
+					t.Fatal(err)
+				}
+				target, err := committer.Target()
+				if err != nil {
+					t.Fatal(err)
+				}
+				grant, issued := warehouseCommitAuthority(target, order, "resource-boundary")
+				result, err := committer.Commit(t.Context(), order, grant, issued)
+				var want vm.WarehouseCommitResult
+				if budget.calls == 1 {
+					want = committed
+				}
+				if calls != budget.calls || result != want {
+					t.Fatalf("limit %d produced result %+v and %d calls, want %+v and %d calls", budget.limit, result, calls, want, budget.calls)
+				}
+				if budget.code != "" {
+					requireVMError(t, err, budget.code)
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestPromotedWarehouseCommitterRetainsReceiptAtOutputLimit(t *testing.T) {
 	envelope, pin := promotedWarehouseOrder(t)
 	order := sampleWarehouseCommits[0]
