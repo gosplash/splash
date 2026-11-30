@@ -1,6 +1,7 @@
 """Build a native arm64 closed runtime package or grade a fresh extraction."""
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -93,8 +94,8 @@ def read_member(archive, member):
     return data
 
 
-def extract_package(path, destination, target=MACOS, *, profile=CLOSED, expected_sha=None):
-    limits = profile.file_limits[target]
+@contextmanager
+def open_package(path, limits):
     with path.open("rb") as file:
         if os.fstat(file.fileno()).st_size > MAX_ARCHIVE_BYTES:
             raise ValueError("archive exceeds the size limit")
@@ -109,43 +110,72 @@ def extract_package(path, destination, target=MACOS, *, profile=CLOSED, expected
                     raise ValueError(f"file exceeds the size limit: {member.filename}")
                 if member.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
                     raise ValueError(f"unsupported compression for archive member: {member.filename}")
-            manifest_bytes = read_member(archive, archive.getinfo(MANIFEST))
-            manifest = json.loads(manifest_bytes)
-            if not isinstance(manifest, dict) or manifest.get("format") != profile.format or manifest.get("target") != target:
-                raise ValueError("unsupported package format or target")
-            if any(type(manifest.get(key)) is not int or manifest[key] != expected
-                   for key, expected in profile.versions.items()):
-                raise ValueError("unsupported ABI or bytecode profile")
-            source, tools = manifest.get("source"), manifest.get("toolchains")
-            minimum = manifest.get(LIBRARY_COMPATIBILITY[target])
-            if (
-                not isinstance(source, dict) or not isinstance(source.get("revision"), str)
-                or re.fullmatch(r"[0-9a-f]{40}", source["revision"]) is None
-                or type(source.get("worktreeDirty")) is not bool
-                or not isinstance(tools, dict)
-                or not all(isinstance(tools.get(name), str) and tools[name].strip() for name in TOOLCHAIN_FIELDS[target])
-                or not isinstance(minimum, str) or re.fullmatch(VERSION, minimum) is None
-            ):
-                raise ValueError("invalid build metadata")
-            if expected_sha is not None and source != {"revision": expected_sha, "worktreeDirty": False}:
-                raise ValueError("package does not match the clean approved source")
-            files = {member.filename: read_member(archive, member) for member in members if member.filename != MANIFEST}
+            yield archive
 
+
+def validate_digests(manifest, files):
     expected = manifest.get("files")
     if not isinstance(expected, dict) or expected.keys() != files.keys():
         raise ValueError("unexpected manifest inventory")
     for name, digest in digests(files).items():
         if expected[name] != digest:
             raise ValueError(f"package digest mismatch: {name}")
-    if target == MACOS and files["include/module.modulemap"] != profile.module_map:
-        raise ValueError("unexpected Clang module map")
 
+
+def extract_files(destination, files):
     destination.mkdir()
-    for name, data in {**files, MANIFEST: manifest_bytes}.items():
+    for name, data in files.items():
         output = destination / name
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(data)
     return destination
+
+
+def write_archive(output, files, limits):
+    if files.keys() != limits.keys():
+        raise ValueError("unexpected archive inventory")
+    with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".splash-runtime-") as pending:
+        with ZipFile(pending, "w") as archive:
+            for name, data in sorted(files.items()):
+                if len(data) > limits[name]:
+                    raise ValueError(f"file exceeds the size limit: {name}")
+                member = ZipInfo(name)
+                member.create_system = 3
+                member.external_attr = (stat.S_IFREG | 0o644) << 16
+                member.compress_type = ZIP_DEFLATED
+                archive.writestr(member, data)
+        pending.flush()
+        os.link(pending.name, output)
+
+
+def extract_package(path, destination, target=MACOS, *, profile=CLOSED, expected_sha=None):
+    with open_package(path, profile.file_limits[target]) as archive:
+        manifest_bytes = read_member(archive, archive.getinfo(MANIFEST))
+        manifest = json.loads(manifest_bytes)
+        if not isinstance(manifest, dict) or manifest.get("format") != profile.format or manifest.get("target") != target:
+            raise ValueError("unsupported package format or target")
+        if any(type(manifest.get(key)) is not int or manifest[key] != expected
+               for key, expected in profile.versions.items()):
+            raise ValueError("unsupported ABI or bytecode profile")
+        source, tools = manifest.get("source"), manifest.get("toolchains")
+        minimum = manifest.get(LIBRARY_COMPATIBILITY[target])
+        if (
+            not isinstance(source, dict) or not isinstance(source.get("revision"), str)
+            or re.fullmatch(r"[0-9a-f]{40}", source["revision"]) is None
+            or type(source.get("worktreeDirty")) is not bool
+            or not isinstance(tools, dict)
+            or not all(isinstance(tools.get(name), str) and tools[name].strip() for name in TOOLCHAIN_FIELDS[target])
+            or not isinstance(minimum, str) or re.fullmatch(VERSION, minimum) is None
+        ):
+            raise ValueError("invalid build metadata")
+        if expected_sha is not None and source != {"revision": expected_sha, "worktreeDirty": False}:
+            raise ValueError("package does not match the clean approved source")
+        files = {member.filename: read_member(archive, member) for member in archive.infolist() if member.filename != MANIFEST}
+
+    validate_digests(manifest, files)
+    if target == MACOS and files["include/module.modulemap"] != profile.module_map:
+        raise ValueError("unexpected Clang module map")
+    return extract_files(destination, {**files, MANIFEST: manifest_bytes})
 
 
 def minimum_macos(library, env):
@@ -220,18 +250,7 @@ def build_package(output, java_home, kotlinc, native_target, target, *, profile=
         "source": source, "toolchains": tools, LIBRARY_COMPATIBILITY[target]: compatibility, "files": digests(files),
     }
     files[MANIFEST] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
-    with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".splash-runtime-") as pending:
-        with ZipFile(pending, "w") as archive:
-            for name, data in sorted(files.items()):
-                if len(data) > profile.file_limits[target][name]:
-                    raise ValueError(f"file exceeds the size limit: {name}")
-                member = ZipInfo(name)
-                member.create_system = 3
-                member.external_attr = (stat.S_IFREG | 0o644) << 16
-                member.compress_type = ZIP_DEFLATED
-                archive.writestr(member, data)
-        pending.flush()
-        os.link(pending.name, output)
+    write_archive(output, files, profile.file_limits[target])
 
 
 def grade_package(archive, compiler, java_home, kotlinc, target):

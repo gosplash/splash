@@ -91,3 +91,46 @@ python3 -B bindings/swift/ios_governed_conformance.py --device "$simulator_uuid"
 The Swift 6 probe links the Warehouse C ABI and SQLite into the iOS app. The host stages the exact profile-3 envelope, separate receipt pin, grant, issuance and independently provisioned databases in the private app container after installation. Every launch gets a fresh run ID. The host grades the report and durable state separately, including a successful commit, replay denial after restart, a wrong pin before dispatch, insufficient stock, a lost reply after commit and receipt retention after an output fault.
 
 This probe uses the reference SQLite schema and simulated GitHub promotion metadata. Its in-process adapter is a conformance fixture. The script removes its temporary app after grading.
+
+
+## Governed Warehouse XCFramework
+
+The `SplashWarehouse.xcframework` ZIP packages static libraries for arm64 iOS and arm64 iOS Simulator. The libraries use both C ABI build tags, as the desktop governed package does. The public header and Clang module expose Warehouse C ABI v1. It records the two SDKs, minimum deployment target, source revision and member digests. The ABI uses a caller-supplied promotion envelope, receipt pin, grant, issuance and store callback. Those inputs stay with the host application.
+
+Build from a clean source checkout. Use an already booted simulator for the receiver test.
+
+```sh
+approved_sha=$(git rev-parse HEAD)
+out=$(mktemp -d)
+archive="$out/splash-warehouse-ios-arm64.zip"
+python3 -B bindings/package_warehouse_ios.py build "$archive"
+python3 -B bindings/package_warehouse_ios.py test "$archive" \
+  --expected-sha "$approved_sha" --device "$simulator_uuid"
+```
+
+The test links a fresh consumer against each extracted slice and runs the six SQLite cases in the simulator. The device build checks linking and platform metadata. The simulator execution uses the existing promotion fixture with simulated GitHub metadata.
+
+The [governed iOS provenance workflow](../../.github/workflows/governed-ios-provenance.yml) builds the ZIP from an independently approved default-branch commit. It grades the package and attests the same ZIP in a separate job. Authenticate the download before extraction, using GitHub CLI v2.102.0 or later and the independently approved full source and workflow SHA. [GitHub CLI verification](https://cli.github.com/manual/gh_attestation_verify)
+
+```sh
+approved_sha=FULL_APPROVED_COMMIT_SHA
+run_id=SUCCESSFUL_RUN_ID
+attempt=BUILD_JOB_ATTEMPT_NUMBER
+download_dir=$(mktemp -d)
+archive="$download_dir/splash-warehouse-ios-arm64.zip"
+
+gh run download "$run_id" --repo gosplash/splash \
+  --name "splash-governed-ios-arm64-$attempt" --dir "$download_dir" &&
+gh attestation verify "$archive" \
+  --repo gosplash/splash \
+  --signer-workflow gosplash/splash/.github/workflows/governed-ios-provenance.yml@refs/heads/master \
+  --signer-digest "$approved_sha" \
+  --source-ref refs/heads/master \
+  --source-digest "$approved_sha" \
+  --predicate-type https://slsa.dev/provenance/v1 \
+  --deny-self-hosted-runners &&
+python3 -B bindings/package_warehouse_ios.py test "$archive" \
+  --expected-sha "$approved_sha" --device "$simulator_uuid"
+```
+
+After verification, extract into a new directory. Add `SplashWarehouse.xcframework` to the app target's linked libraries and import `SplashWarehouseABI` from Swift. The archive supplies arm64 slices with iOS 15.0 as the deployment floor. [Apple's XCFramework guide](https://developer.apple.com/documentation/xcode/creating-a-multi-platform-binary-framework-bundle)
