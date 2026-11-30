@@ -19,7 +19,8 @@ from ios_simulator_conformance import (
     PACKAGE, REPO, booted_ios, build_runtime_archive, host_command, interrupt, read_bounded, write_probe_info,
 )
 
-sys.path.insert(0, str(REPO / "cmd/splash-cabi"))
+WAREHOUSE_C_ABI = REPO / "examples/warehouse-governed/cabi"
+sys.path.insert(0, str(WAREHOUSE_C_ABI))
 from warehouse_conformance import mobile_cases, stage_mobile_fixtures as stage_fixtures, verify_mobile_store
 
 BUNDLE_PREFIX = "dev.gosplash.local.warehouseconformance."
@@ -30,7 +31,7 @@ REPORT_LIMIT = 8192
 def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
     module = stage / "warehouse-module"
     module.mkdir()
-    header = REPO / "cmd/splash-cabi/splash_warehouse.h"
+    header = WAREHOUSE_C_ABI / "splash_warehouse.h"
     (module / "module.modulemap").write_text(
         f"module SplashWarehouseABI {{ header {json.dumps(str(header), ensure_ascii=False)} export * }}\n",
         encoding="utf-8",
@@ -38,7 +39,8 @@ def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
     library = stage / "libsplash_warehouse.a"
     # Go's cgo cache must distinguish the simulator and device variants of GOOS=ios.
     swift = build_runtime_archive(
-        stage, library, sdk_name, "splash_c_abi,splash_warehouse_c_abi", build_cache=stage / f"go-cache-{sdk_name}",
+        stage, library, sdk_name, "splash_warehouse_c_abi", build_package="./examples/warehouse-governed/cabi",
+        build_cache=stage / f"go-cache-{sdk_name}",
     )
     executable = app / "WarehouseProbe"
     host_command(

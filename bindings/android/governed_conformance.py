@@ -14,10 +14,11 @@ import uuid
 import zipfile
 
 from apk_conformance import AndroidAPK, app_fixture_path, assemble_apk, decode_receipt, run_build
-from conformance import AndroidEmulator, C_ABI, REPO, android_toolchain, oracle
+from conformance import AndroidEmulator, REPO, android_toolchain, oracle
 from package_aar import verify_elf
 
-sys.path.insert(0, str(C_ABI))
+WAREHOUSE_C_ABI = REPO / "examples/warehouse-governed/cabi"
+sys.path.insert(0, str(WAREHOUSE_C_ABI))
 from warehouse_conformance import mobile_cases, stage_mobile_fixtures, verify_mobile_store
 
 SOURCES = Path(__file__).resolve().parent / "governed"
@@ -31,11 +32,11 @@ def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage):
     cc, env = android_toolchain(ndk_bin)
     runtime, bridge = stage / RUNTIME, stage / JNI
     subprocess.run(
-        ["go", "build", "-trimpath", "-tags=splash_c_abi,splash_warehouse_c_abi", "-buildmode=c-shared",
-         "-o", runtime, "./cmd/splash-cabi"], cwd=REPO, env=env, check=True, timeout=180,
+        ["go", "build", "-trimpath", "-tags=splash_warehouse_c_abi", "-buildmode=c-shared",
+         "-o", runtime, "./examples/warehouse-governed/cabi"], cwd=REPO, env=env, check=True, timeout=180,
     )
     run_build(
-        [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC", "-pthread", "-I", C_ABI, "-shared",
+        [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC", "-pthread", "-I", WAREHOUSE_C_ABI, "-shared",
          "-Wl,-z,defs", "-Wl,-z,max-page-size=16384", SOURCES / "probe.c", "-L", stage,
          "-lsplash_warehouse", "-o", bridge], stage, "governed JNI bridge", env=env,
     )

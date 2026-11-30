@@ -39,19 +39,19 @@ The host checks the raw pin, the inner receipt digest and identity, the shared c
 
 ### Read promoted stock from Go
 
-`gosplash.dev/splash/vm` accepts the same complete envelope and separately supplied lowercase raw receipt SHA-256 through `vm.LoadPromotedWarehouseReader(envelope, trustedPin, vm.DefaultLimits())`. The trusted supervisor authenticates the envelope's origin and freshness before loading and obtains the pin independently. The loader checks all three bound artifacts and instantiates only the stock tool.
+Import `gosplash.dev/splash/examples/warehouse-governed/embedding` for the example's adapter. It accepts the same complete envelope and separately supplied lowercase raw receipt SHA-256 through `embedding.LoadPromotedWarehouseReader(envelope, trustedPin, vm.DefaultLimits())`. The trusted supervisor authenticates the envelope's origin and freshness before loading and obtains the pin independently. The loader checks all three bound artifacts and instantiates only the stock tool.
 
 After authenticating and authorizing the caller, supply the host's role, the independently granted SKU, and a cooperative lookup adapter to the reader.
 
 ```go
-result, err := reader.LookupStock(ctx, requestedSKU, vm.WarehouseStockAccess{
+result, err := reader.LookupStock(ctx, requestedSKU, embedding.WarehouseStockAccess{
     Role:       authenticatedRole,
     GrantedSKU: authorizedSKU,
     Lookup:     lookupInventory,
 })
 ```
 
-The role must equal `vm.WarehouseStockReaderRole`, and the requested SKU must match the grant. The adapter receives the invocation context and exact SKU when the tool dispatches. A zero quantity with `Found: true` represents observed empty stock. `Found: false` represents absence. Errors yield an empty result. Use `errors.As` with `*vm.Error` for execution faults and `errors.Is` for admission, lifecycle, and context errors.
+The role must equal `embedding.WarehouseStockReaderRole`, and the requested SKU must match the grant. The adapter receives the invocation context and exact SKU when the tool dispatches. A zero quantity with `Found: true` represents observed empty stock. `Found: false` represents absence. Errors yield an empty result. Use `errors.As` with `*vm.Error` for execution faults and `errors.Is` for admission, lifecycle, and context errors.
 
 Each lookup has fresh limits. Incidental output counts against the private byte limit and is discarded. A reader and its copies share one active invocation. Independent readers can run concurrently. Cancellation is cooperative, so a synchronous adapter must return for the lookup to finish.
 
@@ -59,18 +59,24 @@ The promoted oracle's internal reservation approvals bind the exact hosted recei
 
 ### Commit a promoted typed order from Go
 
-Load the single-commit envelope from the protected supervisor with `vm.LoadPromotedWarehouseCommitter(envelope, trustedPin, limits, reserve)`. The supervisor authenticates the promotion, checks freshness, and supplies the lowercase SHA-256 of the exact hosted receipt separately. The committer accepts the checked two-line order export and binds the trusted store adapter at load. `committer.Target()` returns the receipt, artifact, and role identity for the independent issuer.
+Load the single-commit envelope from the protected supervisor with `embedding.LoadPromotedWarehouseCommitter(envelope, trustedPin, limits, reserve)`. The supervisor authenticates the promotion, checks freshness, and supplies the lowercase SHA-256 of the exact hosted receipt separately. The committer accepts the checked two-line order export and binds the trusted store adapter at load. `committer.Target()` returns the receipt, artifact, and role identity for the independent issuer.
 
 ```go
-result, err := committer.Commit(ctx, vm.WarehouseOrder{
+result, err := committer.Commit(ctx, embedding.WarehouseOrder{
     {SKU: 2307, Quantity: 3},
     {SKU: 1412, Quantity: 4},
 }, authenticatedGrant, independentlyIssuedApproval)
 ```
 
-The host assigns `vm.WarehouseCommitterRole` and independently authenticates the principal, invocation, and granted SKU scope. The issuance binds the same identity and canonical scope, exact ordered lines, target, issuer, issuance ID, and expiry. The scope accepts up to 32 distinct positive SKUs, and identities accept up to 1024 UTF-8 bytes each. The store callback receives the exact canonical request and its correlation digest after the authority checks. The store verifies the independently provisioned issuance, checks expiry, and records the decision, consumption, and any stock mutation in one transaction. The [SQLite reference](../warehouse-durable-reservation/README.md) illustrates this trust model with a single local database.
+The host assigns `embedding.WarehouseCommitterRole` and independently authenticates the principal, invocation, and granted SKU scope. The issuance binds the same identity and canonical scope, exact ordered lines, target, issuer, issuance ID, and expiry. The scope accepts up to 32 distinct positive SKUs, and identities accept up to 1024 UTF-8 bytes each. The store callback receives the exact canonical request and its correlation digest after the authority checks. The store verifies the independently provisioned issuance, checks expiry, and records the decision, consumption, and any stock mutation in one transaction. The [SQLite reference](../warehouse-durable-reservation/README.md) illustrates this trust model with a single local database.
 
 Inspect the result even when the call returns an error. A known commit preserves its ordered receipt through later VM faults or cancellation. A known rejection carries its business reason. An unknown write outcome requires reconciliation through the trusted store before further action. Consumption describes this attempt independently of the write state. Use `errors.As` for a public `*vm.Error` and `errors.Is` for context and lifecycle errors. The committer and its copies share one active invocation. Each invocation gets fresh limits, and its incidental output is bounded and discarded.
+
+## Native conformance
+
+The Warehouse C ABI v1 header and adapter belong to this example. Source builds use `./examples/warehouse-governed/cabi` with the `splash_warehouse_c_abi` tag. That command exports the Warehouse v1 symbols. The ordinary closed command remains `./cmd/splash-cabi` with the `splash_c_abi` tag.
+
+See the source conformance commands for [C and Swift](../../bindings/swift/README.md#governed-warehouse-on-macos-arm64), [iOS Simulator](../../bindings/swift/README.md#governed-warehouse-on-ios-simulator), [Kotlin/JVM](../../bindings/README.md#governed-warehouse-on-kotlinjvm), and [Android](../../bindings/README.md#governed-warehouse-on-android-arm64). The [pinned packaging instructions](../README.md#warehouse-package-experiment) retain the earlier Go import and combined native build for reproducing those archives.
 
 ## Source and trust boundaries
 

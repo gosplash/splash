@@ -8,7 +8,8 @@ import (
 	"io"
 	"time"
 
-	publicvm "gosplash.dev/splash/vm"
+	"gosplash.dev/splash/examples/warehouse-governed/embedding"
+	"gosplash.dev/splash/vm"
 )
 
 type typedGrantJSON struct {
@@ -30,9 +31,9 @@ func (target *targetJSON) UnmarshalJSON(data []byte) error {
 
 type typedWorkerConfig struct {
 	adapterConfig
-	order  publicvm.WarehouseOrder
-	issued publicvm.WarehouseCommitIssuance
-	grant  publicvm.WarehouseCommitGrant
+	order  embedding.WarehouseOrder
+	issued embedding.WarehouseCommitIssuance
+	grant  embedding.WarehouseCommitGrant
 }
 
 var typedBatchOperation = operationJSON{Name: "inventory.reserve_batch", Version: 1}
@@ -64,25 +65,25 @@ func decodeTypedWorkerConfig(input io.Reader) (typedWorkerConfig, error) {
 		!receiptValid || !artifactValid || auth.ExpiresNanoseconds < 0 || auth.ExpiresNanoseconds >= int64(time.Second) {
 		return config, errors.New("invalid issued target, order, operation or expiry")
 	}
-	config.order = publicvm.WarehouseOrder{publicvm.WarehouseOrderLine(order[0]), publicvm.WarehouseOrderLine(order[1])}
-	config.issued = publicvm.WarehouseCommitIssuance{
+	config.order = embedding.WarehouseOrder{embedding.WarehouseOrderLine(order[0]), embedding.WarehouseOrderLine(order[1])}
+	config.issued = embedding.WarehouseCommitIssuance{
 		Issuer: issuer, IssuanceID: issuanceID,
-		Target: publicvm.WarehouseCommitTarget{Role: target.Role, ReceiptDigest: receiptDigest, ArtifactDigest: artifactDigest},
-		Order:  publicvm.WarehouseOrder{publicvm.WarehouseOrderLine(auth.Lines[0]), publicvm.WarehouseOrderLine(auth.Lines[1])},
+		Target: embedding.WarehouseCommitTarget{Role: target.Role, ReceiptDigest: receiptDigest, ArtifactDigest: artifactDigest},
+		Order:  embedding.WarehouseOrder{embedding.WarehouseOrderLine(auth.Lines[0]), embedding.WarehouseOrderLine(auth.Lines[1])},
 		Scope:  auth.Scope, Principal: auth.Principal, Invocation: auth.Invocation,
 		ExpiresAt: time.Unix(auth.ExpiresUnixSeconds, auth.ExpiresNanoseconds).UTC(),
 	}
-	config.grant = publicvm.WarehouseCommitGrant{
+	config.grant = embedding.WarehouseCommitGrant{
 		Role: grant.role, Principal: grant.principal, Invocation: grant.invocation, Scope: grant.scope,
 	}
 	return config, nil
 }
 
-func typedOrderLines(order publicvm.WarehouseOrder) []lineJSON {
+func typedOrderLines(order embedding.WarehouseOrder) []lineJSON {
 	return []lineJSON{lineJSON(order[0]), lineJSON(order[1])}
 }
 
-func (config typedWorkerConfig) reserveTyped(ctx context.Context, request publicvm.WarehouseCommitRequest) (publicvm.WarehouseCommitReply, error) {
+func (config typedWorkerConfig) reserveTyped(ctx context.Context, request embedding.WarehouseCommitRequest) (embedding.WarehouseCommitReply, error) {
 	issued := request.Issuance
 	data, err := config.callStore(ctx, requestJSON{
 		Issuer: issued.Issuer, IssuanceID: issued.IssuanceID,
@@ -98,71 +99,71 @@ func (config typedWorkerConfig) reserveTyped(ctx context.Context, request public
 		},
 	})
 	if err != nil {
-		return publicvm.WarehouseCommitReply{}, err
+		return embedding.WarehouseCommitReply{}, err
 	}
 	return decodeTypedAdapterReply(data)
 }
 
-func decodeTypedAdapterReply(data []byte) (publicvm.WarehouseCommitReply, error) {
+func decodeTypedAdapterReply(data []byte) (embedding.WarehouseCommitReply, error) {
 	wire, err := decodeAdapterWireReply(data)
 	if err != nil {
-		return publicvm.WarehouseCommitReply{}, err
+		return embedding.WarehouseCommitReply{}, err
 	}
-	// Use the digested reply from SQLite. The public committer checks that
+	// Use the digested reply from SQLite. The committer checks that
 	// digest against its own binding before crediting any outcome.
-	reply := publicvm.WarehouseCommitReply{RequestDigest: wire.digest}
+	reply := embedding.WarehouseCommitReply{RequestDigest: wire.digest}
 	if wire.consumption == "consumed" {
-		reply.Consumption = publicvm.WarehouseApprovalConsumed
+		reply.Consumption = embedding.WarehouseApprovalConsumed
 	}
 	if wire.result == nil {
 		return reply, nil
 	}
 	if wire.state == "committed" {
 		if wire.result.Outcome != "committed" {
-			return publicvm.WarehouseCommitReply{}, errors.New("invalid durable store commit outcome")
+			return embedding.WarehouseCommitReply{}, errors.New("invalid durable store commit outcome")
 		}
-		reply.State = publicvm.WarehouseCommitCommitted
+		reply.State = embedding.WarehouseCommitCommitted
 	} else {
-		reply.State = publicvm.WarehouseCommitRejected
-		reply.Rejection = publicvm.WarehouseCommitRejection(wire.result.Outcome)
+		reply.State = embedding.WarehouseCommitRejected
+		reply.Rejection = embedding.WarehouseCommitRejection(wire.result.Outcome)
 	}
 	if receipt := wire.result.Receipt; receipt != nil {
 		if len(receipt.Lines) != 2 {
-			return publicvm.WarehouseCommitReply{}, errors.New("invalid durable store receipt arity")
+			return embedding.WarehouseCommitReply{}, errors.New("invalid durable store receipt arity")
 		}
-		reply.Receipt = publicvm.WarehouseCommitReceipt{
-			ID: receipt.ID, Order: publicvm.WarehouseOrder{
-				publicvm.WarehouseOrderLine(receipt.Lines[0]), publicvm.WarehouseOrderLine(receipt.Lines[1]),
+		reply.Receipt = embedding.WarehouseCommitReceipt{
+			ID: receipt.ID, Order: embedding.WarehouseOrder{
+				embedding.WarehouseOrderLine(receipt.Lines[0]), embedding.WarehouseOrderLine(receipt.Lines[1]),
 			},
 		}
 	}
 	return reply, nil
 }
 
-func typedWorkerOutcome(result publicvm.WarehouseCommitResult, err error) outcomeJSON {
+func typedWorkerOutcome(result embedding.WarehouseCommitResult, err error) outcomeJSON {
 	report := outcomeJSON{State: "no_dispatch", Consumption: "unconsumed"}
 	switch result.State {
-	case publicvm.WarehouseCommitCommitted:
+	case embedding.WarehouseCommitCommitted:
 		report.State = "committed"
 		report.Result = &resultJSON{Outcome: "committed", Receipt: &receiptJSON{ID: result.Receipt.ID, Lines: typedOrderLines(result.Receipt.Order)}}
-	case publicvm.WarehouseCommitRejected:
+	case embedding.WarehouseCommitRejected:
 		report.State = "rejected"
 		report.Result = &resultJSON{Outcome: string(result.Rejection)}
-	case publicvm.WarehouseCommitUnknown:
+	case embedding.WarehouseCommitUnknown:
 		report.State = "unknown"
 	}
 	switch result.Consumption {
-	case publicvm.WarehouseApprovalConsumed:
+	case embedding.WarehouseApprovalConsumed:
 		report.Consumption = "consumed"
-	case publicvm.WarehouseApprovalConsumptionUnknown:
+	case embedding.WarehouseApprovalConsumptionUnknown:
 		report.Consumption = "unknown"
 	}
 	if err != nil {
 		report.Error = &errorJSON{
 			Canceled: errors.Is(err, context.Canceled), DeadlineExceeded: errors.Is(err, context.DeadlineExceeded),
-			OutcomeUnknown: result.State == publicvm.WarehouseCommitUnknown,
+			OutcomeUnknown: result.State == embedding.WarehouseCommitUnknown,
 		}
-		var fault *publicvm.Error
+		var fault *vm.Error
 		if errors.As(err, &fault) {
 			report.Error.Code = string(fault.Code)
 		}
@@ -195,9 +196,9 @@ func runTypedWorker(ctx context.Context, envelopePath, pin, configPath string, o
 		return 2
 	}
 
-	limits := publicvm.DefaultLimits()
+	limits := vm.DefaultLimits()
 	limits.Instructions, limits.Frames = 4096, 12
-	committer, err := publicvm.LoadPromotedWarehouseCommitter(data, pin, limits, config.reserveTyped)
+	committer, err := embedding.LoadPromotedWarehouseCommitter(data, pin, limits, config.reserveTyped)
 	if err != nil {
 		fmt.Fprintf(diagnostic, "durable-worker admission: %v\n", err)
 		return 2

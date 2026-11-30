@@ -5,8 +5,8 @@ import (
 	"io"
 	"os"
 
+	"gosplash.dev/splash/examples/warehouse-governed/internal/warehouse"
 	"gosplash.dev/splash/internal/vm"
-	"gosplash.dev/splash/internal/warehouse"
 )
 
 func main() {

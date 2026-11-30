@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"io"
 
+	"gosplash.dev/splash/examples/warehouse-governed/internal/warehouse"
 	"gosplash.dev/splash/internal/vm"
-	"gosplash.dev/splash/internal/warehouse"
 )
 
 func gradeArtifactFixture(input io.Reader, output io.Writer) error {

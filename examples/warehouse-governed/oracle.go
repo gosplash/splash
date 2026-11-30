@@ -10,12 +10,12 @@ import (
 	"slices"
 	"time"
 
+	"gosplash.dev/splash/examples/warehouse-governed/internal/warehouse"
 	"gosplash.dev/splash/internal/bytecode"
 	"gosplash.dev/splash/internal/compiler"
 	"gosplash.dev/splash/internal/hostops"
 	"gosplash.dev/splash/internal/ir"
 	"gosplash.dev/splash/internal/vm"
-	"gosplash.dev/splash/internal/warehouse"
 )
 
 const (

@@ -16,7 +16,8 @@ from conformance import (
     NATIVE_ACCESS, PACKAGE, REPO, TARGETS, absolute_path, build_warehouse_binding, compiler_options, verify_toolchains,
 )
 
-sys.path.insert(0, str(REPO / "cmd/splash-cabi"))
+WAREHOUSE_C_ABI = REPO / "examples/warehouse-governed/cabi"
+sys.path.insert(0, str(WAREHOUSE_C_ABI))
 from warehouse_conformance import (
     NO_PATH, executable, issued_order, reservation_store, stage_promotion, verify_durable_host,
 )
@@ -72,19 +73,20 @@ def build_receiver(root, java_home, kotlinc, target):
         "GOOS": target.goos, "GOARCH": "arm64", "GOENV": "off", "GOFLAGS": "", "GOWORK": "off",
         "GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off",
     }
-    includes = REPO / "cmd/splash-cabi"
     governed_library = root / f"libsplash_warehouse{target.shared_suffix}"
     binding = root / "SplashWarehouse.jar"
     closed = root / f"libsplash_closed{target.shared_suffix}"
 
     java = java_home / "bin/java"
     verify_toolchains(java, kotlinc, root, env, target)
-    for library, tags in ((governed_library, "splash_c_abi,splash_warehouse_c_abi"), (closed, "splash_c_abi")):
-        command = ["go", "build", "-trimpath", f"-tags={tags}", "-buildmode=c-shared", "-o", library,
-                   "./cmd/splash-cabi"]
+    for library, tags, build_package in (
+        (governed_library, "splash_warehouse_c_abi", "./examples/warehouse-governed/cabi"),
+        (closed, "splash_c_abi", "./cmd/splash-cabi"),
+    ):
+        command = ["go", "build", "-trimpath", f"-tags={tags}", "-buildmode=c-shared", "-o", library, build_package]
         subprocess.run(command, cwd=REPO, env=env, check=True, timeout=120)
     probe = root / "warehouse-layout"
-    cc = [*target.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", includes]
+    cc = [*target.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", WAREHOUSE_C_ABI]
     subprocess.run([*cc, PACKAGE / "testdata/warehouse_layout.c", "-o", probe], cwd=root, check=True, timeout=60)
     layout = root / "warehouse-layout.txt"
     layout.write_bytes(executable([probe], cwd=root))

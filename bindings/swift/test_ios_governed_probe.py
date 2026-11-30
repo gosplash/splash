@@ -26,7 +26,8 @@ class GovernedIOSProbeTests(unittest.TestCase):
                     with patch("ios_governed_conformance.host_command", new=run):
                         build_app(root, app, "example.warehouse.probe", sdk_name=sdk)
                 build = next(call for call in run.call_args_list if call.args[0][0] == "go")
-                self.assertIn("-tags=splash_c_abi,splash_warehouse_c_abi", build.args[0])
+                self.assertIn("-tags=splash_warehouse_c_abi", build.args[0])
+                self.assertEqual(build.args[0][-1], "./examples/warehouse-governed/cabi")
                 self.assertEqual(Path(build.kwargs["env"]["GOCACHE"]).parent, root)
                 swift = next(call.args[0] for call in run.call_args_list if "swiftc" in call.args[0])
                 self.assertIn("-lsqlite3", swift)

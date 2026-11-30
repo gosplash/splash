@@ -45,7 +45,7 @@ def booted_ios(device):
     raise ValueError("requested device must be an available, already booted iOS simulator")
 
 
-def build_runtime_archive(stage, library, sdk_name, tags, *, build_cache=None):
+def build_runtime_archive(stage, library, sdk_name, tags, *, build_package="./cmd/splash-cabi", build_cache=None):
     target, _, _ = PROBE_TARGETS[sdk_name]
     sdk = host_command(["xcrun", "--sdk", sdk_name, "--show-sdk-path"], stage).decode().strip()
     cc = stage / "clang-ios"
@@ -64,7 +64,7 @@ def build_runtime_archive(stage, library, sdk_name, tags, *, build_cache=None):
     if build_cache is not None:
         env["GOCACHE"] = str(build_cache)
     host_command(
-        ["go", "build", f"-tags={tags}", "-buildmode=c-archive", "-o", library, "./cmd/splash-cabi"],
+        ["go", "build", f"-tags={tags}", "-buildmode=c-archive", "-o", library, build_package],
         REPO, env=env, timeout=120,
     )
     return [
