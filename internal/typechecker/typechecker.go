@@ -26,6 +26,7 @@ type TypedFile struct {
 	EnumVariants       map[*ast.MemberExpr]EnumVariantRef
 	EnumConstructors   map[*ast.CallExpr]EnumVariantRef
 	ResultConstructors map[*ast.CallExpr]int
+	ResultPropagations map[*ast.UnaryExpr]bool
 	MatchPatterns      map[ast.Expr]MatchPattern
 	// CheckedMatches identifies analyzed arms even when the match has no typed result.
 	CheckedMatches map[*ast.MatchExpr]bool
@@ -706,6 +707,10 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 		}
 	case *ast.UnaryExpr:
 		operand := tc.checkExpr(e.Operand, env, typed, typeParamEnv)
+		if e.Op == token.TRY {
+			result = tc.checkTry(e, operand, typed)
+			break
+		}
 		result = types.Bool
 		if e.Op == token.MINUS {
 			switch operand {

@@ -371,11 +371,12 @@ func (b *functionBuilder) statement(stmt ast.Stmt) error {
 		}
 		b.terminate(ir.Terminator{Op: ir.Return, Value: value, Source: s.Pos()})
 	case *ast.ExprStmt:
-		call, ok := s.Expr.(*ast.CallExpr)
-		if !ok {
+		_, call := s.Expr.(*ast.CallExpr)
+		unary, _ := s.Expr.(*ast.UnaryExpr)
+		if !call && !b.module.ResultPropagations[unary] {
 			return unsupported(s.Pos(), "VM supports only call expressions as statements")
 		}
-		_, err := b.expression(call)
+		_, err := b.expression(s.Expr)
 		return err
 	case *ast.IfStmt:
 		return b.conditional(s)
@@ -542,6 +543,9 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 		}
 		op.Op, op.Index = ir.Load, slot
 	case *ast.UnaryExpr:
+		if e.Op == token.TRY {
+			return b.tryResult(e, op.Type)
+		}
 		var ok bool
 		op.Op, ok = unaryOps[e.Op]
 		if !ok {

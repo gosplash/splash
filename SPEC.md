@@ -274,7 +274,7 @@ list_literal ::= "[" (expr ("," expr)*)? "]"
 match_expr ::= "match" expr "{" match_arm ("," match_arm)* "}"
 match_arm  ::= expr "=>" expr
 
-unary_expr    ::= ("!" | "-") expr
+unary_expr    ::= ("!" | "-" | "try") expr
 binary_expr   ::= expr binary_op expr
 call_expr     ::= expr "(" (expr ("," expr)*)? ")"
 generic_call_expr ::= expr "<" type_args ">" "(" (expr ("," expr)*)? ")"
@@ -317,7 +317,9 @@ Each record declaration defines a nominal type. A record from one module is dist
 
 The VM supports `Result<T, E>` in function parameters, returns, and immutable locals, with `Int`, `Bool`, `String`, and supported plain nominal records as payloads. In a direct return expression, `Result.Ok(value)` uses the declared success type and `Result.Err(value)` uses the declared error type. Each constructor takes exactly one value of the corresponding type. Ordinary lexical bindings named `Result` retain their usual meaning.
 
-A checked result match uses both variants exactly once, as in `match result { Result.Ok(value) => handle(value), Result.Err(_) => 0 }`. A binding is local to its arm, and `_` discards the payload. The subject evaluates once and only the selected arm executes. A recoverable error can be handled by the caller. Execution faults and exhausted VM budgets terminate execution through the runtime failure path. The `try` keyword remains reserved.
+A checked result match uses both variants exactly once, as in `match result { Result.Ok(value) => handle(value), Result.Err(_) => 0 }`. A binding is local to its arm, and `_` discards the payload. The subject evaluates once and only the selected arm executes. A recoverable error can be handled by the caller. Execution faults and exhausted VM budgets terminate execution through the runtime failure path.
+
+In a function returning a supported `Result<U, E>`, `try expression` accepts a supported `Result<T, E>` and has type `T`. The operand and enclosing function agree on the exact error payload type, including nominal declaration identity. The operand evaluates once. An `Ok` continues with its payload, and an `Err` returns immediately from the current function. The operator uses unary precedence. Declaration defaults and match patterns exclude `try`.
 
 `Int` arithmetic checks overflow and reports an execution error when the result is out of range. Division truncates toward zero. Remainder is zero or has the dividend's sign. Division and remainder by zero report an error. Dividing the minimum integer by minus one and negating the minimum integer overflow. Its remainder by minus one is zero. Operands and call arguments evaluate from left to right. Numeric operations do not implicitly convert operand types.
 
@@ -696,7 +698,7 @@ The Go backend emits enum declarations as marker interfaces and variant structs.
 
 For `approve fn` and its resolved transitive callers, the Go backend adds an `error` return alongside a value return or uses `error` alone for a function with no return value. A generated adapter call guards the approval-gated body. Denial propagates through the modeled call path, including across `needs Agent` functions. The `Agent` marker alone adds no Go error return.
 
-Go artifact production rejects rendered checked Result constructors and preserves historical match stubs. Approval propagation continues to use the Go error channel.
+Go artifact production rejects checked Result constructors and `try` expressions that it would render. Historical match stubs remain available. Approval propagation continues to use the Go error channel.
 
 The proposed AI runtime would route provider failures, including network errors and timeouts, to the same error boundary. Current source analysis models the `AI` effect of `ai.prompt<T>`. The Go backend emits an ordinary call for it.
 

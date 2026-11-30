@@ -45,7 +45,7 @@ func (v *VerifiedProgram) emitGo(executable bool) (string, error) {
 	var unsupportedForms map[ast.Expr]string
 	for _, module := range p.modules {
 		if unsupportedForms == nil && (len(module.EnumVariants) != 0 || len(module.EnumConstructors) != 0 ||
-			len(module.ResultConstructors) != 0 || len(module.ExhaustiveMatches) != 0) {
+			len(module.ResultConstructors) != 0 || len(module.ResultPropagations) != 0 || len(module.ExhaustiveMatches) != 0) {
 			unsupportedForms = make(map[ast.Expr]string)
 		}
 		for expr, variant := range module.EnumVariants {
@@ -58,6 +58,9 @@ func (v *VerifiedProgram) emitGo(executable bool) (string, error) {
 		}
 		for expr := range module.ResultConstructors {
 			unsupportedForms[expr] = "Result constructors"
+		}
+		for expr := range module.ResultPropagations {
+			unsupportedForms[expr] = "Result propagation"
 		}
 		for expr := range module.ExhaustiveMatches {
 			// Preserve dormant payload-enum and Result match stubs.
