@@ -152,7 +152,7 @@ def unpack_toolchain(source, workspace, expected_digest):
     return workspace / "go"
 
 
-def compile_native(profile, archive, workspace, bundle):
+def prepare_go_toolchain(profile, archive, workspace, source, *, timeout=None):
     go_root = unpack_toolchain(archive, workspace, profile["goArchiveSha256"])
     env = dict(GO_ENV, GOROOT=str(go_root))
     for variable in ("GOCACHE", "GOPATH", "GOTMPDIR", "XDG_CONFIG_HOME"):
@@ -161,15 +161,21 @@ def compile_native(profile, archive, workspace, bundle):
         env[variable] = str(directory)
     go = go_root / "bin/go"
     telemetry = subprocess.run(
-        [go, "telemetry", "off"], cwd=bundle, env=env,
-        capture_output=True, stdin=subprocess.DEVNULL,
+        [go, "telemetry", "off"], cwd=source, env=env,
+        capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout,
     )
     if telemetry.returncode or telemetry.stderr:
         raise ReviewFailure("go_telemetry_configuration_failed")
-    version = subprocess.run([go, "version"], cwd=bundle, env=env, capture_output=True, stdin=subprocess.DEVNULL)
+    version = subprocess.run([go, "version"], cwd=source, env=env, capture_output=True,
+                             stdin=subprocess.DEVNULL, timeout=timeout)
     expected = "go version " + profile["goVersion"] + " linux/amd64"
     if version.returncode or version.stdout != (expected + "\n").encode("ascii") or version.stderr:
         raise ReviewFailure("go_toolchain_mismatch")
+    return go, env
+
+
+def compile_native(profile, archive, workspace, bundle):
+    go, env = prepare_go_toolchain(profile, archive, workspace, bundle)
     completed = subprocess.run(
         [go, "build", *GO_BUILD_FLAGS, "-o", BINARY_NAME, "."],
         cwd=bundle, env=env, capture_output=True, stdin=subprocess.DEVNULL,
