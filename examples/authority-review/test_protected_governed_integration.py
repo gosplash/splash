@@ -9,7 +9,7 @@ REVIEW_REPOSITORY = "example/reviewer"
 TOOL = {"path": "read.splash", "module": "governed_read", "name": "stock"}
 
 
-class GovernedIntegrationTests(GovernedBuildFixture):
+class GovernedIntegrationFixture(GovernedBuildFixture):
     def setUp(self):
         super().setUp()
         self.reviewer = self.root / "reviewer"
@@ -95,6 +95,30 @@ class GovernedIntegrationTests(GovernedBuildFixture):
         self.assertEqual(link["integrationId"], "splash-governed-vm-integration-v1:sha256:" + sha256(canonical_json(unsigned)))
         return link
 
+    def changed_warehouse_order(self):
+        self.configure("commit.splash")
+        entry = self.repository / "app/commit.splash"
+        text = entry.read_text()
+        call = "order.fulfill(2307, 3, 1412, 4)"
+        self.assertEqual(text.count(call), 1)
+        entry.write_text(text.replace(call, "reserve_order()") + f"\nfn reserve_order() needs DB.write {{\n    {call}\n}}\n")
+        return self.commit()
+
+    def sign_review(self, candidate):
+        request = self.root / "request.json"
+        check = evaluate(self.policy_path, self.repository / ".git", candidate, self.verifier, request_path=request)
+        self.assertEqual(check["verdict"], "review_required", check)
+        key = self.root / "reviewer-key"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True)
+        subprocess.run(["ssh-keygen", "-Y", "sign", "-f", key, "-n", REVIEW_NAMESPACE, request],
+                       capture_output=True, check=True)
+        self.signers.write_text(f'{REVIEW_PRINCIPAL} namespaces="{REVIEW_NAMESPACE}" ' + key.with_suffix(".pub").read_text())
+        signature = self.decisions / f"{candidate}.sig"
+        request.with_suffix(".json.sig").rename(signature)
+        return request, signature
+
+
+class GovernedIntegrationTests(GovernedIntegrationFixture):
     def test_real_warehouse_tool_and_batches_use_exact_reviewer_commit(self):
         for entry, tool, size, digest in (
             ("read.splash", TOOL, 648, "1bddc65adf8db8ceb5956a81d38b0404974360f5d09c3e91e3e088e1092d0995"),
@@ -176,25 +200,10 @@ class GovernedIntegrationTests(GovernedBuildFixture):
             link(profile_digest)
 
     def test_fresh_signed_review_for_a_changed_warehouse_declaration(self):
-        self.configure("commit.splash")
-        entry = self.repository / "app/commit.splash"
-        text = entry.read_text()
-        call = "order.fulfill(2307, 3, 1412, 4)"
-        self.assertEqual(text.count(call), 1)
-        entry.write_text(text.replace(call, "reserve_order()") + f"\nfn reserve_order() needs DB.write {{\n    {call}\n}}\n")
-        candidate = self.commit()
+        candidate = self.changed_warehouse_order()
         before = self.protect()
         self.assert_rejected(self.integrate(candidate, before), "integration_review_required")
-        request = self.root / "request.json"
-        check = evaluate(self.policy_path, self.repository / ".git", candidate, self.verifier, request_path=request)
-        self.assertEqual(check["verdict"], "review_required", check)
-        key = self.root / "reviewer-key"
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key], check=True)
-        subprocess.run(["ssh-keygen", "-Y", "sign", "-f", key, "-n", REVIEW_NAMESPACE, request],
-                       capture_output=True, check=True)
-        self.signers.write_text(f'{REVIEW_PRINCIPAL} namespaces="{REVIEW_NAMESPACE}" ' + key.with_suffix(".pub").read_text())
-        signature = self.decisions / f"{candidate}.sig"
-        request.with_suffix(".json.sig").rename(signature)
+        request, signature = self.sign_review(candidate)
         revision = self.protect()
         link = self.assert_bundle(self.integrate(candidate, revision), self.output, candidate, revision, verdict="authorized")
         self.assertEqual(link["reviewRequestSha256"], sha256(request.read_bytes()))

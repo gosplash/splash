@@ -120,6 +120,12 @@ The runner reads the inputs and any signature for the candidate from the pinned 
 
 The governed integration receipt uses the `splash-governed-vm-integration-v1:sha256:` identity. It binds the candidate and baseline, scoped authority comparison, signer and source policy, build profile, verification identity, and exact artifact kind, entry or tool selection, digest, and size. The identity hashes the remaining canonical receipt fields. Hosted attestation, independent promotion, and runtime admission require separate checks.
 
+### Independently verify a governed integration bundle
+
+`governed_promotion_evidence.verify_governed_bundle(bundle, config, candidate, review_objects)` checks a local bundle for a trusted caller. Supply the current protected `reviewRepository` and `reviewRevision`, expected `candidateRepository` and `candidateRef`, and exact candidate commit from independently established inputs. The verifier uses that reviewer revision to read the source policy, integration configuration, governed build profile, allowed signers, and any required decision.
+
+The verifier captures only the required bounded regular files and the optional review-request and signature pair. It checks the canonical authority report and current authorization, then recomputes the typed governed build and integration linkage. The result has `link` with the checked integration and artifact identities and `artifact_bytes` from the same verified snapshot for later grading. Authenticating the origin of a hosted bundle, grading its behavior, and final promotion are separate stages.
+
 ## Independently verify and stage a native release
 
 Install `protected_promotion.py`, `promotion_evidence.py`, `protected_integration.py`, `protected_review.py`, `protected_build.py`, and `.github/workflows/native-promotion.yml` in a separate protected promotion repository. Configure `promotion.json` from the example and commit it with an independent `oracle.json`. Pin the reviewer repository and its numeric ID, current protected default branch and revision, integration workflow ID, and candidate repository, numeric ID, and branch ref. Pin the approved oracle image by digest and record the SHA-256 of the exact oracle file. The example's oracle expects output from a small fixture and should be replaced with application-specific cases.

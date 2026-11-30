@@ -15,7 +15,7 @@ from promotion_evidence import read_object
 from protected_build import sha256
 from protected_integration import REVIEW_REPOSITORY
 from protected_promotion import DIGEST, IMAGE
-from protected_review import COMMIT_ID, REPOSITORY, ReviewFailure, canonical_json, git, literal_path, matches
+from protected_review import COMMIT_ID, REPOSITORY, ReviewFailure, canonical_json, git, literal_path, matches, read_regular
 
 
 CASE_ID = "closed-vm.literal-total"
@@ -138,19 +138,6 @@ def stage_side(objects, commit, source_path, directory, oracle, limits):
             path.write_bytes(data)
             path.chmod(0o444)
     return {"commit": commit, "tree": tree, "source": record}
-
-
-def read_regular(path, limit):
-    # Reading ledger names must never follow symlinks or block on nonregular files.
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as source:
-        info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
-            raise ValueError("expected bounded regular file")
-        data = source.read(limit + 1)
-        if len(data) != info.st_size or len(data) > limit:
-            raise ValueError("file changed during read")
-        return data
 
 
 def execute_worker(executable, expected, image, base, candidate, output, mandatory, *, prepare_only=False):
