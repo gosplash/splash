@@ -136,3 +136,39 @@ unzip -p promotion.zip splash-app | shasum -a 256
 ```
 
 Match each archive digest to its manifest entry, then match both executable digests. The promotion receipt also names the source run, artifact and exact integration receipt. The gate stages a release artifact for later deployment.
+
+## Record protected pure-VM shadow evidence
+
+`protected_closed_vm.py` is a local reference for one closed pure-VM verification probe. The protected caller supplies a trusted reviewer Git object store and revision, a separate bare candidate object store, and an approved prebuilt Linux amd64 Splash worker that supports `closed-vm-evidence`. Hosted workflow provisioning, run authentication, and selection eligibility are separate stages. Use the ordinary full CI path for all other and mandatory suites.
+
+Commit `closed-vm-shadow.json` at the root of the reviewer repository. This example uses placeholder pins. Replace them with the approved baseline and worker revisions and the exact worker SHA-256. Preload the pinned image into the local Docker daemon for the target platform.
+
+```json
+{
+  "schemaVersion": 1,
+  "candidateRepository": "https://github.com/example/candidate",
+  "candidateRef": "refs/heads/integration",
+  "baselineCommit": "1111111111111111111111111111111111111111",
+  "sourcePath": "probe/main.splash",
+  "workerRevision": "2222222222222222222222222222222222222222",
+  "workerDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+  "workerImage": "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+  "oracle": "42\n",
+  "limits": {"instructions": 100, "frames": 4, "aggregateSlots": 16, "outputBytes": 32},
+  "mandatory": false
+}
+```
+
+Provision the candidate object store with the baseline and the configured ref at the exact candidate, then run the trusted reference checkout.
+
+```sh
+python3 -B examples/authority-review/protected_closed_vm.py \
+  --review-objects /trusted/reviewer.git --review-repository example/reviewer \
+  --review-revision "$REVIEW_SHA" --objects /trusted/candidate.git \
+  --candidate "$CANDIDATE_SHA" --worker /trusted/splash-linux-amd64 \
+  --output /trusted/new-shadow-evidence
+```
+
+The runner reads the protected profile from the specified Git revision. The candidate ref must match the expected commit. Only the named regular source blob, bounded to 64 KiB, enters each staging directory. It is staged as `main.splash` and must define `verification_probe.main`. The protected profile supplies the oracle and limits. Unavailable source is recorded and the other admitted side still replays. The worker pin is checked before execution. The isolated worker has a read-only root, worker and fixture mounts, empty `PATH`, no network, an unprivileged user, resource limits, and a fresh writable evidence mount.
+
+`shadow-receipt.json` records the two commits and trees, staged inputs, protected profile and worker identities, and the independent literal grade alongside each execution outcome. For matched evidence it also binds the exact `proposal.json` and `replay.json` bytes. Optional `--run-id` and `--attempt` record caller-supplied provenance. A zero exit means a receipt was written. Check its `evidenceStatus`, `decision`, and per-side replay status to distinguish a pass, failure, unavailable evidence, and `not_run`. When no worker attempt occurred, the receipt says so. An unavailable or mismatched worker or unverified ledger produces fallback and leaves no matched ledger attachments. An unaffected shadow proposal still requires fresh replay of both admitted sides. No receipt authorizes test skipping, promotion, or reuse of a prior result.

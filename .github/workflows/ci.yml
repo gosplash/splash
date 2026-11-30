@@ -38,6 +38,8 @@ jobs:
           oracle_image="$(jq -er '.oracleImage | strings' examples/authority-review/promotion.example.json)"
           docker pull --platform linux/amd64 "$oracle_image"
           SPLASH_TEST_GO_ARCHIVE="$archive" SPLASH_TEST_ORACLE_IMAGE="$oracle_image" \
+            SPLASH_TEST_CLOSED_VM_WORKER="$RUNNER_TEMP/splash-warehouse-vm2" \
+            SPLASH_TEST_CLOSED_VM_WORKER_REVISION="$GITHUB_SHA" \
             python3 -B -m unittest discover -s examples/authority-review -p 'test_protected_*.py' -v
 
   build:
