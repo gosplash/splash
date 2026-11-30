@@ -1,9 +1,12 @@
 """Collect the immutable Warehouse host input from one authenticated promotion run."""
 
+import argparse
 import base64
 from dataclasses import dataclass
 from io import BytesIO
+import os
 from pathlib import Path, PurePosixPath
+from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 
 from promotion_evidence import read_object, unpack_archive
@@ -19,7 +22,7 @@ from protected_promotion import DIGEST, IMAGE, GitHub, authenticate_run, authent
 from protected_review import SHA256, ReviewFailure, canonical_json, literal_path, matches, read_regular
 from protected_warehouse_staging import (
     LINK_FIELDS, LOCAL_RECEIPT, SELECTIONS, TYPED_ORDER_ORACLE_KIND, TYPED_ORDER_PROMOTION_ID_PREFIX,
-    TYPED_ORDER_SELECTION,
+    TYPED_ORDER_SELECTION, publish_release,
 )
 
 
@@ -207,3 +210,38 @@ def _collect_warehouse_admission_input(policy, workflow_id, run_id, artifact_id,
         return WarehouseAdmissionInput(envelope, sha256(files[HOSTED_RECEIPT]))
     except (AttributeError, KeyError, RecursionError, TypeError, ValueError) as err:
         raise ReviewFailure("invalid_warehouse_admission_evidence") from err
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Stage authenticated input for a typed Warehouse deployment.")
+    parser.add_argument("--policy", required=True, type=Path, help="supervisor-owned concrete schema-2 policy")
+    parser.add_argument("--workflow-id", required=True, type=int, help="supervisor-pinned promotion workflow ID")
+    parser.add_argument("--run-id", required=True, type=int, help="first-attempt promotion run ID")
+    parser.add_argument("--artifact-id", required=True, type=int, help="typed promotion artifact ID")
+    parser.add_argument("--output", required=True, type=Path, help="new directory under a supervisor-owned parent")
+    args = parser.parse_args(argv)
+
+    try:
+        output = args.output.absolute()
+        if os.path.lexists(output):
+            raise ReviewFailure("warehouse_admission_output_exists")
+        policy = read_object(read_regular(args.policy, 64 * 1024))
+        admitted = collect_warehouse_typed_order_admission_input(policy, args.workflow_id, args.run_id, args.artifact_id)
+        envelope = read_object(admitted.envelope)
+        target = {
+            "role": "commit",
+            "receiptSha256": admitted.receipt_sha256,
+            "artifactSha256": sha256(base64.b64decode(envelope["commit"], validate=True)),
+        }
+        with TemporaryDirectory(prefix=".splash-warehouse-admission-", dir=output.parent) as temporary:
+            prepared = Path(temporary) / "input"
+            prepared.mkdir(mode=0o700)
+            (prepared / "envelope.json").write_bytes(admitted.envelope)
+            (prepared / "target.json").write_bytes(canonical_json(target))
+            publish_release(prepared, output)
+    except (OSError, ReviewFailure, ValueError, RecursionError, TimeoutExpired) as err:
+        parser.exit(1, f"Warehouse admission failed ({err})\n")
+
+
+if __name__ == "__main__":
+    main()

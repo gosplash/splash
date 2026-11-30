@@ -1,10 +1,12 @@
 import base64
+from contextlib import redirect_stderr
 from copy import deepcopy
 from dataclasses import replace
-from io import BytesIO
+from io import BytesIO, StringIO
 import json
 import subprocess
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from protected_hosted_warehouse_promotion import (
@@ -12,7 +14,7 @@ from protected_hosted_warehouse_promotion import (
 )
 from protected_review import ReviewFailure, canonical_json
 from protected_warehouse_admission_input import (
-    collect_warehouse_admission_input, collect_warehouse_typed_order_admission_input,
+    collect_warehouse_admission_input, collect_warehouse_typed_order_admission_input, main,
 )
 from test_protected_governed_build import FIXTURE, REPO, sha256
 from test_protected_hosted_warehouse_promotion import HostedWarehousePromotionFixture
@@ -191,6 +193,43 @@ class WarehouseAdmissionInputTests(HostedWarehousePromotionFixture):
         self.assertNotEqual(raw.receipt_sha256, result.receipt_sha256)
         self.assertEqual(raw.receipt_sha256, sha256(files[fields["hostedReceipt"]]))
         self.assertEqual(base64.b64decode(json.loads(raw.envelope)["hostedReceipt"]), files[fields["hostedReceipt"]])
+
+    def test_supervisor_stages_exact_envelope_and_separate_target(self):
+        policy, provider, files = self.promotion_fixture(typed_order=True)
+        policy_path = self.root / "supervisor-policy.json"
+        policy_path.write_bytes(canonical_json(policy))
+        output = self.root / "admitted"
+        args = ["--policy", str(policy_path), "--workflow-id", "71", "--run-id", "81",
+                "--artifact-id", "91", "--output", str(output)]
+        with patch("protected_warehouse_admission_input.GitHub", return_value=provider):
+            with redirect_stderr(StringIO()) as diagnostic, self.assertRaises(SystemExit) as error:
+                main([*args, "--workflow-id", "72"])
+            self.assertEqual(error.exception.code, 1)
+            self.assertIn("run_metadata_mismatch", diagnostic.getvalue())
+            self.assertFalse(output.exists())
+            self.assertEqual(provider.downloads, [])
+
+            main(args)
+            expected = {
+                "hostedReceipt": "hosted-promotion-receipt.json", "localReceipt": "promotion-receipt.json",
+                "commit": "commit.spb",
+            }
+            envelope = canonical_json({
+                field: base64.b64encode(files[name]).decode("ascii") for field, name in expected.items()
+            })
+            target = {
+                "role": "commit", "receiptSha256": sha256(files[expected["hostedReceipt"]]),
+                "artifactSha256": sha256(files[expected["commit"]]),
+            }
+            self.assertEqual(set(path.name for path in output.iterdir()), {"envelope.json", "target.json"})
+            self.assertEqual((output / "envelope.json").read_bytes(), envelope)
+            self.assertEqual((output / "target.json").read_bytes(), canonical_json(target))
+            self.assertEqual(output.stat().st_mode & 0o077, 0)
+
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                main(args)
+            self.assertEqual((output / "envelope.json").read_bytes(), envelope)
+            self.assertEqual((output / "target.json").read_bytes(), canonical_json(target))
 
     def test_typed_collector_output_admits_the_exact_go_runtime(self):
         policy, provider, files = self.promotion_fixture(typed_order=True)

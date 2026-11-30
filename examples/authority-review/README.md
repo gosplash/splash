@@ -178,7 +178,7 @@ The trusted supervisor sends `envelope` to the prebuilt [Warehouse host](../ware
 
 Use `protected_warehouse_admission_input.collect_warehouse_typed_order_admission_input(policy, workflow_id, run_id, artifact_id)` with the supervisor's schema-2 policy and pinned promotion workflow ID. It authenticates the first-attempt promotion run and its `splash-promoted-warehouse-typed-order` archive, checks the current promotion, candidate and commit-reviewer refs before and after capture, and verifies the typed hosted identity, local receipt linkage, and exact profile-3 selection and frame.
 
-The result contains a canonical base64 envelope with `hostedReceipt`, `localReceipt`, and `commit`, alongside the lowercase SHA-256 of the exact archived outer receipt. Keep the pin separate from the envelope. The local conformance fixture authenticates simulated hosted metadata against real locally protected build evidence. Live hosted validation and public Go runtime admission are separate stages.
+The result contains a canonical base64 envelope with `hostedReceipt`, `localReceipt`, and `commit`, alongside the lowercase SHA-256 of the exact archived outer receipt. Keep the pin separate from the envelope. The local conformance fixture authenticates simulated hosted metadata against real locally protected build evidence. The [typed deployment handoff](../warehouse-durable-reservation/README.md#stage-and-run-a-hosted-typed-promotion) stages the authenticated envelope and separate pins for the supervisor and issuer.
 
 ## Independently verify and stage a native release
 

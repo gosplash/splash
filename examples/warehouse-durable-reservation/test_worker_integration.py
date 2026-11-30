@@ -47,7 +47,7 @@ class DurableWorkerTests(unittest.TestCase):
         sys.path.insert(0, str(REPO / "examples/authority-review"))
         import test_protected_warehouse_admission_input as admission_test
         from protected_warehouse_admission_input import (
-            collect_warehouse_admission_input, collect_warehouse_typed_order_admission_input,
+            collect_warehouse_admission_input, main as stage_typed_admission,
         )
         from test_protected_warehouse_staging import TRANSCRIPT
 
@@ -58,21 +58,32 @@ class DurableWorkerTests(unittest.TestCase):
         fixture.setUpClass()
         cls.addClassCleanup(fixture.doCleanups)
         fixture.setUp()
+        staged_target = None
         if cls.typed_order:
             policy, provider, _ = fixture.promotion_fixture(typed_order=True)
-            admitted = collect_warehouse_typed_order_admission_input(policy, 71, 81, 91, provider=provider)
+            policy_path = cls.fixture_dir / "supervisor-policy.json"
+            policy_path.write_text(json.dumps(policy), encoding="utf-8")
+            output = cls.fixture_dir / "admitted"
+            with patch("protected_warehouse_admission_input.GitHub", return_value=provider):
+                stage_typed_admission(["--policy", str(policy_path), "--workflow-id", "71", "--run-id", "81",
+                                       "--artifact-id", "91", "--output", str(output)])
+            cls.envelope = output / "envelope.json"
+            staged_target = json.loads((output / "target.json").read_bytes())
+            cls.pin = staged_target["receiptSha256"]
         else:
             policy, provider, _ = fixture.promotion_fixture(authorized=True)
             admitted = collect_warehouse_admission_input(policy, 71, 81, 91, provider=provider)
-        cls.pin = admitted.receipt_sha256
-        cls.envelope = cls.fixture_dir / "promoted.json"
-        cls.envelope.write_bytes(admitted.envelope)
-        staged = json.loads(admitted.envelope)
+            cls.envelope = cls.fixture_dir / "promoted.json"
+            cls.envelope.write_bytes(admitted.envelope)
+            cls.pin = admitted.receipt_sha256
+        staged = json.loads(cls.envelope.read_bytes())
         receipt = base64.b64decode(staged["hostedReceipt"], validate=True)
         commit = base64.b64decode(staged["commit"], validate=True)
         if hashlib.sha256(receipt).hexdigest() != cls.pin:
             raise AssertionError("collector pin did not match the exact hosted receipt bytes")
         cls.target = {"receiptSha256": cls.pin, "role": "commit", "artifactSha256": hashlib.sha256(commit).hexdigest()}
+        if staged_target is not None and staged_target != cls.target:
+            raise AssertionError("staged target did not match the exact hosted receipt and bytecode")
         if not cls.typed_order:
             empty = cls.fixture_dir / "empty"
             empty.mkdir()
