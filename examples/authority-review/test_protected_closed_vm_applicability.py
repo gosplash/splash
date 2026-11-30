@@ -11,7 +11,7 @@ from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from protected_closed_vm import CASE_ID
-from protected_closed_vm_hosted import WORKFLOW_PATH, WORKER_REPOSITORY
+from protected_closed_vm_hosted import PREPARATION_ENVELOPE, WORKFLOW_PATH, WORKER_REPOSITORY
 from protected_promotion import GitHub
 from protected_review import ReviewFailure, canonical_json
 from test_protected_closed_vm import digest, replace_proposal, simulate_worker
@@ -74,11 +74,14 @@ class ApplicabilityTests(unittest.TestCase):
         original = self.fixture.worker if repository == WORKER_REPOSITORY else self.fixture.objects
         self.fixture.git(self.fixture.root, "clone", "--quiet", "--bare", original, destination)
 
-    def capture_run(self, index, source, *, runner=simulate_worker):
-        from protected_closed_vm import run_shadow
+    def capture_run(self, index, source, *, runner=simulate_worker, preparation=False):
+        from protected_closed_vm import run_preparation, run_shadow
         from protected_closed_vm_hosted import run_hosted
 
-        self.fixture.source_path.write_bytes(source)
+        if source is None:
+            self.fixture.source_path.unlink()
+        else:
+            self.fixture.source_path.write_bytes(source)
         (self.fixture.candidate / "outside.txt").write_text(f"outside checkout change {index}")
         candidate = self.fixture.commit(self.fixture.candidate)
         self.fixture.git(self.fixture.objects, "fetch", "--quiet", self.fixture.candidate, f"+{candidate}:{GIT_REF}")
@@ -90,17 +93,23 @@ class ApplicabilityTests(unittest.TestCase):
         bundle = self.fixture.root / f"run-{run}"
 
         api = RepositoryAPI(self.revision)
+        handle = self.Pin(candidate, run, artifact)
+        if preparation:
+            api.run = self.run_metadata(index, handle, preparation=True)
         with (
             patch("protected_closed_vm_hosted.provision_candidate", return_value=self.fixture.objects),
             patch("protected_closed_vm_hosted.provision_worker", side_effect=self.fixture.bootstrap_worker),
             patch("protected_closed_vm_hosted.provision_image"),
             patch("protected_closed_vm_hosted.run_shadow",
                   side_effect=lambda *args, **kwargs: run_shadow(*args, **kwargs, runner=runner)),
+            patch("protected_closed_vm_hosted.run_preparation",
+                  side_effect=lambda *args, **kwargs: run_preparation(*args, **kwargs, runner=runner)),
         ):
-            run_hosted(self.fixture.reviewer / ".git", context, candidate, bundle, provider=api)
-        return self.Pin(candidate, run, artifact), bundle
+            run_hosted(self.fixture.reviewer / ".git", context, candidate, bundle, provider=api,
+                       mode="prepare_only" if preparation else "shadow")
+        return handle, bundle
 
-    def package(self, index, pin, bundle):
+    def package(self, index, pin, bundle, *, preparation=False):
         archive_path = self.fixture.root / f"artifact-{pin.artifact_id}.zip"
         contents = {path.name: path.read_bytes() for path in bundle.iterdir()}
         if index in self.archive_changes:
@@ -112,37 +121,56 @@ class ApplicabilityTests(unittest.TestCase):
         archive = archive_path.read_bytes()
         self.api.archives[route + "/zip"] = archive_path
         self.api.metadata[route] = {
-            "id": pin.artifact_id, "name": "splash-closed-vm-shadow", "expired": False,
+            "id": pin.artifact_id, "name": "splash-closed-vm-preparation" if preparation else "splash-closed-vm-shadow",
+            "expired": False,
             "size_in_bytes": len(archive), "digest": digest(archive), "created_at": f"2026-11-30T00:0{index}:10Z",
             "workflow_run": {"id": pin.run_id, "repository_id": REPOSITORY_ID,
                              "head_repository_id": REPOSITORY_ID, "head_branch": "main",
                              "head_sha": self.revision},
         }
-        self.api.metadata[f"repos/{REVIEWER}/actions/runs/{pin.run_id}"] = {
+        self.api.metadata[f"repos/{REVIEWER}/actions/runs/{pin.run_id}"] = self.run_metadata(
+            index, pin, preparation=preparation,
+        )
+
+    def run_metadata(self, index, pin, *, preparation=False):
+        title = "Closed VM preparation" if preparation else "Closed VM shadow"
+        return {
             "id": pin.run_id, "status": "completed", "conclusion": "success", "run_attempt": 1,
             "event": "workflow_dispatch", "path": WORKFLOW_PATH, "workflow_id": WORKFLOW_ID,
             "head_branch": "main", "head_sha": self.revision, "repository": {"id": REPOSITORY_ID},
-            "head_repository": {"id": REPOSITORY_ID}, "display_title": f"Closed VM shadow · {pin.candidate}",
+            "head_repository": {"id": REPOSITORY_ID}, "display_title": f"{title} · {pin.candidate}",
             "run_number": index + 50, "created_at": f"2026-11-30T00:0{index}:00Z",
             "run_started_at": f"2026-11-30T00:0{index}:01Z", "updated_at": f"2026-11-30T00:0{index}:15Z",
         }
 
     def evidence(self, before=b"module verification_probe\nfn main() { println(42) }\n",
-                 after=None, *, prior_runner=simulate_worker, current_runner=simulate_worker):
+                 after=None, *, prior_runner=simulate_worker, current_runner=None,
+                 preparation=False, absent_current=False):
+        if current_runner is None:
+            if preparation:
+                from test_protected_closed_vm_preparation import simulate_preparation
+
+                current_runner = simulate_preparation
+            else:
+                current_runner = simulate_worker
         self.context = {
             "repository": REVIEWER, "repositoryId": REPOSITORY_ID, "branch": "main",
             "revision": self.revision, "workflow": WORKFLOW_PATH,
         }
         (self.prior, prior_bundle) = self.capture_run(0, before, runner=prior_runner)
-        (self.current, current_bundle) = self.capture_run(1, before if after is None else after,
-                                                         runner=current_runner)
+        current_source = None if absent_current else (before if after is None else after)
+        (self.current, current_bundle) = self.capture_run(
+            1, current_source, runner=current_runner, preparation=preparation,
+        )
         self.api = EvidenceAPI(self.fixture, self.revision, self.current.candidate)
         self.package(0, self.prior, prior_bundle)
-        self.package(1, self.current, current_bundle)
+        self.package(1, self.current, current_bundle, preparation=preparation)
 
-    def report(self, *, prior=None, current=None):
+    def report(self, *, prior=None, current=None, prospective=False):
         with patch("protected_closed_vm_applicability.fetch_public", side_effect=self.capture_public):
-            return self.assess(self.policy_path, prior or self.prior, current or self.current, provider=self.api)
+            options = {"current_preparation": True} if prospective else {}
+            return self.assess(self.policy_path, prior or self.prior, current or self.current,
+                               provider=self.api, **options)
 
     def assert_fresh(self, report, reason):
         self.assertEqual(report["status"], "fresh_replay_required", report)
@@ -311,6 +339,166 @@ class ApplicabilityTests(unittest.TestCase):
         self.archive_changes[0] = alter_worker_tree
         self.evidence()
         self.assert_fresh(self.report(), "prior_shadow_environment_mismatch")
+
+
+    def assert_prospective(self, report, preparation_status):
+        self.assertEqual(report["mode"], "prospective")
+        self.assertIs(report["fullReplayRequired"], True)
+        self.assertIs(report["ordinaryFullCIRequired"], True)
+        current = report["cases"][0]["current"]
+        self.assertTrue({"replayStatus", "literalGrade", "replayReason", "outputDigest"}.isdisjoint(current))
+        self.assertEqual(current["preparationStatus"], preparation_status)
+        return current
+
+    def test_prospective_reuses_prior_pass_only_as_hypothetical_match(self):
+        self.evidence(preparation=True)
+        report = self.report(prospective=True)
+        self.assertEqual(report["status"], "applicable", report)
+        current = self.assert_prospective(report, "ready")
+        self.assertEqual(current["admission"], "admitted")
+        self.assertEqual(current["commit"], self.current.candidate)
+        case = report["cases"][0]
+        self.assertEqual(case["prior"]["replayStatus"], "passed")
+        self.assertEqual(case["prior"]["baselineReplay"]["status"], "passed")
+        self.assertNotEqual(case["prior"]["commit"], current["commit"])
+        self.assertEqual(report, self.report(prospective=True))
+
+    def test_prospective_changed_source_requires_replay_even_with_ready_preparation(self):
+        self.evidence(after=b"module verification_probe\nfn main() { println(7 * 6) }\n", preparation=True)
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "candidate_closed_inputs_changed")
+        self.assert_prospective(report, "ready")
+
+    def test_current_ready_cannot_make_a_failed_prior_candidate_applicable(self):
+        self.evidence(before=b"module verification_probe\nfn main() { println(41) }\n", preparation=True)
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "prior_literal_not_passed")
+        self.assert_prospective(report, "ready")
+        self.assertEqual(report["cases"][0]["prior"]["replayStatus"], "failed")
+
+    def test_current_ready_cannot_make_a_failed_prior_base_applicable(self):
+        self.fixture.source_path.write_bytes(b"module verification_probe\nfn main() { println(41) }\n")
+        base = self.fixture.commit(self.fixture.candidate)
+        self.fixture.profile["baselineCommit"] = base
+        self.revision = self.fixture.review_context()["revision"]
+        self.policy_path.write_bytes(canonical_json({**self.policy, "reviewRevision": self.revision}))
+        self.evidence(preparation=True)
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "prior_baseline_literal_not_passed")
+        self.assert_prospective(report, "ready")
+        self.assertEqual(report["cases"][0]["prior"]["baselineReplay"]["status"], "failed")
+
+    def test_prospective_requires_matching_base_bytecode(self):
+        def change_base(*args):
+            simulate_worker(*args)
+            bytecode = digest(b"different base bytecode")
+            replace_proposal(args[-2], lambda proposal: proposal["base"].update(bytecodeDigest=bytecode),
+                             change_replay=lambda replay: replay["base"].update(bytecodeDigest=bytecode))
+
+        self.evidence(prior_runner=change_base, preparation=True)
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "baseline_evidence_changed")
+        self.assert_prospective(report, "ready")
+
+    def test_current_preparation_fallback_retains_reasons_without_an_observation(self):
+        self.evidence(preparation=True, absent_current=True)
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "current_preparation_fallback")
+        current = self.assert_prospective(report, "fallback")
+        self.assertEqual(current["preparationReasons"], ["candidate:source_unavailable"])
+
+    def test_current_preparation_unavailable_retains_originating_reason(self):
+        def unavailable(*args):
+            raise ReviewFailure("worker_execution_unavailable")
+
+        self.evidence(preparation=True, current_runner=unavailable)
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "current_preparation_unavailable")
+        current = self.assert_prospective(report, "unavailable")
+        self.assertEqual(current["preparationReason"], "worker_execution_unavailable")
+
+    def test_paired_shadow_assessor_cannot_use_a_current_preparation_run(self):
+        self.evidence(preparation=True)
+        self.assert_fresh(self.report(), "current_run_metadata_mismatch")
+
+    def test_prospective_assessor_cannot_use_a_current_replay_run(self):
+        self.evidence()
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "current_run_metadata_mismatch")
+        self.assert_prospective(report, "unavailable")
+
+    def test_prospective_checks_artifact_name_and_distinct_inventory(self):
+        self.archive_changes[1] = lambda contents: contents.update({"replay.json": b"{}"})
+        self.evidence(preparation=True)
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "current_invalid_preparation_inventory")
+        self.assert_prospective(report, "unavailable")
+        artifact = self.api.metadata[f"repos/{REVIEWER}/actions/artifacts/{self.current.artifact_id}"]
+        with patch.dict(artifact, {"name": "splash-closed-vm-shadow"}):
+            self.assert_fresh(self.report(prospective=True), "current_artifact_metadata_mismatch")
+
+    def test_prospective_checks_file_binding_and_dispatch_profile(self):
+        def alter_dispatch(contents):
+            envelope = json.loads(contents[PREPARATION_ENVELOPE])
+            envelope["dispatch"]["workflowId"] += 1
+            contents[PREPARATION_ENVELOPE] = canonical_json(envelope)
+
+        self.archive_changes[1] = alter_dispatch
+        self.evidence(preparation=True)
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "current_preparation_envelope_mismatch")
+        self.assert_prospective(report, "unavailable")
+
+    def test_prospective_rejects_staged_receipt_byte_disagreement(self):
+        self.archive_changes[1] = lambda files: files.update(
+            {"preparation-receipt.json": files["preparation-receipt.json"] + b"\n"},
+        )
+        self.evidence(preparation=True)
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "current_preparation_file_digest_mismatch")
+        self.assert_prospective(report, "unavailable")
+
+    def test_prospective_requires_equal_worker_source_archive(self):
+        def change_worker_archive(contents):
+            envelope = json.loads(contents[PREPARATION_ENVELOPE])
+            envelope["inputs"]["worker"]["archiveDigest"] = digest(b"different worker source archive")
+            contents[PREPARATION_ENVELOPE] = canonical_json(envelope)
+
+        self.archive_changes[1] = change_worker_archive
+        self.evidence(preparation=True)
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "shadow_environment_mismatch")
+        self.assert_prospective(report, "ready")
+
+    def test_prospective_mandatory_stays_required_with_ready_preparation(self):
+        self.fixture.profile["mandatory"] = True
+        self.revision = self.fixture.review_context()["revision"]
+        self.policy_path.write_bytes(canonical_json({**self.policy, "reviewRevision": self.revision}))
+        self.evidence(preparation=True)
+        report = self.report(prospective=True)
+        self.assert_fresh(report, "mandatory_obligation")
+        self.assert_prospective(report, "ready")
+
+    def test_prospective_rechecks_artifact_metadata_after_read(self):
+        self.evidence(preparation=True)
+        download = self.api.download
+
+        def change_metadata(route, destination, **kwargs):
+            download(route, destination, **kwargs)
+            if route.endswith(f"/{self.current.artifact_id}/zip"):
+                artifact = self.api.metadata[route.removesuffix("/zip")]
+                artifact["digest"] = digest(b"changed archive")
+
+        with patch.object(self.api, "download", side_effect=change_metadata):
+            self.assert_fresh(self.report(prospective=True), "current_artifact_metadata_changed")
+
+    def test_prospective_rejects_same_second_dispatch_and_stale_ref(self):
+        self.evidence(preparation=True)
+        run = self.api.metadata[f"repos/{REVIEWER}/actions/runs/{self.current.run_id}"]
+        with patch.dict(run, {"created_at": "2026-11-30T00:00:15Z"}):
+            self.assert_fresh(self.report(prospective=True), "run_order_mismatch")
+        with patch.object(self.api, "current", self.prior.candidate):
+            self.assert_fresh(self.report(prospective=True), "candidate_commit_mismatch")
 
 
 class BoundedDownloadTests(unittest.TestCase):
