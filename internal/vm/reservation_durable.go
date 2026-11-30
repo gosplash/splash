@@ -126,10 +126,18 @@ func (runtime *Runtime) RunMainWithDurableReservationBatchContext(ctx context.Co
 		return DurableReservationBatchDisposition{}, &Error{Code: InvalidInvocation, Detail: "durable reservation requires a promoted Warehouse commit"}
 	}
 	run := durableReservationInvocation{access: access, target: target}
-	err := runtime.runMain(ctx, HostAccess{
-		ReservationBatch:   InventoryReservationBatchAccess{Audit: access.Audit},
-		durableReservation: &run,
-	}, nil)
+	err := runtime.runMain(ctx, run.host(), nil)
+	return run.disposition, run.finish(ctx, err)
+}
+
+func (run *durableReservationInvocation) host() HostAccess {
+	return HostAccess{
+		ReservationBatch:   InventoryReservationBatchAccess{Audit: run.access.Audit},
+		durableReservation: run,
+	}
+}
+
+func (run *durableReservationInvocation) finish(ctx context.Context, err error) error {
 	if err == nil {
 		err = ctx.Err()
 	} else if run.disposition.State == BatchUnknown {
@@ -137,7 +145,7 @@ func (runtime *Runtime) RunMainWithDurableReservationBatchContext(ctx context.Co
 			err = errors.Join(err, cancelErr)
 		}
 	}
-	return run.disposition, err
+	return err
 }
 
 func (run *durableReservationInvocation) dispatch(ctx context.Context, operation hostops.Contract, request ReservationBatchRequest) (int64, *Error, error) {

@@ -32,7 +32,7 @@ fn main() {}
 		t.Fatalf("verification returned %+v, %v", report, err)
 	}
 	declaration := ir.ToolDeclaration{Path: "warehouse.splash", Module: "warehouse", Name: "stock"}
-	program, err := verified.lowerVMTools(declaration)
+	program, err := verified.lowerVMTools(declaration, ir.InventoryLookupTool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ fn main() {}
 		{"owner", "does not match its owned function and signature", func(e *ir.ToolExport) { e.Declaration.Path = "other.splash" }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			program, err := verified.lowerVMTools(declaration)
+			program, err := verified.lowerVMTools(declaration, ir.InventoryLookupTool)
 			if err != nil {
 				t.Fatal(err)
 			}

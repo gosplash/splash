@@ -37,6 +37,7 @@ func unsupported(source token.Position, detail string) *AdmissionError {
 type VMToolBinding struct {
 	Function    *ast.FunctionDecl
 	Declaration ir.ToolDeclaration
+	ABI         ir.ToolABI
 }
 
 // VMSourceApprovalCapture provides the verified capture and declaration paths
@@ -49,10 +50,14 @@ type VMSourceApprovalCapture struct {
 // LowerVM consumes the captured typed modules and their resolved bindings.
 func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, tool *VMToolBinding, approvalCapture *VMSourceApprovalCapture) (ir.Program, error) {
 	readEffect, _ := effects.Lookup(string(hostops.InventoryLookup().Capability))
-	supportedHostEffects := readEffect
-	if tool == nil {
-		writeEffect, _ := effects.Lookup(string(hostops.InventoryReserve().Capability))
-		supportedHostEffects |= writeEffect
+	writeEffect, _ := effects.Lookup(string(hostops.InventoryReserveBatch().Capability))
+	toolEffect, toolEffectName := readEffect, "inventory read"
+	supportedHostEffects := readEffect | writeEffect
+	if tool != nil {
+		if tool.ABI == ir.InventoryBatchOrderTool {
+			toolEffect, toolEffectName = writeEffect, "inventory batch write"
+		}
+		supportedHostEffects = toolEffect
 	}
 	hostEffects := make(map[*ast.FunctionDecl]effects.EffectSet)
 	for _, summary := range summaries {
@@ -132,8 +137,8 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, too
 					}
 					annotations = slices.Delete(slices.Clone(annotations), approvalIndex, approvalIndex+1)
 				}
-				if tool != nil && tool.Function == d && (len(annotations) != len(d.Annotations)-1 || declared != readEffect || hostEffects[d] != readEffect) {
-					return ir.Program{}, unsupported(d.Pos(), "VM tool requires a complete checked inventory read")
+				if tool != nil && tool.Function == d && (len(annotations) != len(d.Annotations)-1 || declared != toolEffect || hostEffects[d] != toolEffect) {
+					return ir.Program{}, unsupported(d.Pos(), "VM tool requires a complete checked "+toolEffectName)
 				}
 				staticSandbox := len(annotations) == 1 && annotations[0].Kind == ast.AnnotSandbox && len(annotations[0].Args) != 0
 				supportedEffects := len(d.Effects) == 0 || declared != effects.None && hostEffects[d] == declared
@@ -174,12 +179,18 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, too
 		}
 		if tool != nil && tool.Function == fn {
 			checked, ok := owned.module.Types[fn].(*types.FunctionType)
-			if !ok || len(checked.Params) != 1 || kinds.value(checked.Params[0]) != ir.Int || kinds.value(checked.Return) != ir.IntOptional {
-				return ir.Program{}, unsupported(fn.Pos(), "VM tool requires the checked signature Int to Int?")
+			if !ok || !slices.EqualFunc(checked.Params, signature.Params, func(param types.Type, kind ir.Kind) bool {
+				return kinds.value(param) == kind
+			}) || kinds.value(checked.Return) != signature.Result || !tool.ABI.Matches(signature.Params, signature.Result) {
+				expected := "Int to Int?"
+				if tool.ABI == ir.InventoryBatchOrderTool {
+					expected = "(Int, Int, Int, Int) to Int?"
+				}
+				return ir.Program{}, unsupported(fn.Pos(), "VM tool requires the checked signature "+expected)
 			}
 			signature.Tool = tool.Declaration
 			program.ToolExports = append(program.ToolExports, ir.ToolExport{
-				Declaration: tool.Declaration, Function: id, Parameter: ir.Int, Result: ir.IntOptional,
+				Declaration: tool.Declaration, Function: id, ABI: tool.ABI, Parameter: ir.Int, Result: ir.IntOptional,
 			})
 		}
 		if owned.approved {
