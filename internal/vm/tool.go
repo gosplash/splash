@@ -16,7 +16,7 @@ func (runtime *Runtime) InvokeInventoryTool(declaration ir.ToolDeclaration, args
 		return ToolResult{}, &Error{Code: ToolInvocationDenied, Detail: "requested tool is unavailable"}
 	}
 	functionID := exports[0].Function
-	fn := runtime.program.Functions[functionID]
+	fn := &runtime.program.Functions[functionID]
 	if len(args) != 1 {
 		return ToolResult{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "tool requires one argument"}
 	}

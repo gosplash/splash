@@ -65,13 +65,15 @@ func (kind Kind) String() string {
 }
 
 type Program struct {
-	Records     []Record
-	Enums       []Enum
-	Composites  CompositeTypes
-	Functions   []Function
-	HostImports []HostImport
-	ToolExports []ToolExport
-	Entry       int
+	Records               []Record
+	Enums                 []Enum
+	Composites            CompositeTypes
+	Functions             []Function
+	HostImports           []HostImport
+	ToolExports           []ToolExport
+	SourceApprovalCapture string
+	SourceApprovalGates   []SourceApprovalGate
+	Entry                 int
 }
 
 // Record holds declaration-order field types. Its table index is its nominal
@@ -237,12 +239,13 @@ func (types CompositeTypes) ValidateSchemas(records []Record, enums []Enum) erro
 }
 
 type Function struct {
-	Params []Kind
-	Result Kind
-	Locals []Kind // Parameters occupy the first slots.
-	Tool   ToolDeclaration
-	Blocks []Block
-	Source token.Position
+	Params         []Kind
+	Result         Kind
+	Locals         []Kind // Parameters occupy the first slots.
+	Tool           ToolDeclaration
+	SourceApproval SourceDeclaration
+	Blocks         []Block
+	Source         token.Position
 }
 
 type Block struct {
@@ -359,6 +362,13 @@ func Validate(program Program) error {
 		fn := program.Functions[index]
 		return fn.Tool, fn.Params, fn.Result
 	}); err != nil {
+		return &ValidationError{Detail: err.Error()}
+	}
+	if err := ValidateSourceApprovalGates(program.SourceApprovalCapture, program.SourceApprovalGates,
+		program.Entry, len(program.ToolExports), len(program.Functions), func(index int) (SourceDeclaration, []Kind, Kind) {
+			fn := program.Functions[index]
+			return fn.SourceApproval, fn.Params, fn.Result
+		}); err != nil {
 		return &ValidationError{Detail: err.Error()}
 	}
 	for _, function := range program.Functions {

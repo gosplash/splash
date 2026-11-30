@@ -1,0 +1,115 @@
+package vm
+
+import (
+	"sync"
+	"time"
+
+	"gosplash.dev/splash/internal/ir"
+)
+
+// SourceApprovalRequest contains the exact checked Int request in a source capture.
+type SourceApprovalRequest struct {
+	CaptureID   string
+	Declaration ir.SourceDeclaration
+	Argument    int64
+}
+
+// SourceAuthorization is the exact invocation approved by the trusted host.
+type SourceAuthorization struct {
+	Request   SourceApprovalRequest
+	Identity  InvocationIdentity
+	ExpiresAt time.Time
+}
+
+// SourceApproval holds one issuance. Copies share its consumption state.
+type SourceApproval struct {
+	state *sourceApprovalState
+}
+
+type sourceApprovalState struct {
+	authorization SourceAuthorization
+	use           approvalUse
+}
+
+// NewSourceApproval issues approval using a snapshot of the host's decision.
+func NewSourceApproval(authorization SourceAuthorization) *SourceApproval {
+	return &SourceApproval{state: &sourceApprovalState{authorization: authorization}}
+}
+
+// SourceApprovalAccess supplies trusted context for one ordinary VM run.
+// The clock and audit callback must support concurrent use if shared.
+type SourceApprovalAccess struct {
+	Identity InvocationIdentity
+	Approval *SourceApproval
+	Clock    func() time.Time
+	Audit    func(SourceApprovalAudit)
+}
+
+type SourceApprovalOutcome string
+
+const (
+	SourceDenied          SourceApprovalOutcome = "denied"
+	SourceBudgetExhausted SourceApprovalOutcome = "budget_exhausted"
+	SourceAdmitted        SourceApprovalOutcome = "admitted"
+	SourceReturned        SourceApprovalOutcome = "returned"
+	SourceInterrupted     SourceApprovalOutcome = "interrupted"
+)
+
+// SourceApprovalAudit carries redacted gate evidence for an approved function.
+type SourceApprovalAudit struct {
+	CaptureID   string
+	Declaration ir.SourceDeclaration
+	Outcome     SourceApprovalOutcome
+}
+
+func (access SourceApprovalAccess) admit(request SourceApprovalRequest) bool {
+	if access.Identity.Principal == "" || access.Identity.Invocation == "" ||
+		access.Approval == nil || access.Approval.state == nil || access.Clock == nil {
+		return false
+	}
+	state := access.Approval.state
+	authorization := state.authorization
+	return authorization.Request == request && authorization.Identity == access.Identity &&
+		!authorization.ExpiresAt.IsZero() && state.use.consume(access.Clock, authorization.ExpiresAt)
+}
+
+func (runtime *Runtime) auditSourceApproval(access SourceApprovalAccess, declaration ir.SourceDeclaration, outcome SourceApprovalOutcome) {
+	if access.Audit != nil && declaration != (ir.SourceDeclaration{}) {
+		access.Audit(SourceApprovalAudit{
+			CaptureID: runtime.program.SourceApprovalCapture, Declaration: declaration, Outcome: outcome,
+		})
+	}
+}
+
+func (runtime *Runtime) admitSourceApproval(access SourceApprovalAccess, declaration ir.SourceDeclaration, argument int64) bool {
+	outcome := SourceDenied
+	admitted := access.admit(SourceApprovalRequest{
+		CaptureID: runtime.program.SourceApprovalCapture, Declaration: declaration, Argument: argument,
+	})
+	if admitted {
+		outcome = SourceAdmitted
+	}
+	runtime.auditSourceApproval(access, declaration, outcome)
+	return admitted
+}
+
+const sourceApprovalRequired = "function requires an active source approval for the exact request and invocation"
+
+type approvalUse struct {
+	mu       sync.Mutex
+	consumed bool
+}
+
+func (state *approvalUse) consume(clock func() time.Time, expiry time.Time) bool {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.consumed {
+		return false
+	}
+	now := clock()
+	if now.IsZero() || !now.Before(expiry) {
+		return false
+	}
+	state.consumed = true
+	return true
+}

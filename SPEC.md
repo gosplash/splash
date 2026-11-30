@@ -451,7 +451,9 @@ Source verification rejects a resolved call path from an agent root to a `redlin
 approve fn charge_card(customer_id: Int, amount_cents: Int) needs Net -> Charge { ... }
 ```
 
-The Go backend inserts an approval check before the function body and propagates denial as an error through supported resolved calls. At runtime, the registered `ApprovalAdapter` decides whether the body can run. The default adapter prompts on standard input. Slack and webhook adapters remain proposed. The experimental VM rejects approval declarations at admission. [Go error propagation](#114-the-agent-error-boundary)
+The Go backend inserts an approval check before the function body and propagates denial as an error through supported resolved calls. At runtime, the registered `ApprovalAdapter` decides whether the body can run. The default adapter prompts on standard input. Slack and webhook adapters remain proposed. [Go error propagation](#114-the-agent-error-boundary)
+
+In ordinary verified VM programs, `approve fn` supports the checked signature `Int -> Int`. The trusted host must supply an unexpired, single-use approval for the captured analysis, the owning declaration, the exact signed `Int` argument, and the authenticated principal and invocation. The VM checks the approval before it enters the function. Denial ends the invocation with `SPLASH_VM_SOURCE_APPROVAL_DENIED`. Host operations still require their own authority. The CLI supplies empty authority. [VM approval scope and limits](docs/design/splash-ir-and-vm.md#source-level-approval)
 
 ### 6.4 `@agent_allowed`
 
@@ -763,7 +765,7 @@ Source verification checks the supported approval call paths. The adapter enforc
 |-----------------------------------------------------|------------|-----------------------------------------------------------|
 | `tool fn`                                             | function   | Tool candidate with argument schema and return classification checks |
 | `redline fn`                                          | function   | Source verification rejects resolved agent reachability  |
-| `approve fn`                                          | function   | Runtime approval gate with Go error propagation          |
+| `approve fn`                                          | function   | Runtime approval gate for supported Go and VM forms    |
 | `@reason "..."`                                     | declaration | Human-readable justification for the next declaration   |
 | `@agent_allowed`                                    | function   | Explicit permission for `approved_only` and the `DB.write` plus `Net` rule |
 | `@containment(agent: "none"\|"read_only"\|"approved_only")` | module | Module-level agent access policy             |

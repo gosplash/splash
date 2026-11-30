@@ -73,7 +73,7 @@ type ReservationBatchApproval struct {
 
 type reservationBatchApprovalState struct {
 	authorization ReservationBatchAuthorization
-	use           reservationApprovalUse
+	use           approvalUse
 }
 
 func NewReservationBatchApproval(authorization ReservationBatchAuthorization) *ReservationBatchApproval {

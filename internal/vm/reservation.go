@@ -11,6 +11,7 @@ import (
 
 // HostAccess holds trusted bindings and grants for one invocation.
 type HostAccess struct {
+	SourceApproval   SourceApprovalAccess
 	Inventory        InventoryAccess
 	Reservation      InventoryReservationAccess
 	ReservationBatch InventoryReservationBatchAccess
@@ -44,12 +45,7 @@ type ReservationApproval struct {
 
 type reservationApprovalState struct {
 	authorization ReservationAuthorization
-	use           reservationApprovalUse
-}
-
-type reservationApprovalUse struct {
-	mu       sync.Mutex
-	consumed bool
+	use           approvalUse
 }
 
 // NewReservationApproval issues approval using a snapshot of the host's decision.
@@ -105,20 +101,6 @@ func auditReservation(emit func(ReservationAudit), operation hostops.Contract, o
 	if emit != nil {
 		emit(ReservationAudit{Operation: operation, Outcome: outcome, OutcomeUnknown: unknown})
 	}
-}
-
-func (state *reservationApprovalUse) consume(clock func() time.Time, expiry time.Time) bool {
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if state.consumed {
-		return false
-	}
-	now := clock()
-	if now.IsZero() || !now.Before(expiry) {
-		return false
-	}
-	state.consumed = true
-	return true
 }
 
 func (access InventoryReservationAccess) dispatch(operation hostops.Contract, request ReservationRequest) (int64, *Error) {

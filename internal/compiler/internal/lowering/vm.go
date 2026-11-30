@@ -39,8 +39,15 @@ type VMToolBinding struct {
 	Declaration ir.ToolDeclaration
 }
 
+// VMSourceApprovalCapture provides the verified capture and declaration paths
+// for ordinary VM lowering.
+type VMSourceApprovalCapture struct {
+	Identity   func() string
+	SourcePath func(string) string
+}
+
 // LowerVM consumes the captured typed modules and their resolved bindings.
-func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, tool *VMToolBinding) (ir.Program, error) {
+func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, tool *VMToolBinding, approvalCapture *VMSourceApprovalCapture) (ir.Program, error) {
 	readEffect, _ := effects.Lookup(string(hostops.InventoryLookup().Capability))
 	supportedHostEffects := readEffect
 	if tool == nil {
@@ -49,7 +56,9 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, too
 	}
 	hostEffects := make(map[*ast.FunctionDecl]effects.EffectSet)
 	for _, summary := range summaries {
-		if summary.Gap == nil && supportedHostEffects.Has(summary.Inferred) {
+		// The synthetic Go adapter gap does not describe VM source work.
+		covered := summary.Gap == nil || approvalCapture != nil && summary.Gap.ApprovalBoundary
+		if covered && supportedHostEffects.Has(summary.Inferred) {
 			hostEffects[summary.Function] = summary.Inferred
 		}
 	}
@@ -61,8 +70,9 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, too
 	kinds := &valueKinds{records: make(map[*ast.TypeDecl]ir.Kind)}
 	targets := make(map[*ast.FunctionDecl]int)
 	type ownedFunction struct {
-		module *typechecker.TypedFile
-		decl   *ast.FunctionDecl
+		module   *typechecker.TypedFile
+		decl     *ast.FunctionDecl
+		approved bool
 	}
 	type ownedRecord struct {
 		module *typechecker.TypedFile
@@ -115,6 +125,13 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, too
 						annotations = slices.Delete(slices.Clone(annotations), index, index+1)
 					}
 				}
+				approvalIndex := slices.IndexFunc(annotations, func(ann ast.Annotation) bool { return ann.Kind == ast.AnnotApprove })
+				if approvalIndex >= 0 {
+					if tool != nil || approvalCapture == nil {
+						return ir.Program{}, unsupported(d.Pos(), "source approval requires an ordinary VM artifact")
+					}
+					annotations = slices.Delete(slices.Clone(annotations), approvalIndex, approvalIndex+1)
+				}
 				if tool != nil && tool.Function == d && (len(annotations) != len(d.Annotations)-1 || declared != readEffect || hostEffects[d] != readEffect) {
 					return ir.Program{}, unsupported(d.Pos(), "VM tool requires a complete checked inventory read")
 				}
@@ -124,7 +141,7 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, too
 					return ir.Program{}, unsupported(d.Pos(), "VM supports ordinary, non-generic functions with bodies")
 				}
 				targets[d] = len(declarations)
-				declarations = append(declarations, ownedFunction{module: module, decl: d})
+				declarations = append(declarations, ownedFunction{module: module, decl: d, approved: approvalIndex >= 0})
 			default:
 				return ir.Program{}, unsupported(decl.Pos(), "declaration is outside the VM subset")
 			}
@@ -163,6 +180,22 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, too
 			signature.Tool = tool.Declaration
 			program.ToolExports = append(program.ToolExports, ir.ToolExport{
 				Declaration: tool.Declaration, Function: id, Parameter: ir.Int, Result: ir.IntOptional,
+			})
+		}
+		if owned.approved {
+			checked, ok := owned.module.Types[fn].(*types.FunctionType)
+			if !ok || len(checked.Params) != 1 || kinds.value(checked.Params[0]) != ir.Int || kinds.value(checked.Return) != ir.Int ||
+				len(signature.Params) != 1 || signature.Params[0] != ir.Int || signature.Result != ir.Int {
+				return ir.Program{}, unsupported(fn.Pos(), "source approval requires the checked signature Int to Int")
+			}
+			if program.SourceApprovalCapture == "" {
+				program.SourceApprovalCapture = approvalCapture.Identity()
+			}
+			signature.SourceApproval = ir.SourceDeclaration{
+				Path: approvalCapture.SourcePath(fn.Pos().File), Module: owned.module.File.Module.Name, Name: fn.Name,
+			}
+			program.SourceApprovalGates = append(program.SourceApprovalGates, ir.SourceApprovalGate{
+				Declaration: signature.SourceApproval, Function: id, Parameter: ir.Int, Result: ir.Int,
 			})
 		}
 		if tool == nil && owned.module == entry && fn.Name == "main" {
