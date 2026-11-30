@@ -2,6 +2,7 @@
 package vm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -162,6 +163,19 @@ func (runtime *Runtime) RunMain() error {
 	return runtime.RunMainWithHost(HostAccess{})
 }
 
+// RunMainContext runs main with empty host grants. It checks ctx before entry
+// and between instructions and returns ctx.Err() when cancellation is observed.
+// Synchronous output writes must return before execution can check again.
+func (runtime *Runtime) RunMainContext(ctx context.Context) error {
+	if ctx == nil {
+		return &Error{Code: InvalidInvocation, Detail: "nil invocation context"}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return runtime.runMain(ctx, HostAccess{})
+}
+
 // RunMainWithInventory uses the given trusted binding and grant for this call.
 func (runtime *Runtime) RunMainWithInventory(inventory InventoryAccess) error {
 	return runtime.RunMainWithHost(HostAccess{Inventory: inventory})
@@ -169,11 +183,15 @@ func (runtime *Runtime) RunMainWithInventory(inventory InventoryAccess) error {
 
 // RunMainWithHost uses only the trusted bindings and grants provided for this call.
 func (runtime *Runtime) RunMainWithHost(host HostAccess) error {
+	return runtime.runMain(nil, host)
+}
+
+func (runtime *Runtime) runMain(ctx context.Context, host HostAccess) error {
 	entry := runtime.program.Entry
 	if entry < 0 || entry >= len(runtime.program.Functions) {
 		return &Error{Code: InvalidInvocation, Detail: "program has no main entry"}
 	}
-	_, err := runtime.invoke(entry, nil, host)
+	_, err := runtime.invoke(entry, nil, host, ctx)
 	return err
 }
 
@@ -181,10 +199,10 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 	if len(runtime.program.ToolExports) != 0 {
 		return Value{}, &Error{Code: InvalidInvocation, Detail: "tool artifacts require invocation by owned export"}
 	}
-	return runtime.invoke(functionID, args, HostAccess{})
+	return runtime.invoke(functionID, args, HostAccess{}, nil)
 }
 
-func (runtime *Runtime) invoke(functionID int, args []Value, access HostAccess) (Value, error) {
+func (runtime *Runtime) invoke(functionID int, args []Value, access HostAccess, ctx context.Context) (Value, error) {
 	if functionID < 0 || functionID >= len(runtime.program.Functions) {
 		return Value{}, &Error{Code: InvalidInvocation, Detail: "unknown function"}
 	}
@@ -192,7 +210,7 @@ func (runtime *Runtime) invoke(functionID int, args []Value, access HostAccess) 
 	if err := runtime.checkArguments(fn, args); err != nil {
 		return Value{}, err
 	}
-	return runtime.run(functionID, fn, args, access)
+	return runtime.run(functionID, fn, args, access, ctx)
 }
 
 func (runtime *Runtime) checkArguments(fn *bytecode.Function, args []Value) error {
@@ -241,7 +259,16 @@ func (runtime *Runtime) checkArguments(fn *bytecode.Function, args []Value) erro
 	return nil
 }
 
-func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value, access HostAccess) (_ Value, runErr error) {
+func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value, access HostAccess, ctx context.Context) (_ Value, runErr error) {
+	var done <-chan struct{}
+	if ctx != nil {
+		done = ctx.Done()
+		select {
+		case <-done:
+			return Value{}, ctx.Err()
+		default:
+		}
+	}
 	source := access.SourceApproval
 	if runtime.maxFrames < 1 {
 		runtime.auditSourceApproval(source, fn.SourceApproval, SourceBudgetExhausted)
@@ -271,6 +298,13 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 	remainingAggregateSlots := runtime.maxAggregateSlots
 	var dispatched uint64
 	for {
+		if done != nil {
+			select {
+			case <-done:
+				return Value{}, ctx.Err()
+			default:
+			}
+		}
 		current := &frames[len(frames)-1]
 		active := &runtime.program.Functions[current.function]
 		instruction := active.Code[current.pc]
