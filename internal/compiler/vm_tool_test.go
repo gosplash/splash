@@ -48,7 +48,6 @@ func TestVerifiedWarehouseToolChecksRoleSelectorAndInvocationGrant(t *testing.T)
 		found                bool
 		code                 vm.ErrorCode
 	}{
-		{"hit", grant.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 17}}, 17, 42, true, ""},
 		{"zero stock", grant.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 19}}, 19, 0, true, ""},
 		{"miss", grant.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 18}}, 18, 0, false, ""},
 		{"missing role", "", "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 17}}, 17, 0, false, vm.ToolInvocationDenied},
@@ -63,6 +62,7 @@ func TestVerifiedWarehouseToolChecksRoleSelectorAndInvocationGrant(t *testing.T)
 		{"invalid SKU", grant.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int}}, 17, 0, false, vm.HostInvalidRequest},
 		{"wrong scope", grant.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 18}}, 17, 0, false, vm.HostOperationDenied},
 		{"empty scope", grant.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 17}}, 0, 0, false, vm.HostOperationDenied},
+		{"hit", grant.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 17}}, 17, 42, true, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			output.Reset()
@@ -86,6 +86,7 @@ func TestVerifiedWarehouseToolChecksRoleSelectorAndInvocationGrant(t *testing.T)
 			}
 		})
 	}
+	// Check immediately after the successful use of the same SKU.
 	output.Reset()
 	result, err := runtime.Invoke(grant.Role, "warehouse.stock", []vm.Value{{Kind: ir.Int, Int: 17}}, vm.InventoryAccess{})
 	var fault *vm.Error
