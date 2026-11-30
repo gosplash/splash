@@ -24,6 +24,8 @@ type TypedFile struct {
 	// Call checking uses Types, where uninstantiated parameters are Unknown.
 	GenericSignatures  map[*ast.FunctionDecl]*types.FunctionType
 	FunctionReferences map[ast.Expr]*ast.FunctionDecl
+	// SourceImports identifies the actual checked file selected for each source use.
+	SourceImports      map[*ast.UseDecl]*TypedFile
 	HostCalls          map[*ast.CallExpr]hostops.Descriptor
 	EnumVariants       map[*ast.MemberExpr]EnumVariantRef
 	EnumConstructors   map[*ast.CallExpr]EnumVariantRef
@@ -147,7 +149,12 @@ func (tc *TypeChecker) pass1(file *ast.File, typed *TypedFile) {
 			tc.errorf(u.Pos(), "ambiguous imported name %q; choose an inventory alias distinct from std/ai", u.Alias)
 			continue
 		}
-		tc.processUseDecl(u)
+		if imported := tc.processUseDecl(u, file.SourcePath != ""); imported != nil && file.SourcePath != "" {
+			if typed.SourceImports == nil {
+				typed.SourceImports = make(map[*ast.UseDecl]*TypedFile)
+			}
+			typed.SourceImports[u] = imported
+		}
 	}
 	typeNames := make(map[string]bool)
 	for _, decl := range file.Declarations {
@@ -204,7 +211,7 @@ func (tc *TypeChecker) pass1(file *ast.File, typed *TypedFile) {
 }
 
 // processUseDecl injects stdlib module bindings into globals.
-func (tc *TypeChecker) processUseDecl(u *ast.UseDecl) {
+func (tc *TypeChecker) processUseDecl(u *ast.UseDecl, captureSpans bool) *TypedFile {
 	switch u.Path {
 	case "std/ai":
 		// Inject 'ai' as an AIAdapter instance and 'AIError' as a named type.
@@ -213,14 +220,15 @@ func (tc *TypeChecker) processUseDecl(u *ast.UseDecl) {
 	case hostops.InventoryModule:
 		tc.setImportedBinding(namespaceName(u, nil), binding{typ: types.Named("InventoryAdapter"), inventory: true})
 	default:
-		tc.loadUserModule(u)
+		return tc.loadUserModule(u, captureSpans)
 	}
+	return nil
 }
 
-func (tc *TypeChecker) loadUserModule(u *ast.UseDecl) {
+func (tc *TypeChecker) loadUserModule(u *ast.UseDecl, captureSpans bool) *TypedFile {
 	if tc.modules == nil || tc.modules.fileLoader == nil {
 		tc.errorf(u.Position, "cannot import module %q: no file loader configured", u.Path)
-		return
+		return nil
 	}
 
 	// Resolve: "billing" → "<baseDir>/billing.splash", "app/users" → "<baseDir>/app/users.splash"
@@ -230,30 +238,34 @@ func (tc *TypeChecker) loadUserModule(u *ast.UseDecl) {
 	// Cycle detection
 	if tc.modules.loading[filePath] {
 		tc.errorf(u.Position, "circular import: %q is already being loaded", u.Path)
-		return
+		return nil
 	}
 
 	// Cache hit
 	if cached, ok := tc.modules.cache[filePath]; ok {
 		tc.injectModule(cached, u)
-		return
+		return cached
 	}
 
 	// Load and parse
 	src, err := tc.modules.fileLoader(filePath)
 	if err != nil {
 		tc.errorf(u.Position, "cannot load module %q: %v", u.Path, err)
-		return
+		return nil
 	}
 
 	toks := lexer.New(filePath, string(src)).Tokenize()
 	p := parser.New(filePath, toks)
-	imported, diags := p.ParseFile()
+	parse := p.ParseFile
+	if captureSpans {
+		parse = p.ParseFileWithSpans
+	}
+	imported, diags := parse()
 	for _, d := range diags {
 		tc.diags = append(tc.diags, d)
 	}
 	if imported == nil {
-		return
+		return nil
 	}
 
 	// Mark loading, type-check, unmark
@@ -268,7 +280,7 @@ func (tc *TypeChecker) loadUserModule(u *ast.UseDecl) {
 	// The importer should not receive partial type information from a broken dependency.
 	for _, d := range subDiags {
 		if d.Severity == diagnostic.Error {
-			return
+			return nil
 		}
 	}
 
@@ -278,6 +290,7 @@ func (tc *TypeChecker) loadUserModule(u *ast.UseDecl) {
 
 	// Inject symbols
 	tc.injectModule(typed, u)
+	return typed
 }
 
 // injectModule copies exported types, functions, and constraints from an
@@ -858,7 +871,12 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 					tc.checkExpr(arg, env, typed, typeParamEnv)
 				}
 				if len(e.TypeArgs) == 1 {
-					return tc.resolveTypeExpr(e.TypeArgs[0], typeParamEnv, true)
+					argument := e.TypeArgs[0]
+					resolved := tc.resolveTypeExpr(argument, typeParamEnv, true)
+					if typed.File.SourcePath != "" {
+						typed.Types[argument] = resolved
+					}
+					return resolved
 				}
 				return types.Unknown
 			}
@@ -889,7 +907,7 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 	if fnDecl == nil && !println {
 		typed.UnresolvedCalls[e] = true
 		tc.currentFacts.Gaps = append(tc.currentFacts.Gaps, effects.CoverageGap{
-			Reason: "unresolved call target", Position: e.Pos(), End: e.End,
+			Reason: "unresolved call target", Position: e.Pos(), End: e.End, UnresolvedCall: true,
 		})
 	}
 

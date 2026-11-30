@@ -46,6 +46,16 @@ type analysis struct {
 
 // Analyze captures the entry and its imports and resolves their semantic facts.
 func Analyze(path string) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
+	return analyzeSource(path, false)
+}
+
+// AnalyzeForImpact retains source spans and resolved imports in the same
+// analyzed capture used by check, verification, and other compiler queries.
+func AnalyzeForImpact(path string) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
+	return analyzeSource(path, true)
+}
+
+func analyzeSource(path string, captureSpans bool) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
 	program := &analysis{entryPath: path, sources: make(map[string]string)}
 	read := func(path string) ([]byte, error) {
 		if source, ok := program.sources[path]; ok {
@@ -65,7 +75,11 @@ func Analyze(path string) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
 	}
 	toks := lexer.New(path, string(src)).Tokenize()
 	p := parser.New(path, toks)
-	f, diags := p.ParseFile()
+	parse := p.ParseFile
+	if captureSpans {
+		parse = p.ParseFileWithSpans
+	}
+	f, diags := parse()
 	if len(diags) > 0 {
 		return nil, diags, fmt.Errorf("parse errors in %s", path)
 	}

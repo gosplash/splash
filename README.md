@@ -110,11 +110,16 @@ splash callees main.splash invoice.main --json --transitive
 
 # Retrieve bounded semantic context
 splash summary main.splash --json
+
+# Compare two analyzed source closures
+splash impact base/main.splash candidate/main.splash --json
 ```
 
 The semantic interface exposes checked signatures, nominal type identities, declared authority, inferred effects, dependency relationships, diagnostic witnesses, and analysis coverage.
 
 Compact views reduce unnecessary context while preserving the distinction between omitted information and incomplete semantic evidence.
+
+The impact report follows affected declarations through both captures and shows where the dependency model leaves gaps. Add `--authority` to compare modeled authority when both captures verify. Run the full relevant test suite on the candidate. [Impact report format](docs/design/semantic-compiler-interface.md#change-impact-json-v1)
 
 The compiler's knowledge is available to humans and machines through the same underlying analyzed program.
 

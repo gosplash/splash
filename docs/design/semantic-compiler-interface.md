@@ -339,6 +339,26 @@ The dependency workload traverses the same 40 branching modules at each limit. I
 go test ./cmd/splash -run '^$' -bench '^Benchmark(DependencyContext|ModuleSummary)$' -benchmem -benchtime=100ms -count=5
 ```
 
+## Change impact JSON v1
+
+Run `splash impact <base.splash> <candidate.splash> --json [--limit N] [--authority]` on the pinned base and the exact integration candidate. The command analyzes the two entry files and their loaded Splash source closures. It reads the compiler’s captured bytes and checked relationships. It does not invoke a backend or run tests.
+
+The JSON envelope carries `schemaVersion: 1`, `authorityRequested`, `base`, `candidate`, `result`, and `diagnostics`. `base` and `candidate` carry the check envelope’s source and analysis identities, source verification verdict, and effect coverage. Each capture returns a limited prefix of its sorted check diagnostics with `diagnosticProjection.limit`, `total`, and `truncated`. This metadata is available even when `result` is null. Use `splash check --json` for the full capture diagnostics. The command exits 0 when it produces an impact result, including for incomplete dependency coverage or when a source policy verdict is `rejected` or `indeterminate`. An input, parse, or type error that prevents either capture yields exit 1 and a null `result`. Usage errors go to stderr.
+
+| Result field | Meaning |
+| --- | --- |
+| `changes` | Added, removed, and modified declarations with locations and reasons. A checked signature or effect change, changed dependency binding, or changed captured declaration text can all contribute. A body edit seeds impact even when the contract is unchanged. |
+| `sourceChanges` | Added or removed captured files and changes to module headers, imports, exports, declaration order, or source text outside declarations. This includes changes in closures whose declarations are unchanged. |
+| `affected` | Union of the reverse walks in the two captures. Each reason names the capture and can link to one representative dependency with `via` or the widened source scope with `path`. Base relationships include removed declarations and calls. Candidate relationships include surviving and added ones. |
+| `coverage` | Per-capture status for source call edges, type dependencies, and source structure, scoped to the entry closure. Gaps identify their applicable scope and, when available, their owning declaration and source location. `outsideModel` identifies verification inputs outside that scope. |
+| `projection` | Total counts for changed declarations, source changes, and affected declarations, plus `limit` and `truncated`. Each row list and gap list has a limit of 20 by default and accepts 1–100. Counts and coverage flags describe the full walk. This projection summarizes result rows. The capture diagnostic projections report their own truncation. |
+| `authority` | The modeled semantic authority comparison. Request it with `--authority`. It is null when omitted or either capture fails source verification. Each section retains its own status, coverage, and full count when change or uncertainty rows are limited. The option runs the full semantic authority comparison before limiting output. Work can grow with the number of root-to-target relationships even for small limits. |
+| `requiresFullSuite` | Always true. CV-001 supplies source impact evidence for review alongside the full relevant test suite. |
+
+Declaration IDs use the source path relative to the entry directory, the declared module, the declaration kind, and its name. Import aliases remain local to each checked file. Changes and affected rows sort by path, module, name, and kind. Reverse walks use the checked source graph of each capture. Nominal record and enum connections come from checked type occurrences, signatures, and bindings, including construction and projection. Function references can link consumers independently of direct calls. The report selects a deterministic representative for each reason kind and capture. That representative is a single edge of the walk, and its target can be beyond the returned prefix.
+
+An unresolved call may reference any declaration in the entry closure. When the comparison finds changes, the report includes the unresolved call’s owner and its known reverse dependents even if no resolved call crosses between them and a changed declaration. Other unmodeled source dependencies use the same widening. Incomplete type evidence and changes to source structure widen impact to the relevant module, transitive importers, and their known reverse dependents. Checked initializer, constraint, and generic evidence has gaps. Generated consumers, external callers and services, host implementation behavior, build and test inputs, compiler and toolchain changes, and runtime state require separate evidence. A complete source graph or passing source verification supplies no functional or promotion verdict.
+
 ## Snapshot and artifact provenance
 
 Check, inspect, and dependency reports expose `identity.sourceId` and `identity.analysisId` for one successful capture. The analysis computes them lazily from captured data.

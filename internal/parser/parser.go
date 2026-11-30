@@ -156,7 +156,16 @@ func isTopLevelKeyword(k token.Kind) bool {
 
 // ParseFile parses a full Splash file and returns the AST and any diagnostics.
 func (p *Parser) ParseFile() (*ast.File, []diagnostic.Diagnostic) {
-	file, diagnostics := p.parseFile()
+	return p.parse(false)
+}
+
+// ParseFileWithSpans also retains exact declaration boundaries for source comparison.
+func (p *Parser) ParseFileWithSpans() (*ast.File, []diagnostic.Diagnostic) {
+	return p.parse(true)
+}
+
+func (p *Parser) parse(captureSpans bool) (*ast.File, []diagnostic.Diagnostic) {
+	file, diagnostics := p.parseFile(captureSpans)
 	if len(diagnostics) == 0 || p.ambiguousMatchBrace.Line == 0 {
 		return file, diagnostics
 	}
@@ -164,7 +173,7 @@ func (p *Parser) ParseFile() (*ast.File, []diagnostic.Diagnostic) {
 	// Otherwise try empty arm blocks once for the complete file.
 	retry := New(p.filename, p.tokens)
 	retry.preferEmptyMatchArms = true
-	if alternative, diagnostics := retry.parseFile(); len(diagnostics) == 0 {
+	if alternative, diagnostics := retry.parseFile(captureSpans); len(diagnostics) == 0 {
 		return alternative, nil
 	}
 	if diagnostics[0].Pos.Offset >= p.ambiguousMatchBrace.Offset {
@@ -175,8 +184,11 @@ func (p *Parser) ParseFile() (*ast.File, []diagnostic.Diagnostic) {
 	return file, diagnostics
 }
 
-func (p *Parser) parseFile() (*ast.File, []diagnostic.Diagnostic) {
+func (p *Parser) parseFile(captureSpans bool) (*ast.File, []diagnostic.Diagnostic) {
 	file := &ast.File{}
+	if captureSpans {
+		file.SourcePath = p.filename
+	}
 
 	// collect any annotations that precede the module declaration
 	var moduleAnnots []ast.Annotation
@@ -209,9 +221,16 @@ func (p *Parser) parseFile() (*ast.File, []diagnostic.Diagnostic) {
 
 	// top-level declarations
 	for !p.check(token.EOF) {
+		start := p.pos
 		decl := p.parseTopLevelDecl()
 		if decl != nil {
 			file.Declarations = append(file.Declarations, decl)
+			if captureSpans {
+				// Valid top-level declarations end in a closing brace. Error
+				// recovery can advance beyond the final token.
+				last := p.tokens[min(p.pos, len(p.tokens))-1]
+				file.DeclarationSpans = append(file.DeclarationSpans, ast.SourceSpan{Start: p.tokens[start].Pos.Offset, End: last.Pos.Offset + 1})
+			}
 		}
 	}
 
