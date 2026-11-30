@@ -232,6 +232,14 @@ Read the versioned JSON on standard output. `applicable` means that the two auth
 
 Both statuses retain `ordinaryFullCIRequired: true`. The assessor reads completed evidence and leaves CI, fresh shadow replay, and release verification required. GitHub artifact retention can make a previously readable run unavailable.
 
+### Compare a prior replay to current preparation
+
+Add `--current-preparation` to the assessor command, keeping the prior pins on a completed shadow replay and using the current pins for a completed `prepare_only` run and its `splash-closed-vm-preparation` artifact. Use the same protected revision and profile for both runs. The prior replay must finish strictly before the preparation dispatch.
+
+The JSON uses `mode: "prospective"`. It reports the prior literal replay statuses and a `preparationStatus` for the current candidate. An `applicable` result means the prior baseline and candidate both passed and their closed inputs, analysis identities, bytecode, and worker matched the ready current preparation. Fall back to fresh replay for unavailable inputs, unsupported profiles, mandatory obligations, or mismatched evidence.
+
+Both `fullReplayRequired` and `ordinaryFullCIRequired` remain true. Collect a separate current shadow replay when comparing prospective results with behavioral outcomes.
+
 ### Hosted shadow conformance
 
 On November 30, 2026, eleven public synthetic cases matched the outcomes frozen before the rollout. An independent auditor checked each first-attempt workflow run, artifact SHA-256, Git capture, preparation and ledger bindings, and recorded output against the reviewer-owned literal. It checked the current protected branch during each audit. Seven cases used the standard profile. Four used reviewer-owned variants for mandatory replay, a tighter output limit, a mismatched worker digest, and a mismatched analysis rules version. The deployment exercised separate repositories under one administrative account. [Hosted evidence manifest](hosted-closed-vm-evidence.json) · [Reviewer fixture](https://github.com/gosplash/splash-cv004-review-fixture)

@@ -229,21 +229,17 @@ def verify_receipt_links(receipt, preparation, profile):
         raise ReviewFailure("shadow_preparation_mismatch")
 
 
-def capture_preparation_receipt(bundle, receipt, envelope, profile, objects):
+def preparation_attachment_names(status):
+    if status in ("ready", "fallback"):
+        return {PREPARATION_RECEIPT, WORKER_PREPARATION}
+    return {PREPARATION_RECEIPT}
+
+
+def verify_preparation_receipt(receipt, envelope, profile, snapshots, files):
     status = receipt["status"]
     matched = status in ("ready", "fallback")
-    names = {PREPARATION_RECEIPT, WORKER_PREPARATION} if matched else {PREPARATION_RECEIPT}
-    if {item.name for item in bundle.iterdir()} != names:
+    if set(files) != preparation_attachment_names(status):
         raise ReviewFailure("unexpected_preparation_files")
-    files = {name: read_regular(bundle / name, LEDGER_LIMIT) for name in sorted(names)}
-    observed = {name: digest(raw) for name, raw in files.items()}
-    try:
-        recorded_receipt = read_object(files[PREPARATION_RECEIPT])
-        if canonical_json(recorded_receipt) != canonical_json(receipt):
-            raise ValueError("receipt differs from the local result")
-    except (ValueError, TypeError, RecursionError) as err:
-        raise ReviewFailure("preparation_file_digest_mismatch") from err
-
     fields = {
         "schemaVersion", "caseId", "mode", "review", "candidateRepository", "candidateRef", "snapshots",
         "worker", "oracleDigest", "limits", "limitsDigest", "mandatory", "fullReplayRequired", "additionalSuites",
@@ -265,18 +261,13 @@ def capture_preparation_receipt(bundle, receipt, envelope, profile, objects):
             or type(launch_attempted) is not bool):
         raise ReviewFailure("hosted_preparation_mismatch")
 
-    snapshots = {}
-    for side, commit in (("base", profile["baselineCommit"]), ("candidate", envelope["candidate"]["commit"])):
-        tree = exact_tree(objects, commit)
-        source, _ = capture_blob(objects, tree, profile["sourcePath"], SOURCE_LIMIT)
-        snapshots[side] = {"commit": commit, "tree": tree, "source": source}
     if canonical_json(receipt["snapshots"]) != canonical_json(snapshots):
         raise ReviewFailure("hosted_preparation_mismatch")
 
     image_verified = envelope["inputs"]["image"]["verified"]
     if matched:
         if (not image_verified or not launch_attempted
-                or receipt["workerPreparationDigest"] != observed[WORKER_PREPARATION]):
+                or receipt["workerPreparationDigest"] != digest(files[WORKER_PREPARATION])):
             raise ReviewFailure("hosted_preparation_mismatch")
         try:
             report = read_object(files[WORKER_PREPARATION])
@@ -286,11 +277,33 @@ def capture_preparation_receipt(bundle, receipt, envelope, profile, objects):
                 raise ValueError("incorrect worker preparation")
         except (KeyError, TypeError, ValueError, RecursionError) as err:
             raise ReviewFailure("hosted_preparation_mismatch") from err
-    elif (status != "unavailable" or receipt["evidenceStatus"] != "unavailable"
-          or not isinstance(receipt["reason"], str) or not receipt["reason"]
-          or (not image_verified and (launch_attempted or receipt["reason"] != "worker_digest_mismatch"))):
+        return report
+    if (status != "unavailable" or receipt["evidenceStatus"] != "unavailable"
+            or not isinstance(receipt["reason"], str) or not receipt["reason"]
+            or (not image_verified and (launch_attempted or receipt["reason"] != "worker_digest_mismatch"))):
         raise ReviewFailure("hosted_preparation_mismatch")
-    return files, observed
+    return None
+
+
+def capture_preparation_receipt(bundle, receipt, envelope, profile, objects):
+    names = preparation_attachment_names(receipt["status"])
+    if {item.name for item in bundle.iterdir()} != names:
+        raise ReviewFailure("unexpected_preparation_files")
+    files = {name: read_regular(bundle / name, LEDGER_LIMIT) for name in sorted(names)}
+    try:
+        recorded_receipt = read_object(files[PREPARATION_RECEIPT])
+        if canonical_json(recorded_receipt) != canonical_json(receipt):
+            raise ValueError("receipt differs from the local result")
+    except (ValueError, TypeError, RecursionError) as err:
+        raise ReviewFailure("preparation_file_digest_mismatch") from err
+
+    snapshots = {}
+    for side, commit in (("base", profile["baselineCommit"]), ("candidate", envelope["candidate"]["commit"])):
+        tree = exact_tree(objects, commit)
+        source, _ = capture_blob(objects, tree, profile["sourcePath"], SOURCE_LIMIT)
+        snapshots[side] = {"commit": commit, "tree": tree, "source": source}
+    verify_preparation_receipt(receipt, envelope, profile, snapshots, files)
+    return files, {name: digest(raw) for name, raw in files.items()}
 
 
 def run_hosted(review_objects, context, candidate, output, *, provider, mode="shadow"):

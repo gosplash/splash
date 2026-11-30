@@ -1,4 +1,4 @@
-"""Assess two completed protected closed-VM shadow runs using read-only GitHub evidence."""
+"""Assess protected closed-VM applicability using read-only GitHub evidence."""
 
 import argparse
 from dataclasses import dataclass
@@ -19,8 +19,9 @@ from protected_closed_vm import (
     exact_tree, load_profile, read_regular,
 )
 from protected_closed_vm_hosted import (
-    NATIVE_PROFILE, PLATFORM, WORKER_FLAGS, WORKER_REPOSITORY, WORKFLOW_PATH, fetch_public,
-    verify_receipt_links, verify_review_context,
+    NATIVE_PROFILE, PLATFORM, PREPARATION_ENVELOPE, PREPARATION_MODE, PREPARATION_RECEIPT, PREPARATION_TITLE,
+    WORKER_FLAGS, WORKER_PREPARATION, WORKER_REPOSITORY, WORKFLOW_PATH, fetch_public,
+    verify_preparation_receipt, verify_receipt_links, verify_review_context,
 )
 from protected_integration import REVIEW_REPOSITORY
 from protected_promotion import DIGEST, GitHub, authenticate_run, authenticate_run_artifact, current_candidate
@@ -28,6 +29,7 @@ from protected_review import COMMIT_ID, REPOSITORY, ReviewFailure, canonical_jso
 
 
 ARTIFACT = "splash-closed-vm-shadow"
+PREPARATION_ARTIFACT = "splash-closed-vm-preparation"
 PREPARATION = "preparation.json"
 RECEIPT = "shadow-receipt.json"
 LEDGERS = {"proposal.json", "replay.json"}
@@ -76,21 +78,23 @@ def load_policy(path):
     return policy, digest(raw)
 
 
-def run_artifact(provider, policy, pin):
+def run_artifact(provider, policy, pin, *, preparation=False):
+    title = PREPARATION_TITLE if preparation else "Closed VM shadow"
+    artifact_name = PREPARATION_ARTIFACT if preparation else ARTIFACT
     try:
         workflow_ref = WORKFLOW_PATH + "@" + policy["reviewBranch"]
         run = authenticate_run(provider, policy, pin.run_id, WORKFLOW_PATH, workflow_ref)
         number = run["run_number"]
         created, started, completed = (datetime.strptime(run[key], TIMESTAMP)
                                        for key in ("created_at", "run_started_at", "updated_at"))
-        if (run["display_title"] != f"Closed VM shadow · {pin.candidate}"
+        if (run["display_title"] != f"{title} · {pin.candidate}"
                 or type(number) is not int or number <= 0 or not created <= started <= completed):
             raise ReviewFailure("run_metadata_mismatch")
     except (KeyError, TypeError, ValueError) as err:
         raise ReviewFailure("run_metadata_mismatch") from err
 
     try:
-        route, artifact = authenticate_run_artifact(provider, policy, pin.run_id, pin.artifact_id, ARTIFACT, ARCHIVE_LIMIT)
+        route, artifact = authenticate_run_artifact(provider, policy, pin.run_id, pin.artifact_id, artifact_name, ARCHIVE_LIMIT)
         published = datetime.strptime(artifact["created_at"], TIMESTAMP)
         if not started <= published <= completed:
             raise ReviewFailure("artifact_metadata_mismatch")
@@ -100,7 +104,16 @@ def run_artifact(provider, policy, pin):
                        published, completed)
 
 
-def download_bundle(provider, artifact, directory):
+def download_bundle(provider, artifact, directory, *, preparation=False):
+    kind = "preparation" if preparation else "shadow"
+    if preparation:
+        inventory = (
+            {PREPARATION_ENVELOPE},
+            {PREPARATION_ENVELOPE, PREPARATION_RECEIPT},
+            {PREPARATION_ENVELOPE, PREPARATION_RECEIPT, WORKER_PREPARATION},
+        )
+    else:
+        inventory = ({PREPARATION}, {PREPARATION, RECEIPT}, {PREPARATION, RECEIPT, *LEDGERS})
     directory.mkdir()
     path = directory / "artifact.zip"
     provider.download(artifact.route + "/zip", path, limit=artifact.size)
@@ -114,31 +127,52 @@ def download_bundle(provider, artifact, directory):
         with ZipFile(BytesIO(raw)) as archive:
             members = archive.infolist()
             names = {member.filename for member in members}
-            if (len(names) != len(members)
-                    or names not in ({PREPARATION}, {PREPARATION, RECEIPT}, {PREPARATION, RECEIPT, *LEDGERS})):
-                raise ReviewFailure("invalid_shadow_inventory")
+            if len(names) != len(members) or names not in inventory:
+                raise ReviewFailure(f"invalid_{kind}_inventory")
             for member in members:
-                kind = stat.S_IFMT(member.external_attr >> 16)
+                file_kind = stat.S_IFMT(member.external_attr >> 16)
                 if (member.filename != member.orig_filename or member.is_dir()
-                        or kind not in (0, stat.S_IFREG) or member.flag_bits & 1
+                        or file_kind not in (0, stat.S_IFREG) or member.flag_bits & 1
                         or member.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
                         or not 0 < member.file_size <= LEDGER_LIMIT):
-                    raise ReviewFailure("invalid_shadow_member")
+                    raise ReviewFailure(f"invalid_{kind}_member")
             files = {}
             for member in members:
                 with archive.open(member) as source:
                     data = source.read(LEDGER_LIMIT + 1)
                 if len(data) != member.file_size:
-                    raise ReviewFailure("invalid_shadow_member")
+                    raise ReviewFailure(f"invalid_{kind}_member")
                 (directory / member.filename).write_bytes(data)
                 files[member.filename] = digest(data)
             return files
     except (BadZipFile, EOFError, OSError, RuntimeError, zlib.error) as err:
-        raise ReviewFailure("invalid_shadow_archive") from err
+        raise ReviewFailure(f"invalid_{kind}_archive") from err
+
+
+def verify_environment(envelope, controls, *, allow_worker_mismatch=False):
+    profile, _, toolchain, worker_tree = controls
+    worker = envelope["inputs"]["worker"]
+    archive_digest = worker.get("archiveDigest")
+    actual_digest = worker["actualDigest"]
+    image_verified = actual_digest == profile["workerDigest"]
+    expected_worker = {
+        "repository": WORKER_REPOSITORY, "revision": profile["workerRevision"], "sourceTree": worker_tree,
+        "archiveDigest": archive_digest, "expectedDigest": profile["workerDigest"], "actualDigest": actual_digest,
+        "platform": PLATFORM, "environment": GO_ENV, "flags": list(WORKER_FLAGS),
+        "analysisRulesVersion": profile["analysisRulesVersion"],
+    }
+    expected_image = {"reference": profile["workerImage"], "platform": PLATFORM, "verified": image_verified}
+    if (not matches(DIGEST, archive_digest) or not matches(DIGEST, actual_digest)
+            or (not image_verified and not allow_worker_mismatch) or worker != expected_worker
+            or envelope["inputs"]["image"] != expected_image
+            or envelope["inputs"]["image"]["verified"] is not image_verified
+            or envelope["inputs"]["toolchain"] != toolchain):
+        raise ValueError("worker environment mismatch")
+    return archive_digest
 
 
 def verify_observation(directory, files, context, pin, controls, snapshots, lineage):
-    profile, profile_digest, toolchain, worker_tree = controls
+    profile, profile_digest, toolchain, _ = controls
     preparation = read_object(read_regular(directory / PREPARATION, LEDGER_LIMIT))
     expected_context = {**context, "run": {"id": pin.run_id, "attempt": 1}}
     if (type(preparation["schemaVersion"]) is not int or preparation["schemaVersion"] != 1
@@ -166,20 +200,12 @@ def verify_observation(directory, files, context, pin, controls, snapshots, line
     if canonical_json(receipt["snapshots"]) != canonical_json(snapshots):
         raise ReviewFailure("shadow_snapshot_mismatch")
 
-    worker = preparation["inputs"]["worker"]
-    archive_digest = worker.get("archiveDigest")
-    expected_worker = {
-        "repository": WORKER_REPOSITORY, "revision": profile["workerRevision"], "sourceTree": worker_tree,
-        "archiveDigest": archive_digest, "expectedDigest": profile["workerDigest"], "actualDigest": profile["workerDigest"],
-        "platform": PLATFORM, "environment": GO_ENV, "flags": list(WORKER_FLAGS),
-        "analysisRulesVersion": profile["analysisRulesVersion"],
-    }
-    expected_image = {"reference": profile["workerImage"], "platform": PLATFORM, "verified": True}
-    if (not matches(DIGEST, archive_digest) or worker != expected_worker
-            or preparation["inputs"]["image"] != expected_image
-            or preparation["inputs"]["image"]["verified"] is not True
-            or preparation["inputs"]["toolchain"] != toolchain or receipt["worker"]["launchAttempted"] is not True):
-        raise ReviewFailure("shadow_environment_mismatch")
+    try:
+        archive_digest = verify_environment(preparation, controls)
+        if receipt["worker"]["launchAttempted"] is not True:
+            raise ValueError("worker launch not attested")
+    except ValueError as err:
+        raise ReviewFailure("shadow_environment_mismatch") from err
 
     limits_digest = digest(canonical_json(profile["limits"]))
     if (type(receipt["schemaVersion"]) is not int or receipt["schemaVersion"] != 1
@@ -226,7 +252,82 @@ def verify_observation(directory, files, context, pin, controls, snapshots, line
     return proposal["base"], matched["replayOutcomes"]["base"]
 
 
-def assess(policy_path, prior, current, *, provider=None):
+def verify_current_preparation(directory, files, context, pin, controls, snapshots, lineage, *, workflow_id):
+    profile, profile_digest, _, _ = controls
+    raw = read_regular(directory / PREPARATION_ENVELOPE, LEDGER_LIMIT)
+    if digest(raw) != files[PREPARATION_ENVELOPE]:
+        raise ReviewFailure("preparation_file_digest_mismatch")
+    envelope = read_object(raw)
+    expected_context = {**context, "run": {"id": pin.run_id, "attempt": 1}}
+    expected_dispatch = {"mode": PREPARATION_MODE, "title": f"{PREPARATION_TITLE} · {pin.candidate}",
+                         "workflowId": workflow_id}
+    attached = {name: value for name, value in files.items() if name != PREPARATION_ENVELOPE}
+    status = envelope["status"]
+    fields = {"schemaVersion", "mode", "review", "dispatch", "candidate", "status", "fullReplayRequired"}
+    expected_candidate = {
+        "commit": pin.candidate, "repository": profile["candidateRepository"], "ref": profile["candidateRef"],
+        "baselineCommit": profile["baselineCommit"],
+    }
+    if (type(envelope["schemaVersion"]) is not int or envelope["schemaVersion"] != 1
+            or envelope["mode"] != PREPARATION_MODE or envelope["fullReplayRequired"] is not True
+            or canonical_json(envelope["review"]) != canonical_json(expected_context)
+            or canonical_json(envelope["dispatch"]) != canonical_json(expected_dispatch)
+            or envelope["candidate"]["commit"] != pin.candidate
+            or envelope.get("profileDigest", profile_digest) != profile_digest
+            or status not in ("ready", "fallback", "unavailable")):
+        raise ReviewFailure("preparation_envelope_mismatch")
+    if envelope.get("files", {}) != attached:
+        raise ReviewFailure("preparation_file_digest_mismatch")
+
+    if status == "unavailable":
+        reason = envelope.get("reason")
+        if not isinstance(reason, str) or not reason:
+            raise ReviewFailure("preparation_envelope_mismatch")
+        if not attached:
+            if (not set(envelope) <= fields | {"reason", "errorKind", "profileDigest", "inputs"}
+                    or envelope["candidate"] not in ({"commit": pin.candidate}, expected_candidate)):
+                raise ReviewFailure("preparation_envelope_mismatch")
+            lineage["preparationReason"] = reason
+            return None
+
+    fields |= {"profileDigest", "inputs", "files"}
+    if status != "ready":
+        fields.add("reasons" if status == "fallback" else "reason")
+    if (set(envelope) != fields or envelope["candidate"] != expected_candidate
+            or envelope["profileDigest"] != profile_digest or PREPARATION_RECEIPT not in attached):
+        raise ReviewFailure("preparation_envelope_mismatch")
+    try:
+        archive_digest = verify_environment(envelope, controls, allow_worker_mismatch=status == "unavailable")
+    except ValueError as err:
+        raise ReviewFailure("preparation_environment_mismatch") from err
+
+    captured = {name: read_regular(directory / name, LEDGER_LIMIT) for name in attached}
+    if {name: digest(data) for name, data in captured.items()} != attached:
+        raise ReviewFailure("preparation_file_digest_mismatch")
+    receipt = read_object(captured[PREPARATION_RECEIPT])
+    report = verify_preparation_receipt(receipt, envelope, profile, snapshots, captured)
+    if receipt["status"] != status or (status == "unavailable" and receipt["reason"] != envelope["reason"]):
+        raise ReviewFailure("preparation_envelope_mismatch")
+    if status == "unavailable":
+        lineage["preparationReason"] = receipt["reason"]
+        return None
+    if status == "fallback":
+        if receipt["reasons"] != envelope["reasons"]:
+            raise ReviewFailure("preparation_envelope_mismatch")
+        lineage["preparationReasons"] = receipt["reasons"]
+    prepared = report["candidate"]
+    lineage.update(
+        preparationStatus=status, snapshot=snapshots["candidate"], preparedSnapshotDigest=prepared["snapshotDigest"],
+        admission=prepared["admission"], inputs=prepared["inputs"], identity=prepared["identity"],
+        environment=report["measurement"], workerArchiveDigest=archive_digest,
+        workerPreparationDigest=receipt["workerPreparationDigest"],
+    )
+    if "bytecodeDigest" in prepared:
+        lineage["bytecodeDigest"] = prepared["bytecodeDigest"]
+    return report["base"]
+
+
+def assess(policy_path, prior, current, *, provider=None, current_preparation=False):
     case = {
         "caseId": CASE_ID,
         **{side: {"commit": pin.candidate, "runId": pin.run_id, "artifactId": pin.artifact_id,
@@ -237,6 +338,11 @@ def assess(policy_path, prior, current, *, provider=None):
         "schemaVersion": 1, "mode": "shadow", "status": "fresh_replay_required",
         "ordinaryFullCIRequired": True, "cases": [case],
     }
+    if current_preparation:
+        report.update(mode="prospective", fullReplayRequired=True)
+        case["current"].pop("replayStatus")
+        case["current"].pop("literalGrade")
+        case["current"]["preparationStatus"] = "unavailable"
     try:
         if (prior.candidate == current.candidate or prior.run_id == current.run_id
                 or prior.artifact_id == current.artifact_id
@@ -309,8 +415,9 @@ def assess(policy_path, prior, current, *, provider=None):
             artifacts, bases = {}, {}
             pinned = (("prior", prior), ("current", current))
             for side, pin in pinned:
+                prepared_current = current_preparation and side == "current"
                 try:
-                    artifact = run_artifact(provider, policy, pin)
+                    artifact = run_artifact(provider, policy, pin, preparation=prepared_current)
                     artifacts[side] = artifact
                     case[side].update(
                         archiveDigest=artifact.digest, runNumber=artifact.number,
@@ -320,19 +427,28 @@ def assess(policy_path, prior, current, *, provider=None):
                         runCompletedAt=artifact.completed.strftime(TIMESTAMP),
                     )
                     directory = workspace / side
-                    files = download_bundle(provider, artifact, directory)
+                    files = download_bundle(provider, artifact, directory, preparation=prepared_current)
                     case[side]["files"] = files
                     sides = {"base": snapshots[baseline], "candidate": snapshots[pin.candidate]}
-                    bases[side] = verify_observation(directory, files, context, pin, controls, sides, case[side])
+                    if prepared_current:
+                        bases[side] = verify_current_preparation(
+                            directory, files, context, pin, controls, sides, case[side], workflow_id=policy["workflowId"],
+                        )
+                    else:
+                        bases[side] = verify_observation(directory, files, context, pin, controls, sides, case[side])
+                        if current_preparation:
+                            case[side]["baselineReplay"] = bases[side][1]
                 except ReviewFailure as err:
                     case[side]["verificationReason"] = err.reason
                 except (KeyError, OSError, TypeError, ValueError, RecursionError, subprocess.SubprocessError):
-                    case[side]["verificationReason"] = "shadow_evidence_unavailable"
+                    reason = "preparation_evidence_unavailable" if prepared_current else "shadow_evidence_unavailable"
+                    case[side]["verificationReason"] = reason
 
             for side, pin in pinned:
                 if side in artifacts:
                     try:
-                        still_current = run_artifact(provider, policy, pin)
+                        still_current = run_artifact(provider, policy, pin,
+                                                     preparation=current_preparation and side == "current")
                     except ReviewFailure as err:
                         raise ReviewFailure(f"{side}_{err.reason}") from err
                     if still_current != artifacts[side]:
@@ -348,29 +464,41 @@ def assess(policy_path, prior, current, *, provider=None):
                 observation = case[side]
                 if "verificationReason" in observation:
                     raise ReviewFailure(f"{side}_{observation['verificationReason']}")
+                if current_preparation and side == "current":
+                    if observation["preparationStatus"] != "ready":
+                        raise ReviewFailure(f"current_preparation_{observation['preparationStatus']}")
+                    continue
                 if observation["admission"] != "admitted" or observation["replayStatus"] != "passed":
                     raise ReviewFailure(f"{side}_literal_not_passed")
+                if current_preparation and observation["baselineReplay"]["status"] != "passed":
+                    raise ReviewFailure("prior_baseline_literal_not_passed")
                 if observation["proposalDecision"] == "fallback":
                     raise ReviewFailure(f"{side}_shadow_fallback")
 
             before, after = artifacts["prior"], artifacts["current"]
             if before.number >= after.number or before.completed >= after.created:
                 raise ReviewFailure("run_order_mismatch")
-            if bases["prior"] != bases["current"]:
+            if current_preparation:
+                if bases["prior"][0] != bases["current"]:
+                    raise ReviewFailure("baseline_evidence_changed")
+            elif bases["prior"] != bases["current"]:
                 raise ReviewFailure("baseline_evidence_changed")
             before, after = case["prior"], case["current"]
             if any(before[key] != after[key] for key in ("environment", "workerArchiveDigest")):
                 raise ReviewFailure("shadow_environment_mismatch")
-            if any(before[key] != after[key] for key in (
-                    "inputs", "identity", "preparedSnapshotDigest", "bytecodeDigest", "outputDigest",
-            )):
+            candidate_fields = ("inputs", "identity", "preparedSnapshotDigest", "bytecodeDigest")
+            if not current_preparation:
+                candidate_fields += ("outputDigest",)
+            if any(before[key] != after[key] for key in candidate_fields):
                 raise ReviewFailure("candidate_closed_inputs_changed")
     except ReviewFailure as err:
         report["reason"] = err.reason
     except (KeyError, OSError, TypeError, ValueError, RecursionError, subprocess.SubprocessError):
         report["reason"] = "applicability_evidence_unavailable"
     else:
-        report.update(status="applicable", reason="identical_closed_inputs_and_passing_literal")
+        reason = ("identical_closed_inputs_and_prior_passing_literal" if current_preparation
+                  else "identical_closed_inputs_and_passing_literal")
+        report.update(status="applicable", reason=reason)
     case.update(status=report["status"], reason=report["reason"])
     return report
 
@@ -378,6 +506,8 @@ def assess(policy_path, prior, current, *, provider=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy", type=Path, required=True)
+    parser.add_argument("--current-preparation", action="store_true",
+                        help="verify a current preparation artifact against a prior shadow replay")
     for side in ("prior", "current"):
         parser.add_argument(f"--{side}-candidate", required=True)
         parser.add_argument(f"--{side}-run-id", type=int, required=True)
@@ -385,7 +515,8 @@ def main():
     args = parser.parse_args()
     prior = EvidencePin(args.prior_candidate, args.prior_run_id, args.prior_artifact_id)
     current = EvidencePin(args.current_candidate, args.current_run_id, args.current_artifact_id)
-    sys.stdout.buffer.write(canonical_json(assess(args.policy, prior, current)))
+    report = assess(args.policy, prior, current, current_preparation=args.current_preparation)
+    sys.stdout.buffer.write(canonical_json(report))
 
 
 if __name__ == "__main__":
