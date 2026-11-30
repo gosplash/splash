@@ -200,3 +200,14 @@ On November 30, 2026, eleven public synthetic cases matched the outcomes frozen 
 Separate boundary controls recorded only unavailable preparation for a candidate SHA different from the configured branch tip and blocked publication from an unprotected ref. A fresh run under the restored standard profile confirmed the outside-only change and graded both sides. The median hosted preparation and replay step took 19 seconds across the eleven original cases, including Git fetches, worker bootstrap and any admitted replay. Ordinary full CI and release verification remain required.
 
 The manifest pins the candidate commits and trees, reviewer revisions and profiles, workflow runs and artifact digests. To repeat a case, provision the corresponding protected profile and candidate commit and dispatch the workflow described above. The pinned commits record the original inputs. Original artifacts are subject to GitHub Actions retention.
+
+### Closed-lane shadow eligibility
+
+A second, independently frozen cohort exercised sixteen public synthetic cases with the same evaluator and worker. It covered a record layout change, helper restructuring, checked faults, aggregate and frame limits, output limits, unsupported declarations, and reviewer-owned configuration changes. Every case authenticated against the current protected reviewer revision and exact candidate ref at the time of audit. Seven candidate replays passed, seven failed, and two recorded `not_run`. A fresh run under the restored standard profile passed both replays. [Second hosted evidence manifest](hosted-closed-vm-eligibility.json) · [Second reviewer fixture](https://github.com/gosplash/splash-cv004-second-review-fixture)
+
+| Hosted cohort | Candidate cases | Observed candidate replay failures | Required decisions among failures | Required or fallback decisions among failures |
+| --- | ---: | ---: | ---: | ---: |
+| Conformance | 11 | 2 | 1 of 2 | 2 of 2 |
+| Additional evaluation | 16 | 7 | 6 of 7 | 7 of 7 |
+
+These counts cover admitted candidate replays. Admission failures and unavailable captures remain visible in the case records. The cohorts each confirmed one unaffected edit, with matching staged input, source, analysis and bytecode identities and two independently passed literal replays. The evidence supports read-only applicability evaluation for this fixed single-entry pure VM probe. Generalization to native, stateful, or externally dependent tests needs separate evidence. Both workflows retain fresh replay and ordinary full CI.
