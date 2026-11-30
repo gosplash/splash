@@ -81,13 +81,20 @@ func TestAuthorityPreserveChecksPinnedCapturesAndSelectedEvidence(t *testing.T) 
 			wantContract := fmt.Sprintf("splash-preservation-contract-v1:sha256:%x", sha256.Sum256(payload))
 			if exit != wantExit || json.Unmarshal(raw, &report) != nil ||
 				report.SchemaVersion != 1 || report.Verdict != tc.verdict || report.Reason != tc.reason ||
-				report.ContractID != wantContract ||
+				report.ContractID != wantContract || len(report.Comparison) == 0 ||
 				(!bytes.Equal(report.Comparison, []byte("null"))) != tc.compare {
 				t.Fatalf("incorrect gate decision or evidence: exit %d %s", exit, raw)
 			}
 			if tc.compare && (report.Base.Identity.AnalysisID != tc.expectedBase ||
 				report.Head.Identity.AnalysisID != tc.expectedHead || len(report.Properties) != len(tc.properties)) {
 				t.Fatalf("report lost capture or property evidence: %s", raw)
+			}
+			if tc.compare {
+				for i, name := range tc.properties {
+					if report.Properties[i].Property != name {
+						t.Fatalf("property %d must select %s: %s", i, name, raw)
+					}
+				}
 			}
 			if tc.reason == "incomplete_evidence" &&
 				(report.Properties[0].Status != "changed" || report.Properties[1].Complete) {
