@@ -489,13 +489,27 @@ Each row's `bypassStatus` describes the evidence from the capture without that r
 
 Each changed membership includes the first checked site in the lowest canonical reachable declaration for that operation, along with a shortest resolved path to that declaration. `witnessLength` counts declarations, including the root and the operation owner. `witnessTruncated` indicates when the path contains only the root and a suffix. Completeness is scoped to checked operation names and verified source roots. Inferred effect gaps outside that scope and runtime behavior have separate evidence.
 
+### Entry-closure preservation contracts
+
+```sh
+splash authority preserve base/app/main.splash head/app/main.splash --contract /review/contract.json --json
+```
+
+The v1 contract is a JSON object containing `schemaVersion: 1`, `scope: "entryClosure"`, `baseAnalysisId`, `headAnalysisId` and a nonempty `preserve` array. The two identities come from trusted captures of the exact baseline and candidate entries and their imported source. The array names properties from the v2 comparison, such as `declaredAuthority`, `publicSignatures` or `requiredApprovalPaths`. The command rejects duplicate keys, duplicate properties, unknown fields and unsupported properties.
+
+The command captures and verifies both inputs in the current process, then requires both captured identities to match the contract. A v1 result includes the SHA-256 identity of the exact bytes when the contract parses successfully. It includes both check reports when capture was attempted, selected properties in contract order and the full semantic comparison when it was available. Each selected property carries its own status and completeness.
+
+The exit status is zero only for `preserved`, which requires complete agreement on every selected property. `review_required` requires complete evidence for every selected property and at least one known change, and returns exit 1. Incomplete evidence returns `indeterminate` and exit 1, while keeping available changes visible. Invalid contracts, unavailable comparisons, failed source verification and mismatched identities also fail with `indeterminate` and a reason.
+
+A protected workflow must supply the contract, baseline, candidate inputs and pinned compiler from outside candidate write access. The contract digest identifies the file used by this invocation. Authenticating the contract and deciding whether to authorize a known change belong to the protected workflow. This entry-closure evaluator has no approval override.
+
 ### Further authority snapshot work
 
 Current graph facts can seed a labeled observational report of declarations, modeled direct reachability changes, tool declarations/schemas, and approval markers/caller sets. A verified diff requires the release gates in the [engineering plan](engineering-plan.md) and two comparable passing, complete analyses with matched rules and scope. Reject stale, failed, incompatible or missing result inputs. Compare canonical sets and policy-relevant relationships before choosing a shortest witness. Treat authority added to an existing root, newly reachable privileged functions, added tool membership, tool contract expansion and gate weakening as distinct events. A gate marker diff establishes a declaration change. Proving all paths remain gated requires a policy-specific path property, plus runtime request binding for an approval claim. Track removals and mixed changes, and flag renames or unknowns for review.
 
 Dependency grants and foreign summaries need a resolver and reviewed manifests. External destinations, resource IDs, classified flow paths and policy across delegation require models for those entities. Runtime configuration or external service actions remain boundary evidence. Absence of a model yields unavailable coverage. Public API changes can use a parallel contract comparison of signatures, exports and dependency edges. Behavioral compatibility still needs tests.
 
-The same comparison can check semantic regressions using a versioned preservation contract. This example asks for properties of a module within an explicitly selected entry closure.
+Future module-scoped preservation contracts can select properties within an explicitly chosen entry closure. This example describes that proposed selection.
 
 ```json
 {
