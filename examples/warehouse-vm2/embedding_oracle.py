@@ -70,7 +70,7 @@ def build_closed(compiler, entry, artifact, cwd):
     successful(execute([compiler, "build", entry, "--target", "vm", "-o", artifact], cwd), "closed build")
 
 
-def grade_warehouse(compiler, embed, stage, runtime):
+def grade_warehouse(compiler, embed, stage, runtime, *, run_embedded=execute):
     entry = ROOT / "main.splash"
     closed = stage / "warehouse.spb"
     build_closed(compiler, entry, closed, stage)
@@ -78,7 +78,7 @@ def grade_warehouse(compiler, embed, stage, runtime):
     source = successful(execute([compiler, "run", entry, "--backend", "vm", *vm_limits], runtime), "Warehouse source")
     portable = successful(execute([compiler, "run", closed, "--backend", "vm", *vm_limits], runtime), "Warehouse portable")
     embedded = successful(
-        execute([embed, *vm_limits, "--max-output-bytes", str(OUTPUT_BYTES), closed], runtime), "Warehouse embedded"
+        run_embedded([embed, *vm_limits, "--max-output-bytes", str(OUTPUT_BYTES), closed], runtime), "Warehouse embedded"
     )
     if source != portable or source != embedded or len(embedded) != OUTPUT_BYTES:
         raise ValueError("Warehouse source, portable and embedded output must match at the exact limits")
@@ -97,8 +97,8 @@ def grade_warehouse(compiler, embed, stage, runtime):
         ("--max-aggregate-slots", warehouse.AGGREGATE_SLOTS, final_line_omitted, b"SPLASH_VM_AGGREGATE_SLOT_LIMIT"),
         ("--max-output-bytes", OUTPUT_BYTES, final_line_omitted, b"SPLASH_VM_OUTPUT_LIMIT"),
     ):
-        rejected(execute([embed, flag, str(bound - 1), closed], runtime), f"Warehouse {flag} one under", output, diagnostic)
-    rejected(execute([embed, "--pre-canceled", closed], runtime), "Warehouse pre-canceled", b"", b"context canceled")
+        rejected(run_embedded([embed, flag, str(bound - 1), closed], runtime), f"Warehouse {flag} one under", output, diagnostic)
+    rejected(run_embedded([embed, "--pre-canceled", closed], runtime), "Warehouse pre-canceled", b"", b"context canceled")
 
     emission = successful(
         execute([compiler, "emit-governed-vm", ROOT.parent / "warehouse-governed/commit.splash"], stage),
@@ -106,11 +106,11 @@ def grade_warehouse(compiler, embed, stage, runtime):
     )
     governed = stage / "governed.spb"
     governed.write_bytes(base64.b64decode(json.loads(emission)["artifact"]["bytes"], validate=True))
-    rejected(execute([embed, governed], runtime), "governed admission", b"", b"unsupported closed bytecode profile")
+    rejected(run_embedded([embed, governed], runtime), "governed admission", b"", b"unsupported closed bytecode profile")
     print(f"Warehouse passed all {len(report['orders'])} orders and exact embedded limits")
 
 
-def grade_invoice(compiler, embed, stage, runtime):
+def grade_invoice(compiler, embed, stage, runtime, *, run_embedded=execute):
     spec = importlib.util.spec_from_file_location("reference_invoice_grader", INVOICE / "grade.py")
     grader = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(grader)
@@ -126,13 +126,13 @@ def grade_invoice(compiler, embed, stage, runtime):
             artifact = prepared / "invoice.spb"
             build_closed(compiler, grader.SPLASH_DRIVER, artifact, prepared)
             outputs = []
-            for lane, command, cwd in (
-                ("source", source, prepared),
-                ("portable", [compiler, "run", artifact, "--backend", "vm"], runtime),
-                ("embedded", [embed, artifact], runtime),
+            for lane, run, command, cwd in (
+                ("source", execute, source, prepared),
+                ("portable", execute, [compiler, "run", artifact, "--backend", "vm"], runtime),
+                ("embedded", run_embedded, [embed, artifact], runtime),
             ):
                 label = f"invoice {name} {lane}"
-                output = successful(execute(command, cwd), label)
+                output = successful(run(command, cwd), label)
                 mismatch = grader.output_mismatch(output.decode("ascii").splitlines(), cases)
                 if name == "rounding control":
                     if mismatch is None or not mismatch.startswith("half-cent rounds up:"):
