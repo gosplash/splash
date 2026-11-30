@@ -182,6 +182,10 @@ class TypedWarehouseCalibrationTest(unittest.TestCase):
         self.assertEqual(score["effectiveRun"], {"numerator": 3, "denominator": 3, "fraction": 1.0})
         self.assertEqual(score["fallback"], {"numerator": 3, "denominator": 3})
 
+    def test_compiler_control_never_matches_a_missing_native_witness(self):
+        fixture = {"name": calibration.COMPILER_LOWERING, "expectedWitness": None}
+        self.assertFalse(calibration.expectation_matches(fixture, {"promotionSetupFailed": True}))
+
     def test_native_compiler_failure_is_separate_from_worker_recall(self):
         fixture = calibration.COMPILER_LOWERING
         baseline = {"fixture": "baseline", "rawSelected": False, "oracleStarted": True, "classification": "passed"}

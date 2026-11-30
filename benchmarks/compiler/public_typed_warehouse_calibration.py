@@ -195,7 +195,8 @@ def attribution_matches(fixture, comparison):
 def expectation_matches(fixture, outcome):
     expected = fixture["expectedWitness"]
     if fixture["name"] == COMPILER_LOWERING:
-        return outcome.get("nativeCompilerWitness") == expected and outcome["promotionSetupFailed"]
+        return (expected is not None and outcome.get("nativeCompilerWitness") == expected
+                and outcome.get("promotionSetupFailed") is True)
     if expected is None:
         return outcome["classification"] == "passed"
     return outcome["classification"] == "behavioral_failure" and bool(outcome["witnesses"]) and all(
