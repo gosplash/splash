@@ -69,6 +69,7 @@ def verify_preparation_dispatch(context, candidate, provider):
     run_id = context["run"]["id"]
     run = provider.get(f"repos/{context['repository']}/actions/runs/{run_id}")
     title = f"{PREPARATION_TITLE} · {candidate}"
+    expected_paths = (WORKFLOW_PATH, f"{WORKFLOW_PATH}@{context['branch']}")
     try:
         workflow_id = run["workflow_id"]
         if (type(workflow_id) is not int or workflow_id < 1
@@ -76,7 +77,7 @@ def verify_preparation_dispatch(context, candidate, provider):
                 or type(context["run"]["attempt"]) is not int or context["run"]["attempt"] != 1
                 or type(run["id"]) is not int or run["id"] != run_id
                 or type(run["run_attempt"]) is not int or run["run_attempt"] != 1
-                or run["event"] != "workflow_dispatch" or run["path"] != WORKFLOW_PATH
+                or run["event"] != "workflow_dispatch" or run["path"] not in expected_paths
                 or run["head_branch"] != context["branch"] or run["head_sha"] != context["revision"]
                 or run["repository"]["id"] != context["repositoryId"]
                 or run["head_repository"]["id"] != context["repositoryId"] or run["display_title"] != title):

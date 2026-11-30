@@ -301,6 +301,17 @@ class HostedShadowTests(unittest.TestCase):
         for record in (envelope, receipt):
             self.assertTrue({"decision", "confirmedUnaffected", "replayOutcomes", "ledgers"}.isdisjoint(record))
 
+    def test_prepare_dispatch_accepts_the_exact_reviewer_branch_in_run_path(self):
+        envelope = self.invoke(mode="prepare_only", run_changes={"path": f"{WORKFLOW_PATH}@main"})
+        self.assert_preparation_files(envelope, "ready", ["preparation-receipt.json", "preparation.json"])
+
+    def test_prepare_dispatch_rejects_a_different_branch_in_run_path(self):
+        with self.assertRaisesRegex(ReviewFailure, "^preparation_dispatch_mismatch$"):
+            self.invoke(mode="prepare_only", run_changes={"path": f"{WORKFLOW_PATH}@unprotected"})
+        self.prepare_call.assert_not_called()
+        self.image_call.assert_not_called()
+        self.assertFalse(self.output.exists())
+
     def test_prepare_dispatch_rejects_a_shadow_title_before_bootstrap(self):
         with self.assertRaisesRegex(ReviewFailure, "^preparation_dispatch_mismatch$"):
             self.invoke(mode="prepare_only", run_changes={"display_title": f"Closed VM shadow · {self.head}"})
