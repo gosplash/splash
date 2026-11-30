@@ -23,7 +23,9 @@ jobs:
           archive="$RUNNER_TEMP/splash-test-go.tar.gz"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --url "$(jq -er '.goArchiveUrl | strings' "$profile")" --output "$archive"
-          SPLASH_TEST_GO_ARCHIVE="$archive" \
+          oracle_image="$(jq -er '.oracleImage | strings' examples/authority-review/promotion.example.json)"
+          docker pull --platform linux/amd64 "$oracle_image"
+          SPLASH_TEST_GO_ARCHIVE="$archive" SPLASH_TEST_ORACLE_IMAGE="$oracle_image" \
             python3 -B -m unittest discover -s examples/authority-review -p 'test_protected_*.py' -v
 
   build:

@@ -169,6 +169,17 @@ def check(verifier, entry, side):
     return check_capture(verifier, entry, side)["identity"]["analysisId"]
 
 
+def preservation_contract(policy, baseline_id, candidate_id):
+    contract = {
+        "schemaVersion": policy["schemaVersion"], "scope": "entryClosure",
+        "baseAnalysisId": baseline_id, "headAnalysisId": candidate_id,
+        "preserve": policy["preserve"],
+    }
+    if "modules" in policy:
+        contract.update(scope="modules", modules=policy["modules"])
+    return contract
+
+
 def check_complete_result(result, contract, contract_bytes):
     digest = f"splash-preservation-contract-v{contract['schemaVersion']}:sha256:" + hashlib.sha256(contract_bytes).hexdigest()
     comparison = result.get("comparison")
@@ -299,13 +310,7 @@ def evaluate(policy_path, objects, candidate, binary, *, request_path=None, sign
                 raise ReviewFailure("baseline_identity_mismatch")
             candidate_id = check(verifier, after / entry, "candidate")
             contract_path = workspace / "contract.json"
-            contract = {
-                "schemaVersion": policy["schemaVersion"], "scope": "entryClosure",
-                "baseAnalysisId": baseline_id, "headAnalysisId": candidate_id,
-                "preserve": policy["preserve"],
-            }
-            if "modules" in policy:
-                contract.update(scope="modules", modules=policy["modules"])
+            contract = preservation_contract(policy, baseline_id, candidate_id)
             contract_bytes = json.dumps(contract).encode("utf-8")
             contract_path.write_bytes(contract_bytes)
             status, result = invoke(
