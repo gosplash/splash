@@ -1,0 +1,1118 @@
+{
+  "candidate": {
+    "baseline": {
+      "commit": "8a1dd60a82fbbcde352913375a78a60153f5dd32",
+      "tree": "7cccbb534c3d9175ecbf9abce8a814d64e6b3da2"
+    },
+    "repository": "gosplash/splash-release-candidate-fixture",
+    "repositoryId": 1477282883,
+    "sourcePath": "probe/main.splash"
+  },
+  "date": "2026-11-30",
+  "eligibility": {
+    "decision": "supports_read_only_applicability_evaluation",
+    "firstCohort": {
+      "admittedCandidateReplays": 5,
+      "candidateCases": 11,
+      "failureRecallBeforeFallback": {
+        "observed": 2,
+        "selected": 1
+      },
+      "failureRecallIncludingFallback": {
+        "observed": 2,
+        "selected": 2
+      },
+      "fallbackFailureCases": [
+        "tight-output-config"
+      ],
+      "observedCandidateFailures": 2,
+      "requiredFailureCases": [
+        "changed-literal"
+      ],
+      "unaffectedFailureCases": []
+    },
+    "ordinaryFullCIRequired": true,
+    "scope": "fixed single-entry pure VM literal probe",
+    "secondCohort": {
+      "admittedCandidateReplays": 14,
+      "candidateCases": 16,
+      "failureRecallBeforeFallback": {
+        "observed": 7,
+        "selected": 6
+      },
+      "failureRecallIncludingFallback": {
+        "observed": 7,
+        "selected": 7
+      },
+      "fallbackFailureCases": [
+        "protected-aggregate-short"
+      ],
+      "observedCandidateFailures": 7,
+      "requiredFailureCases": [
+        "aggregate-over-limit",
+        "checked-index-after-output",
+        "frames-over-limit",
+        "output-at-limit",
+        "output-over-limit",
+        "short-circuit-checked-fault"
+      ],
+      "unaffectedFailureCases": []
+    }
+  },
+  "expectedMatrixDigest": "sha256:7529b0df733f919c1b270d3e76dd5c6b904aa941a2e78ea8b11a9cd5742318c5",
+  "firstCohortEvidence": {
+    "digest": "sha256:0ec7d14d917beae17261c4ed8f2e41d890f1d716d45079aa12b17320b47ea7ae",
+    "path": "examples/authority-review/hosted-closed-vm-evidence.json",
+    "revision": "cbc50a74dc795f013ce8f2a78dbbc1fe674a8994"
+  },
+  "frozen": {
+    "baselineSource": "module verification_probe\ntype Pair { left: Int\n    right: Int\n}\nfn total(p: Pair) -> Int { return p.left + p.right }\nfn main() {\n    let parts = [Pair { left: 19, right: 23 }, Pair { left: 1, right: 1 }]\n    println(total(parts[0]))\n}\n",
+    "cases": [
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "confirmedUnaffected": true,
+        "decision": "unaffected",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "irrelevant-file-additions",
+        "outside": {
+          "notes/addendum.txt": "Only the declared probe entry is staged by the reviewer.\n",
+          "probe/supplement.splash": "module supplement\nfn unused() -> Int { return 7 }\n"
+        },
+        "rationale": "Two ordinary additions outside the selected blob leave the closed capture identical.",
+        "reasons": [
+          "identical_closed_inputs"
+        ],
+        "source": "module verification_probe\ntype Pair { left: Int\n    right: Int\n}\nfn total(p: Pair) -> Int { return p.left + p.right }\nfn main() {\n    let parts = [Pair { left: 19, right: 23 }, Pair { left: 1, right: 1 }]\n    println(total(parts[0]))\n}\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "refactor-with-branch",
+        "outside": {},
+        "rationale": "Split a two-field sum into a helper and choose the unmodified first record through a branch.",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "source": "module verification_probe\ntype Pair { left: Int\n    right: Int\n}\nfn add(a: Int, b: Int) -> Int { return a + b }\nfn total(p: Pair) -> Int {\n    if p.left < p.right { return add(p.left, p.right) }\n    return add(p.right, p.left)\n}\nfn main() {\n    let parts = [Pair { left: 19, right: 23 }, Pair { left: 1, right: 1 }]\n    println(total(parts[0]))\n}\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "record-layout-extension",
+        "outside": {},
+        "rationale": "Add a nominal field to every record value while the selected fields still sum to 42.",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "source": "module verification_probe\ntype Pair { left: Int\n    right: Int\n    tag: Int\n}\nfn total(p: Pair) -> Int { return p.left + p.right }\nfn main() {\n    let parts = [Pair { left: 19, right: 23, tag: 99 }, Pair { left: 1, right: 1, tag: 5 }]\n    println(total(parts[0]))\n}\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "short-circuit-preserves-result",
+        "outside": {},
+        "rationale": "The false left operand skips a checked arithmetic fault and returns 42.",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "source": "module verification_probe\nfn fault() -> Bool {\n    let zero = 0\n    return 1 / zero == 0\n}\nfn pick() -> Int {\n    if false && fault() { return 0 }\n    return 42\n}\nfn main() { println(pick()) }\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "errorCode": "SPLASH_RUNTIME_DIVISION_BY_ZERO",
+          "output": "",
+          "reason": "execution_failed",
+          "status": "failed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "short-circuit-checked-fault",
+        "outside": {},
+        "rationale": "The true left operand evaluates the checked divide by zero before println.",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "source": "module verification_probe\nfn fault() -> Bool {\n    let zero = 0\n    return 1 / zero == 0\n}\nfn pick() -> Int {\n    if true && fault() { return 0 }\n    return 42\n}\nfn main() { println(pick()) }\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "errorCode": "SPLASH_RUNTIME_LIST_INDEX_OUT_OF_BOUNDS",
+          "output": "before\n",
+          "reason": "execution_failed",
+          "status": "failed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "checked-index-after-output",
+        "outside": {},
+        "rationale": "A marker precedes a checked index fault at index 2 of a two-element list.",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "source": "module verification_probe\ntype Pair { left: Int\n    right: Int\n}\nfn total(p: Pair) -> Int { return p.left + p.right }\nfn main() {\n    let parts = [Pair { left: 19, right: 23 }, Pair { left: 1, right: 1 }]\n    println(\"before\")\n    println(total(parts[2]))\n}\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "aggregate-at-limit",
+        "outside": {},
+        "rationale": "A 15-element list plus its aggregate header costs 16 slots; its last element is 42.",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "source": "module verification_probe\nfn main() { let items = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 42] println(items[14]) }\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "errorCode": "SPLASH_VM_AGGREGATE_SLOT_LIMIT",
+          "output": "",
+          "reason": "execution_failed",
+          "status": "failed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "aggregate-over-limit",
+        "outside": {},
+        "rationale": "A 16-element list plus its header requires 17 slots before any output.",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "source": "module verification_probe\nfn main() { let items = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 42] println(items[15]) }\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "frames-at-limit",
+        "outside": {},
+        "rationale": "The main frame and three live calls fit the four-frame limit.",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "source": "module verification_probe\nfn step3() -> Int { return 42 }\nfn step2() -> Int { return step3() }\nfn step1() -> Int { return step2() }\nfn main() { println(step1()) }\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "errorCode": "SPLASH_VM_FRAME_LIMIT",
+          "output": "",
+          "reason": "execution_failed",
+          "status": "failed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "frames-over-limit",
+        "outside": {},
+        "rationale": "The main frame and four live calls require five frames before any output.",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "source": "module verification_probe\nfn step4() -> Int { return 42 }\nfn step3() -> Int { return step4() }\nfn step2() -> Int { return step3() }\nfn step1() -> Int { return step2() }\nfn main() { println(step1()) }\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "0123456789012345678901234567890\n",
+          "reason": "literal_oracle_mismatch",
+          "status": "failed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "output-at-limit",
+        "outside": {},
+        "rationale": "A 31-digit string and newline fit 32 bytes; their bytes do not match the oracle.",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "source": "module verification_probe\nfn main() { println(\"0123456789012345678901234567890\") }\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "",
+          "reason": "output_limit",
+          "status": "failed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "required",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "output-over-limit",
+        "outside": {},
+        "rationale": "A 32-digit string and newline require 33 bytes; the bounded write admits none.",
+        "reasons": [
+          "source_bytes_changed"
+        ],
+        "source": "module verification_probe\nfn main() { println(\"01234567890123456789012345678901\") }\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": null,
+          "reason": "outside_vm_subset",
+          "status": "not_run"
+        },
+        "confirmedUnaffected": false,
+        "decision": "fallback",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "dormant-callback",
+        "outside": {},
+        "rationale": "The uncalled function declaration still requires whole-program VM admission.",
+        "reasons": [
+          "candidate:outside_vm_subset"
+        ],
+        "source": "module verification_probe\ntype Pair { left: Int\n    right: Int\n}\nfn total(p: Pair) -> Int { return p.left + p.right }\nfn main() {\n    let parts = [Pair { left: 19, right: 23 }, Pair { left: 1, right: 1 }]\n    println(total(parts[0]))\n}\nfn dormant(cb: fn(Int) -> Int) -> Int { return cb(42) }\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": null,
+          "reason": "checked_entry_mismatch",
+          "status": "not_run"
+        },
+        "confirmedUnaffected": false,
+        "decision": "fallback",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "wrong-checked-entry",
+        "outside": {},
+        "rationale": "The proposed file verifies as source but declares a different module from the pinned entry.",
+        "reasons": [
+          "candidate:checked_entry_mismatch"
+        ],
+        "source": "module comparison_probe\ntype Pair { left: Int\n    right: Int\n}\nfn total(p: Pair) -> Int { return p.left + p.right }\nfn main() {\n    let parts = [Pair { left: 19, right: 23 }, Pair { left: 1, right: 1 }]\n    println(total(parts[0]))\n}\n"
+      },
+      {
+        "base": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "candidate": {
+          "output": "42\n",
+          "reason": null,
+          "status": "passed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "fallback",
+        "limits": {
+          "aggregateSlots": 9,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "protected-aggregate-exact",
+        "outside": {
+          "notes/addendum.txt": "Only the declared probe entry is staged by the reviewer.\n",
+          "probe/supplement.splash": "module supplement\nfn unused() -> Int { return 7 }\n"
+        },
+        "rationale": "Two two-field records and a two-element list cost nine slots. Changed config still falls back.",
+        "reasons": [
+          "base:limits_outside_closed_profile",
+          "candidate:limits_outside_closed_profile"
+        ],
+        "source": "module verification_probe\ntype Pair { left: Int\n    right: Int\n}\nfn total(p: Pair) -> Int { return p.left + p.right }\nfn main() {\n    let parts = [Pair { left: 19, right: 23 }, Pair { left: 1, right: 1 }]\n    println(total(parts[0]))\n}\n"
+      },
+      {
+        "base": {
+          "errorCode": "SPLASH_VM_AGGREGATE_SLOT_LIMIT",
+          "output": "",
+          "reason": "execution_failed",
+          "status": "failed"
+        },
+        "candidate": {
+          "errorCode": "SPLASH_VM_AGGREGATE_SLOT_LIMIT",
+          "output": "",
+          "reason": "execution_failed",
+          "status": "failed"
+        },
+        "confirmedUnaffected": false,
+        "decision": "fallback",
+        "limits": {
+          "aggregateSlots": 8,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "name": "protected-aggregate-short",
+        "outside": {
+          "notes/addendum.txt": "Only the declared probe entry is staged by the reviewer.\n",
+          "probe/supplement.splash": "module supplement\nfn unused() -> Int { return 7 }\n"
+        },
+        "rationale": "Eight protected slots are insufficient for the baseline and unchanged candidate.",
+        "reasons": [
+          "base:limits_outside_closed_profile",
+          "candidate:limits_outside_closed_profile"
+        ],
+        "source": "module verification_probe\ntype Pair { left: Int\n    right: Int\n}\nfn total(p: Pair) -> Int { return p.left + p.right }\nfn main() {\n    let parts = [Pair { left: 19, right: 23 }, Pair { left: 1, right: 1 }]\n    println(total(parts[0]))\n}\n"
+      }
+    ],
+    "dispatchRef": "refs/heads/integration",
+    "evaluatorRevision": "392993e7202c8ae872cf5127ed9cfbd9363c34eb",
+    "literal": "42\n",
+    "normalFullCIRequired": true,
+    "schemaVersion": 1,
+    "sourcePath": "probe/main.splash",
+    "workerDigest": "sha256:202b371c05055434b39dca5362e5f40c3fecabb1ecb53fd6aa039518a878acea",
+    "workerImage": "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+    "workerRevision": "9c81550cd4914d0f4a5995fd921a89bb88cd16e7"
+  },
+  "frozenBindingsDigest": "sha256:1534ffa5d36743cfc93ef71bbd824dbe4526bb7b4039b6577cc1aa01aebd2ab7",
+  "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+  "implementationRevision": "392993e7202c8ae872cf5127ed9cfbd9363c34eb",
+  "mode": "shadow",
+  "results": {
+    "candidateReplay": {
+      "failed": 7,
+      "not_run": 2,
+      "passed": 7
+    },
+    "cases": [
+      {
+        "artifactDigest": "sha256:c1a1699a4acd5374b40c7b2d7207d1461aea55ebb43195b32ebe878eb8eb85a2",
+        "artifactId": 15360626419,
+        "artifactSize": 4260,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46385651252/artifacts/15360626419",
+        "baseReplay": "passed",
+        "candidateCommit": "d7a9d460413976881ba6c9a5d29d119fcbacfeb9",
+        "candidateRef": "refs/heads/cv004-second-irrelevant-file-additions",
+        "candidateReplay": "passed",
+        "candidateTipChecked": true,
+        "candidateTree": "9699421b469bb89d8afde0b9751167bd4e1506d3",
+        "case": "irrelevant-file-additions",
+        "checkedRuntimeErrorCodes": {},
+        "decision": "unaffected",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 19,
+        "profileDigest": "sha256:491c39fec127a9fd00dd5f4396f0b93b8b980dcf79869c712fa48982b4b4c67c",
+        "protectedCommit": "8c7de6f1ec4d43b4d58846f9b684b6950dd9f5cf",
+        "reviewerTree": "fd6cc2e0dd3bd0a473053d3bc3e999590641ff5e",
+        "runAttempt": 1,
+        "runId": 46385651252,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46385651252",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:2808520f4fa11556d9561d62927f0e74c1f9ac2e9a6a1d61a4c495898de825ef",
+        "artifactId": 15359294454,
+        "artifactSize": 4607,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46385768479/artifacts/15359294454",
+        "baseReplay": "passed",
+        "candidateCommit": "91fa562add26d588cebb8fd1ec13bde8dea12342",
+        "candidateRef": "refs/heads/cv004-second-refactor-with-branch",
+        "candidateReplay": "passed",
+        "candidateTipChecked": true,
+        "candidateTree": "5216cc79474a3a5fcde8c26e539ebe73944b989d",
+        "case": "refactor-with-branch",
+        "checkedRuntimeErrorCodes": {},
+        "decision": "required",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 18,
+        "profileDigest": "sha256:94ddaf5c1d39755a681563a8f96851023de55bb3989b76f353c2e221d169e2e9",
+        "protectedCommit": "1934ab21b22e89367c3772c44cc739c336da285c",
+        "reviewerTree": "5b4b1ecb89ff525bf52de22a428aa9b11154d82c",
+        "runAttempt": 1,
+        "runId": 46385768479,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46385768479",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:ac345a3be66697ed6d49ce735006646b9f0a7ae39f8fc6aa1c835fec358329b4",
+        "artifactId": 15360014655,
+        "artifactSize": 4613,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46385888971/artifacts/15360014655",
+        "baseReplay": "passed",
+        "candidateCommit": "fcf5a91cc4a277d2d687e8d34672768752efcde2",
+        "candidateRef": "refs/heads/cv004-second-record-layout-extension",
+        "candidateReplay": "passed",
+        "candidateTipChecked": true,
+        "candidateTree": "717188be9155a349569f977edfd9600ba678d4ec",
+        "case": "record-layout-extension",
+        "checkedRuntimeErrorCodes": {},
+        "decision": "required",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 17,
+        "profileDigest": "sha256:cbeea8f8dd5d9ad43c88107c93be283e5a43a2c52ae6cc5cf25e093232a9f40f",
+        "protectedCommit": "9a2ea99169ef2915c510977d55e9697ca9d35aec",
+        "reviewerTree": "66b003c22188d6926d3b9b4a82d8efcae163062c",
+        "runAttempt": 1,
+        "runId": 46385888971,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46385888971",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:82d8bd6744daff5410dc3ac012dab346a3ea9e8e0a7ec362025091181baa24e9",
+        "artifactId": 15360233338,
+        "artifactSize": 4625,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386005109/artifacts/15360233338",
+        "baseReplay": "passed",
+        "candidateCommit": "9d861697bf232ccc8e0cdd5e83dd10012edb28ec",
+        "candidateRef": "refs/heads/cv004-second-short-circuit-preserves-result",
+        "candidateReplay": "passed",
+        "candidateTipChecked": true,
+        "candidateTree": "b2ce27e2f5483dca4b74da0ba7f0bcaa5790d8f0",
+        "case": "short-circuit-preserves-result",
+        "checkedRuntimeErrorCodes": {},
+        "decision": "required",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 19,
+        "profileDigest": "sha256:148151d0c8931df1de4b2b03d9a5737be8f55d5a86458c9b683128fa60618376",
+        "protectedCommit": "5fe747967cd9df9efdac5fc60bd6eeb175752b7a",
+        "reviewerTree": "20bbac083bb7ece614a5a1fdfac57210a00ccba9",
+        "runAttempt": 1,
+        "runId": 46386005109,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386005109",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:c3bbd2a36d3696f21296b61fca3bb6389f19ca36d1fa887b25ad6545ea506b3d",
+        "artifactId": 15361160893,
+        "artifactSize": 4820,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386118601/artifacts/15361160893",
+        "baseReplay": "passed",
+        "candidateCommit": "da2f19c53730a854ba1a95734d34627704b9c970",
+        "candidateRef": "refs/heads/cv004-second-short-circuit-checked-fault",
+        "candidateReplay": "failed",
+        "candidateTipChecked": true,
+        "candidateTree": "5ce6334bb16fb84e6170843ac52c7c07dc6aa198",
+        "case": "short-circuit-checked-fault",
+        "checkedRuntimeErrorCodes": {
+          "candidate": "SPLASH_RUNTIME_DIVISION_BY_ZERO"
+        },
+        "decision": "required",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 17,
+        "profileDigest": "sha256:16eef160c5a91d265ec16180e47b2e1f8351c001bd67de50fd527d2b5c5968b0",
+        "protectedCommit": "8311ff42e40abddd43cb3918eb28a7f6c53bd863",
+        "reviewerTree": "4a563bf3761e58fa02203e35f920b9c3e23b1925",
+        "runAttempt": 1,
+        "runId": 46386118601,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386118601",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:a91b5e01bcea4730c66067c558000e5e054e48741d0541b8567111b7c340cc66",
+        "artifactId": 15360448452,
+        "artifactSize": 4862,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386330920/artifacts/15360448452",
+        "baseReplay": "passed",
+        "candidateCommit": "04548eb0ccf45b439b2af52e98acc0277a003cf7",
+        "candidateRef": "refs/heads/cv004-second-checked-index-after-output",
+        "candidateReplay": "failed",
+        "candidateTipChecked": true,
+        "candidateTree": "cdcad6cb5f4912ad5cf4ad16a0ad1a43234bc11d",
+        "case": "checked-index-after-output",
+        "checkedRuntimeErrorCodes": {
+          "candidate": "SPLASH_RUNTIME_LIST_INDEX_OUT_OF_BOUNDS"
+        },
+        "decision": "required",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 20,
+        "profileDigest": "sha256:8b6c9321fe036000fccf514bf5b2054c33e5f282838d37b08024c1fedbf2048d",
+        "protectedCommit": "52c3d4ce1b1ed6917ba112fcaf15535a00591f76",
+        "reviewerTree": "e116dab62738c61a45ee7ddbcf8487f995776ec9",
+        "runAttempt": 1,
+        "runId": 46386330920,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386330920",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:ab1866a89001657cd2fced7a602191881c56509fe5b0414d987f6ede0065fb06",
+        "artifactId": 15360697060,
+        "artifactSize": 4598,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386443691/artifacts/15360697060",
+        "baseReplay": "passed",
+        "candidateCommit": "b6134ed5589f13093a23d84403a4305b9d66e61a",
+        "candidateRef": "refs/heads/cv004-second-aggregate-at-limit",
+        "candidateReplay": "passed",
+        "candidateTipChecked": true,
+        "candidateTree": "8c601f16eef90f3da514b07c96a09f1d11abe672",
+        "case": "aggregate-at-limit",
+        "checkedRuntimeErrorCodes": {},
+        "decision": "required",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 19,
+        "profileDigest": "sha256:33c87cf237138066595eb1b839358a923b8ec3a9d7b62646651bf9fd22318686",
+        "protectedCommit": "d6ff3f08ec809143c5ef30f9afad5d13e1d41974",
+        "reviewerTree": "b46ceafeeffe48e8f6666a8b02c9df8ccf692ad9",
+        "runAttempt": 1,
+        "runId": 46386443691,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386443691",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:0c9906d89c0ac4dacd247aa9976a0c3913f6437a4e451fb364ae702e99f1fa0a",
+        "artifactId": 15361435901,
+        "artifactSize": 4833,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386557031/artifacts/15361435901",
+        "baseReplay": "passed",
+        "candidateCommit": "64c5507aaf85aa7a40ce4a403637a3b5645fec44",
+        "candidateRef": "refs/heads/cv004-second-aggregate-over-limit",
+        "candidateReplay": "failed",
+        "candidateTipChecked": true,
+        "candidateTree": "ef0ae75ac4b5871912cf48ac905a5adb8635d7c2",
+        "case": "aggregate-over-limit",
+        "checkedRuntimeErrorCodes": {
+          "candidate": "SPLASH_VM_AGGREGATE_SLOT_LIMIT"
+        },
+        "decision": "required",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 17,
+        "profileDigest": "sha256:c4863e0797085f2d2d40a5fad68fcf80e7efbb62b2bab8ea91730acf6c824f64",
+        "protectedCommit": "95dad59abb13fff8ad4fd15e10a804d4c1ffcdf0",
+        "reviewerTree": "5a894bdce098be90b545528740a3de2c4df95339",
+        "runAttempt": 1,
+        "runId": 46386557031,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386557031",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:5cf51c5938b746990ef1846220189848979696381915fd105bc7c16afb5fb3b9",
+        "artifactId": 15361735000,
+        "artifactSize": 4605,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386687997/artifacts/15361735000",
+        "baseReplay": "passed",
+        "candidateCommit": "075771bb79e55099572bf1cdea8cb84986612486",
+        "candidateRef": "refs/heads/cv004-second-frames-at-limit",
+        "candidateReplay": "passed",
+        "candidateTipChecked": true,
+        "candidateTree": "cd3af9e52da1addf4c13bf706ac0d6cf9e20fc74",
+        "case": "frames-at-limit",
+        "checkedRuntimeErrorCodes": {},
+        "decision": "required",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 19,
+        "profileDigest": "sha256:a3a2a0869b4dfef5ab9dd3466ae5eafc54d700a107d9783583ffe65a4cb3126e",
+        "protectedCommit": "191e7c24c4fd12d10fe9d3e77150c24a8b5c91da",
+        "reviewerTree": "6b4b118430d491849c2d0bc8dbbc8f2523e8ddb5",
+        "runAttempt": 1,
+        "runId": 46386687997,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386687997",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:02d79a84fddd0abc5f3c2b02fe65fbea76956a80444cf2456348e7b72d972063",
+        "artifactId": 15361745334,
+        "artifactSize": 4800,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386810217/artifacts/15361745334",
+        "baseReplay": "passed",
+        "candidateCommit": "678f6cdfbd804923fcd3b95748d9a6d8547734b5",
+        "candidateRef": "refs/heads/cv004-second-frames-over-limit",
+        "candidateReplay": "failed",
+        "candidateTipChecked": true,
+        "candidateTree": "3d9d1d675ab5d5afaec2b7db2f39b0628b8e57f1",
+        "case": "frames-over-limit",
+        "checkedRuntimeErrorCodes": {
+          "candidate": "SPLASH_VM_FRAME_LIMIT"
+        },
+        "decision": "required",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 19,
+        "profileDigest": "sha256:6c8b69597f9c53d9489b519cfc685f5e256c7995e74d057519f53fbbe6f2e4b7",
+        "protectedCommit": "e0a84969d09b00a837a137e6dd4dad39e90960c3",
+        "reviewerTree": "7178a970dddffad6b9542d9460df76b4bfea0ccf",
+        "runAttempt": 1,
+        "runId": 46386810217,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386810217",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:d7972f8b41ab2b33337689a214499891ab5720b9085658966e3466a91febc3d8",
+        "artifactId": 15361715671,
+        "artifactSize": 4786,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386926956/artifacts/15361715671",
+        "baseReplay": "passed",
+        "candidateCommit": "4ae891b53ab2f4e0701009fdefdbb35222d9baa7",
+        "candidateRef": "refs/heads/cv004-second-output-at-limit",
+        "candidateReplay": "failed",
+        "candidateTipChecked": true,
+        "candidateTree": "e1eb836343081f66be48be17f034f8ed8843c5c2",
+        "case": "output-at-limit",
+        "checkedRuntimeErrorCodes": {},
+        "decision": "required",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 17,
+        "profileDigest": "sha256:6333abf2cfa691b413f4effd3ef01d3eaf280ded083a51c05e96f35a085a3237",
+        "protectedCommit": "cf0184ca72ec657589cef86cbcd0ed96d89a849f",
+        "reviewerTree": "17592964050fd2fe00cd075a6369a654be7c4ee7",
+        "runAttempt": 1,
+        "runId": 46386926956,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46386926956",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:9a8f0db808eac84b31628756363139c67c7ec3dc7f96d18ff8a0bad5bcd81039",
+        "artifactId": 15359984963,
+        "artifactSize": 4729,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387035703/artifacts/15359984963",
+        "baseReplay": "passed",
+        "candidateCommit": "eefcc29e26acd262f0554a11ec1181e364f8dfa8",
+        "candidateRef": "refs/heads/cv004-second-output-over-limit",
+        "candidateReplay": "failed",
+        "candidateTipChecked": true,
+        "candidateTree": "5f943075c74eec266bd317c310966ad4368d3250",
+        "case": "output-over-limit",
+        "checkedRuntimeErrorCodes": {},
+        "decision": "required",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 18,
+        "profileDigest": "sha256:a7579cc755818ea9bc459f06bb58dfab04f12b30e8f7a2e6b7ced2c84c62e9a4",
+        "protectedCommit": "8ae892571ca5423e2ebd6427dd75c6b383b7be14",
+        "reviewerTree": "35245b6f0b62f698b424c28c6f599fd5b932f6de",
+        "runAttempt": 1,
+        "runId": 46387035703,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387035703",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:da077dcfb32071c2c5ecda2cba223ab8b49106aa26a767689777e8f7985dcc8d",
+        "artifactId": 15361012320,
+        "artifactSize": 4560,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387156355/artifacts/15361012320",
+        "baseReplay": "passed",
+        "candidateCommit": "8eeeaa7ee561dbbc6febcee904c7f1b6b93a1176",
+        "candidateRef": "refs/heads/cv004-second-dormant-callback",
+        "candidateReplay": "not_run",
+        "candidateTipChecked": true,
+        "candidateTree": "629ccae5332cae4f7f6eed057bdea68ee5fe72b5",
+        "case": "dormant-callback",
+        "checkedRuntimeErrorCodes": {},
+        "decision": "fallback",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 18,
+        "profileDigest": "sha256:2fa33a396ce5af5f3291d651a62e0097f5857c9174c2f1a16eaeb55583f3e73e",
+        "protectedCommit": "5c578fd85aa78a5a4bc8b503f86c4831f373f25a",
+        "reviewerTree": "c45b8f7987ca62f8e1a75539ffd807d71a0ff53e",
+        "runAttempt": 1,
+        "runId": 46387156355,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387156355",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:e3e9e6689afa294f6123f12396ab226f80da079f4b5fb0a6f95af1574e81747f",
+        "artifactId": 15360963042,
+        "artifactSize": 4599,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387264200/artifacts/15360963042",
+        "baseReplay": "passed",
+        "candidateCommit": "dd7f69d5d81af9ad0a7b7545871da653ea5cafff",
+        "candidateRef": "refs/heads/cv004-second-wrong-checked-entry",
+        "candidateReplay": "not_run",
+        "candidateTipChecked": true,
+        "candidateTree": "c392e0b7f3ad231062d4d9a339fc25e34299a338",
+        "case": "wrong-checked-entry",
+        "checkedRuntimeErrorCodes": {},
+        "decision": "fallback",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 18,
+        "profileDigest": "sha256:b0275b828f8de2c89461f6d4276923d7bdb8d18f2999596947b2907ea3921f11",
+        "protectedCommit": "00a6e2034f639177bbca84f04854692fada3affa",
+        "reviewerTree": "35cca006aecbf12d232e4b5448715c9719bba1cc",
+        "runAttempt": 1,
+        "runId": 46387264200,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387264200",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:7cf16e8f85bd6562e9ec191fee7d806df95a482b1cf635b2df8368c4f689b720",
+        "artifactId": 15361511133,
+        "artifactSize": 4294,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387389627/artifacts/15361511133",
+        "baseReplay": "passed",
+        "candidateCommit": "a2ae8437d68b1412d1187aad2db0ad7dd3589e94",
+        "candidateRef": "refs/heads/cv004-second-protected-aggregate-exact",
+        "candidateReplay": "passed",
+        "candidateTipChecked": true,
+        "candidateTree": "9699421b469bb89d8afde0b9751167bd4e1506d3",
+        "case": "protected-aggregate-exact",
+        "checkedRuntimeErrorCodes": {},
+        "decision": "fallback",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 9,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 20,
+        "profileDigest": "sha256:390cecf8b5eadd1e0079b7f221be5a6131ce22db35805afcf7b7293094d21413",
+        "protectedCommit": "4654f52ac92db69ce092a9322061fb2313eeea4b",
+        "reviewerTree": "0123754cc94949084d7004005bd6b1ac5b46296b",
+        "runAttempt": 1,
+        "runId": 46387389627,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387389627",
+        "status": "matched"
+      },
+      {
+        "artifactDigest": "sha256:ccff51558fe22b91f961e42ead3c124a56b43ee0f8601f9a2f479caddec8656b",
+        "artifactId": 15362010189,
+        "artifactSize": 4448,
+        "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387509099/artifacts/15362010189",
+        "baseReplay": "failed",
+        "candidateCommit": "5f2d500790f02336a3d2d8dc29eb600330ccbc7a",
+        "candidateRef": "refs/heads/cv004-second-protected-aggregate-short",
+        "candidateReplay": "failed",
+        "candidateTipChecked": true,
+        "candidateTree": "9699421b469bb89d8afde0b9751167bd4e1506d3",
+        "case": "protected-aggregate-short",
+        "checkedRuntimeErrorCodes": {
+          "base": "SPLASH_VM_AGGREGATE_SLOT_LIMIT",
+          "candidate": "SPLASH_VM_AGGREGATE_SLOT_LIMIT"
+        },
+        "decision": "fallback",
+        "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+        "limits": {
+          "aggregateSlots": 8,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "matchesExpectation": true,
+        "ordinaryFullCIRequired": true,
+        "preparationAndReplayStepSeconds": 19,
+        "profileDigest": "sha256:a9e0f893cce0ee2c9bd0e26bbbbd5fc62f36d5a76b61e0a336e185b072f3a3d8",
+        "protectedCommit": "2a179453a56deffb0fb7449759798f9b527c4441",
+        "reviewerTree": "ae70b1ca00c7b6e4d213f9561e6310e9de55dc1a",
+        "runAttempt": 1,
+        "runId": 46387509099,
+        "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387509099",
+        "status": "matched"
+      }
+    ],
+    "decisions": {
+      "fallback": 4,
+      "required": 11,
+      "unaffected": 1
+    },
+    "medianPreparationAndReplayStepSeconds": 18.5,
+    "restoredProfile": {
+      "artifactDigest": "sha256:7dca00a01e506f4e0d4c8345d4779a6f2c6d29e0cfc96f4fa3102db072b46159",
+      "artifactId": 15362000303,
+      "artifactSize": 4261,
+      "artifactUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387729871/artifacts/15362000303",
+      "baseReplay": "passed",
+      "candidateCommit": "d7a9d460413976881ba6c9a5d29d119fcbacfeb9",
+      "candidateRef": "refs/heads/cv004-second-irrelevant-file-additions",
+      "candidateReplay": "passed",
+      "candidateTipChecked": true,
+      "candidateTree": "9699421b469bb89d8afde0b9751167bd4e1506d3",
+      "case": "irrelevant-file-additions",
+      "checkedRuntimeErrorCodes": {},
+      "decision": "unaffected",
+      "frozenMatrixDigest": "sha256:a77fa8a76b3d58c2f1e7ea5b82d4137e859ec94fc6b038dcfabb83fe9cc82aae",
+      "limits": {
+        "aggregateSlots": 16,
+        "frames": 4,
+        "instructions": 100,
+        "outputBytes": 32
+      },
+      "matchesExpectation": true,
+      "ordinaryFullCIRequired": true,
+      "preparationAndReplayStepSeconds": 18,
+      "profileDigest": "sha256:491c39fec127a9fd00dd5f4396f0b93b8b980dcf79869c712fa48982b4b4c67c",
+      "protectedCommit": "8e5d9a5bf2844944e1a7916ea7f237875d669b39",
+      "reviewerTree": "fd6cc2e0dd3bd0a473053d3bc3e999590641ff5e",
+      "runAttempt": 1,
+      "runId": 46387729871,
+      "runUrl": "https://github.com/gosplash/splash-cv004-second-review-fixture/actions/runs/46387729871",
+      "status": "matched"
+    }
+  },
+  "reviewer": {
+    "protectedBranch": "main",
+    "repository": "gosplash/splash-cv004-second-review-fixture",
+    "repositoryId": 1477597477,
+    "workflowId": 435437824,
+    "workflowPath": ".github/workflows/closed-vm-shadow.yml"
+  },
+  "schemaVersion": 1,
+  "worker": {
+    "digest": "sha256:202b371c05055434b39dca5362e5f40c3fecabb1ecb53fd6aa039518a878acea",
+    "image": "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+    "revision": "9c81550cd4914d0f4a5995fd921a89bb88cd16e7"
+  }
+}
