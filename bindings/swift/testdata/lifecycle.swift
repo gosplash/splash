@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import SplashVM
 
@@ -73,6 +74,74 @@ private func testCancellationAndReuse(_ artifact: Data) throws {
     try require(result.output == ready && result.failure == nil, "late cancel affected a fresh invocation")
 }
 
+private final class WorkerResult: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: RunResult?
+
+    func store(_ value: RunResult) {
+        lock.withLock { result = value }
+    }
+
+    func load() -> RunResult? {
+        lock.withLock { result }
+    }
+}
+
+private func testLiveCancellationPreservesBusyContender() throws {
+    // The native C lifecycle fixture prints ready once, then loops at the jump.
+    let loop = Data([
+        83, 80, 66, 67, 1, 0, 1, 0, 30, 0, 0, 0,
+        0, 0, 0, 0, 1, 0, 0, 0,
+        1, 0, 0, 0, 0, 0, 3, 0,
+        1, 4, 0, 5, 0, 114, 101, 97, 100, 121, 18, 21, 2, 0,
+    ])
+    var limits = Limits.defaults
+    limits.instructions = UInt64.max
+    let instance = try prepare(loop, limits: limits)
+    let active = try Invocation()
+    defer { try? active.cancel() }
+
+    let worker = WorkerResult()
+    let finished = DispatchSemaphore(value: 0)
+    let deadline = DispatchTime.now() + .seconds(5)
+    DispatchQueue.global().async {
+        defer { finished.signal() }
+        while DispatchTime.now() < deadline {
+            let result = instance.run(active)
+            if result.failure?.status != .busy {
+                worker.store(result)
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+    }
+
+    var available: Invocation?
+    while DispatchTime.now() < deadline {
+        // A contender that reaches the VM first cannot enter the loop.
+        let contender = try Invocation()
+        try contender.cancel()
+        let result = instance.run(contender)
+        try require(result.output.isEmpty, "contender emitted output")
+        if result.failure?.status == .busy {
+            available = contender
+            break
+        }
+        try require(result.failure?.status == .canceled, "contender returned an unexpected status")
+        Thread.sleep(forTimeInterval: 0.001)
+    }
+    guard let available else { throw TestFailure(message: "no busy status observed") }
+    try active.cancel()
+    try require(finished.wait(timeout: .now() + .seconds(5)) == .success, "live cancellation did not finish")
+    guard let result = worker.load() else { throw TestFailure(message: "active run returned no result") }
+    try require(result.failure?.status == .canceled, "active run did not return canceled")
+    // Cancellation may win before the first print is dispatched.
+    try require(result.output.isEmpty || result.output == ready, "active run returned unexpected output")
+
+    let retried = instance.run(available)
+    try require(retried.output.isEmpty && retried.failure?.status == .canceled, "busy consumed the contender token")
+}
+
 private func testRejection(_ artifact: Data, status: Status) throws {
     do {
         _ = try ClosedApplication(artifact: artifact)
@@ -92,6 +161,7 @@ private enum LifecycleTests {
         try testPartialOutput(fixture)
         try testInvalidLimits(fixture)
         try testCancellationAndReuse(fixture)
+        try testLiveCancellationPreservesBusyContender()
         try testRejection(Data([0]), status: .invalidArtifact)
         let governed = try Data(contentsOf: URL(fileURLWithPath: paths[2]))
         try testRejection(governed, status: .invalidArtifact)
