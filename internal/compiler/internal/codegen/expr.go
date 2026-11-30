@@ -12,9 +12,9 @@ func (e *Emitter) emitExprStr(expr ast.Expr) string {
 	if expr == nil {
 		return "nil"
 	}
-	if e.unitEnumForms[expr] {
+	if e.unsupportedEnumForms[expr] {
 		if e.unsupported == nil {
-			e.unsupported = unsupportedUnitEnum(expr)
+			e.unsupported = unsupportedEnum(expr)
 		}
 		return "nil"
 	}
@@ -66,10 +66,13 @@ func (e *Emitter) emitExprStr(expr ast.Expr) string {
 	return "nil"
 }
 
-func unsupportedUnitEnum(expr ast.Expr) error {
+func unsupportedEnum(expr ast.Expr) error {
 	form := "unit enum constructors"
-	if _, match := expr.(*ast.MatchExpr); match {
+	switch expr.(type) {
+	case *ast.MatchExpr:
 		form = "match expressions"
+	case *ast.CallExpr:
+		form = "payload enum constructors"
 	}
 	return fmt.Errorf("%s: SPLASH_GO_UNSUPPORTED_SOURCE: Go backend does not support %s", expr.Pos(), form)
 }

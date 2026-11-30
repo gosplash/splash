@@ -10,6 +10,7 @@ type LocalBinding struct {
 	Param *ast.Param
 	Let   *ast.LetStmt
 	For   *ast.ForStmt
+	Match *ast.Ident
 }
 
 type binding struct {

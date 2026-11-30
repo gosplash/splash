@@ -121,3 +121,27 @@ func TestIdentityDistinguishesLexicalEntryCollision(t *testing.T) {
 		}
 	}
 }
+
+func TestPayloadEnumAnalysisIdentitySeparatesPreviousRules(t *testing.T) {
+	entry := filepath.Join(t.TempDir(), "main.splash")
+	source := `module app
+enum State { Ready(Int) }
+fn dormant(state: State) { match state { State.Ready(item) => item } }
+fn main() { println(42) }
+`
+	if err := os.WriteFile(entry, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	program, diagnostics, err := Analyze(entry)
+	if err != nil {
+		t.Fatalf("analyze: %v, %v", err, diagnostics)
+	}
+	// These identities were recorded at df5d151, before payload matches
+	// acquired checked binding, type, and effect information.
+	const sourceID = "splash-source-v1:sha256:88722e95a63696f594323eeba38bff4905e8553e8add18ccca80d675d69fac65"
+	const previousAnalysisID = "splash-analysis-v1:sha256:f26a08155ce6239a975e4e65ec2cf84d604554c7be76bbf01da51a32fbecd234"
+	id := program.Identity()
+	if id.SourceID != sourceID || id.AnalysisID == previousAnalysisID || id.AnalysisID == "" {
+		t.Fatalf("expected the same source ID and a new analysis ID, got %+v", id)
+	}
+}

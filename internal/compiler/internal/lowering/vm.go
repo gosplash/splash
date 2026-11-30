@@ -48,8 +48,13 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 		module *typechecker.TypedFile
 		decl   *ast.TypeDecl
 	}
+	type ownedEnum struct {
+		module *typechecker.TypedFile
+		decl   *ast.EnumDecl
+	}
 	var declarations []ownedFunction
 	var recordDeclarations []ownedRecord
+	var enumDeclarations []ownedEnum
 
 	for _, module := range modules {
 		if module == nil || module.File == nil || module.File.Module == nil {
@@ -70,16 +75,15 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 				kinds.records[d] = ir.RecordBase + ir.Kind(len(recordDeclarations))
 				recordDeclarations = append(recordDeclarations, ownedRecord{module: module, decl: d})
 			case *ast.EnumDecl:
-				kind := ir.EnumKind(len(program.Enums))
-				if kind == 0 || len(d.Variants) == 0 || uint64(len(d.Variants)) > math.MaxUint32 ||
-					len(d.Annotations) != 0 || slices.ContainsFunc(d.Variants, func(variant ast.EnumVariant) bool { return variant.Payload != nil }) {
-					return ir.Program{}, unsupported(d.Pos(), "VM requires an unannotated enum with unit variants")
+				kind := ir.EnumKind(len(enumDeclarations))
+				if kind == 0 || len(d.Variants) == 0 || uint64(len(d.Variants)) > math.MaxUint32 || len(d.Annotations) != 0 {
+					return ir.Program{}, unsupported(d.Pos(), "VM requires an unannotated enum with variants")
 				}
 				if kinds.enums == nil {
 					kinds.enums = make(map[*ast.EnumDecl]ir.Kind)
 				}
 				kinds.enums[d] = kind
-				program.Enums = append(program.Enums, ir.Enum{VariantCount: uint32(len(d.Variants))})
+				enumDeclarations = append(enumDeclarations, ownedEnum{module: module, decl: d})
 			case *ast.FunctionDecl:
 				// Source verification has already checked sandbox constraints on
 				// this capture. Admission still excludes declared effects and
@@ -104,6 +108,14 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 			return ir.Program{}, err
 		}
 		program.Records = append(program.Records, record)
+	}
+
+	for _, owned := range enumDeclarations {
+		enum, err := enumFor(owned.module, owned.decl, kinds)
+		if err != nil {
+			return ir.Program{}, err
+		}
+		program.Enums = append(program.Enums, enum)
 	}
 
 	for id, owned := range declarations {
@@ -492,7 +504,7 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 			return -1, unsupported(expr.Pos(), "VM does not support optional member access")
 		}
 		if variant, ok := b.module.EnumVariants[expr]; ok {
-			if op.Type == 0 || op.Type != b.kinds.enums[variant.Declaration] {
+			if variant.Payload != nil || op.Type == 0 || op.Type != b.kinds.enums[variant.Declaration] {
 				return -1, unsupported(expr.Pos(), "VM requires a checked unit enum variant")
 			}
 			op.Op, op.Index = ir.EnumConst, variant.Index
@@ -787,6 +799,19 @@ var binaryOps = map[token.Kind]ir.Op{
 func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, error) {
 	if len(call.TypeArgs) != 0 {
 		return -1, unsupported(call.Pos(), "VM does not support explicit type arguments")
+	}
+	if variant, ok := b.module.EnumConstructors[call]; ok {
+		payload := b.kinds.value(variant.Payload)
+		if op.Type == 0 || op.Type != b.kinds.enums[variant.Declaration] || len(call.Args) != 1 ||
+			payload == 0 || b.kinds.value(b.module.Types[call.Args[0]]) != payload {
+			return -1, unsupported(call.Pos(), "VM requires the exact enum constructor payload")
+		}
+		value, err := b.valueAs(call.Args[0], payload)
+		if err != nil {
+			return -1, err
+		}
+		op.Op, op.Index, op.Args = ir.MakeEnum, variant.Index, []int{value}
+		return b.emit(op), nil
 	}
 	var params []ir.Kind
 	if b.module.PrintlnCalls[call] {

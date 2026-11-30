@@ -46,6 +46,9 @@ const (
 	ListLength
 	EnumConst
 	EnumEqual
+	MakeEnum
+	EnumIs
+	EnumPayload
 )
 
 // Instruction uses Index for a local, function, branch target, or field slot.
@@ -95,7 +98,7 @@ func Lower(input ir.Program) (Program, error) {
 		return Program{}, err
 	}
 	result := Program{
-		Entry: input.Entry, Records: ir.CloneRecords(input.Records), Enums: slices.Clone(input.Enums),
+		Entry: input.Entry, Records: ir.CloneRecords(input.Records), Enums: ir.CloneEnums(input.Enums),
 		Composites: slices.Clone(input.Composites),
 		Functions:  make([]Function, len(input.Functions)),
 	}
@@ -123,13 +126,13 @@ func lowerFunction(fn ir.Function) Function {
 			case ir.Const:
 				instruction.Kind, instruction.Int = operation.Type, operation.Int
 				instruction.Bool, instruction.Text = operation.Bool, operation.Text
-			case ir.EnumConst:
+			case ir.EnumConst, ir.MakeEnum:
 				instruction.Kind, instruction.Index = operation.Type, operation.Index
 			case ir.MakeRecord, ir.None, ir.Some:
 				instruction.Kind = operation.Type
 			case ir.MakeList:
 				instruction.Kind, instruction.Index = operation.Type, len(operation.Args)
-			case ir.GetField, ir.IsPresent, ir.Unwrap, ir.ListAt, ir.ListLength, ir.EnumEqual:
+			case ir.GetField, ir.IsPresent, ir.Unwrap, ir.ListAt, ir.ListLength, ir.EnumEqual, ir.EnumIs, ir.EnumPayload:
 				instruction.Kind = out.Locals[temps[operation.Args[0]]]
 				instruction.Index = operation.Index
 			}
@@ -175,6 +178,7 @@ func instructionOp(op ir.Op) Op {
 		ir.None: None, ir.Some: Some, ir.IsPresent: IsPresent, ir.Unwrap: Unwrap,
 		ir.MakeList: MakeList, ir.ListAt: ListAt, ir.ListLength: ListLength,
 		ir.EnumConst: EnumConst, ir.EnumEqual: EnumEqual,
+		ir.MakeEnum: MakeEnum, ir.EnumIs: EnumIs, ir.EnumPayload: EnumPayload,
 	}[op]
 }
 
@@ -228,12 +232,24 @@ func validateFunctionEncoding(fn Function, program Program) error {
 				return &ValidationError{Source: instruction.Source, Detail: "string constant must be valid UTF-8"}
 			}
 			continue
-		case EnumConst, EnumEqual:
+		case EnumConst, EnumEqual, MakeEnum, EnumIs, EnumPayload:
 			enum, ok := ir.EnumFor(program.Enums, instruction.Kind)
-			if !ok || instruction.Int != 0 || instruction.Bool || instruction.Text != "" ||
-				instruction.Op == EnumConst && !enum.HasVariant(instruction.Index) ||
-				instruction.Op == EnumEqual && instruction.Index != 0 {
+			if !ok || instruction.Int != 0 || instruction.Bool || instruction.Text != "" {
 				return &ValidationError{Source: instruction.Source, Detail: "invalid enum instruction operands"}
+			}
+			if instruction.Op == EnumEqual {
+				if instruction.Index != 0 {
+					return &ValidationError{Source: instruction.Source, Detail: "invalid enum instruction operands"}
+				}
+				continue
+			}
+			if !enum.HasVariant(instruction.Index) {
+				return &ValidationError{Source: instruction.Source, Detail: "invalid enum instruction operands"}
+			}
+			payload := enum.VariantPayload(instruction.Index)
+			if instruction.Op == EnumConst && payload != 0 ||
+				(instruction.Op == MakeEnum || instruction.Op == EnumPayload) && payload == 0 {
+				return &ValidationError{Source: instruction.Source, Detail: "enum instruction does not match the declared payload"}
 			}
 			continue
 		case MakeRecord, GetField:
@@ -372,6 +388,22 @@ func (s *flowState) apply(fn Function, program Program, instruction Instruction)
 			return badStack
 		}
 		s.stack = append(s.stack, ir.Bool)
+	case MakeEnum:
+		enum, _ := ir.EnumFor(program.Enums, instruction.Kind)
+		if !s.pop(enum.VariantPayload(instruction.Index)) {
+			return badStack
+		}
+		s.stack = append(s.stack, instruction.Kind)
+	case EnumIs, EnumPayload:
+		if !s.pop(instruction.Kind) {
+			return badStack
+		}
+		result := ir.Bool
+		if instruction.Op == EnumPayload {
+			enum, _ := ir.EnumFor(program.Enums, instruction.Kind)
+			result = enum.VariantPayload(instruction.Index)
+		}
+		s.stack = append(s.stack, result)
 	case None:
 		s.stack = append(s.stack, instruction.Kind)
 	case Some:
