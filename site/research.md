@@ -56,6 +56,22 @@ python3 -B benchmarks/ttcs/invoice/benchmark.py --splash "$scratch/splash" \
   --samples 12 --hardware "Apple M5" > "$scratch/execution-results.json"
 ```
 
+### Invoice edit scaling
+
+The same invoice operation was measured with 9, 90, and 900 checked inputs at the proposed v0.2 revision `643d0ef`. Each case adds one call and three printed values to the generated probe. The table reports median milliseconds from 12 oracle-graded samples per cell on a 10-core Apple M5 with 32 GiB of memory. [Reproduction and environment][invoice-scaling-method] · [All 180 timing records]({{ '/assets/research/invoice-edit-scaling-apple-m5-2026-11-30.json' | relative_url }})
+
+<div class="research-table" role="region" aria-label="Invoice edit scaling results" tabindex="0" markdown="1">
+
+| Invoice cases | Rust dev | Native Go | Splash through Go | Splash VM | Rust release |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 9 | 202.59 | 242.19 | 244.94 | 3.20 | 124.46 |
+| 90 | 204.43 | 260.78 | 265.96 | 4.55 | 179.62 |
+| 900 | 253.59 | 354.42 | 369.06 | 18.63 | 741.09 |
+
+</div>
+
+The 9,000-case run reached the 90-second Rust dev build limit during preparation. The harness emitted no comparative timings for that size. A separate untimed run accepted every case through the VM with both versions of the invoice function. These measurements cover the developer edit-to-result path for generated invoice probes.
+
 ## Compiler scaling
 
 These in-process benchmarks measure synthetic programs on an Apple M5 running Darwin ARM64. Analysis includes file reads, parsing, typing, and call graph assembly. Each value below is a median of five samples, in milliseconds per operation. The [raw log]({{ '/assets/research/compiler-scaling-apple-m5-2026-11-27.txt' | relative_url }}) includes all 91 benchmark cells and allocation data.
@@ -273,6 +289,7 @@ Define infrastructure failures and reruns before dispatch. Treat an initial smal
 [harness]: https://github.com/gosplash/splash/blob/e15ec6de9706c5c084d577c43bace12361566800/docs/design/ttcs-harness.md
 [rust-method]: https://github.com/gosplash/splash/blob/0694a9b4ea833d4b6c96ee9a7063ecc2de1da826/benchmarks/ttcs/invoice/README.md
 [rust-data]: https://raw.githubusercontent.com/gosplash/splash/0694a9b4ea833d4b6c96ee9a7063ecc2de1da826/benchmarks/ttcs/invoice/results/rust-comparison-apple-m5.json
+[invoice-scaling-method]: https://github.com/gosplash/splash/blob/master/benchmarks/ttcs/invoice/README.md#apple-m5-invoice-edit-scaling
 [vm-baseline]: https://raw.githubusercontent.com/gosplash/splash/e15ec6de9706c5c084d577c43bace12361566800/benchmarks/ttcs/invoice/results/vm-004-apple-m5.json
 [preservation-contracts]: https://github.com/gosplash/splash/blob/42f1b9ae388d160083ee47b0f0583b6cd8e871ac/docs/design/semantic-compiler-interface.md#module-preservation-contracts
 [preservation-implementation]: https://github.com/gosplash/splash/blob/42f1b9ae388d160083ee47b0f0583b6cd8e871ac/internal/compiler/authority_preservation.go

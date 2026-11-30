@@ -61,6 +61,59 @@ Add `--case-count 90` or `--case-count 900` to extend the checked-in oracle with
 
 Each additional case adds one call and three output fields to the generated probe in every lane. The sweep measures larger probes of the same invoice operation, including source analysis, execution and captured output.
 
+### Apple M5 invoice edit scaling
+
+The November 30 sweep uses the same public invoice operation with increasing numbers of inputs. Every input adds one call and three output values to each generated probe. The timed interval covers the edit-to-result command sequence, including captured output. The runner checks each preparation and timed result against the same expected output for that workload size. The full JSON includes phase timings, measured ranges, and oracle and compiler digests.
+
+The measured Splash binary came from the Darwin arm64 job for `643d0efe4f9ccfe01bc803fc0bed1cc0d62db922`. The harness was clean at the same commit. The host had a 10-core Apple M5 and 32 GiB of memory and ran macOS 27.0.1 under ordinary load. The harness used Python 3.9.6, Go 1.26.3, and Rust and Cargo 1.100.1. CI built the measured Splash binary with Go 1.26.2. The local build below reproduces the pinned compiler source and workflow. [Exact build run](https://github.com/gosplash/splash/actions/runs/46469096549)
+
+Median edit-to-result latency in milliseconds. Each cell has 12 samples, all graded by the independent oracle. The report includes all 180 timed results. The nine-case workflow table below comes from an earlier run. [Raw scaling report](../../../site/assets/research/invoice-edit-scaling-apple-m5-2026-11-30.json)
+
+| Invoice cases | Rust dev | Native Go | Splash through Go | Splash VM | Rust release |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 9 | 202.59 | 242.19 | 244.94 | 3.20 | 124.46 |
+| 90 | 204.43 | 260.78 | 265.96 | 4.55 | 179.62 |
+| 900 | 253.59 | 354.42 | 369.06 | 18.63 | 741.09 |
+
+A 9,000-case attempt hit the 90-second limit during initial Rust dev build preparation. The runner produced no matched timings for that size. Separate untimed Splash VM grading accepted all 9,000 cases with both the reference and edited functions. The timeout is specific to this generated probe and harness limit.
+
+Run the sweep with the recorded toolchain versions on `PATH`. A fresh checkout keeps the benchmark revision and clean-state check meaningful.
+
+```bash
+scratch=$(mktemp -d)
+revision=643d0efe4f9ccfe01bc803fc0bed1cc0d62db922
+git clone https://github.com/gosplash/splash.git "$scratch/source"
+git -C "$scratch/source" checkout --detach "$revision"
+cd "$scratch/source"
+GOTOOLCHAIN=go1.26.2 go build -buildvcs=true -o "$scratch/splash" ./cmd/splash
+for cases in 9 90 900; do
+  python3 -B benchmarks/ttcs/invoice/benchmark.py --splash "$scratch/splash" \
+    --splash-revision "$revision" --workflow edit --samples 12 \
+    --hardware "Apple M5 (10 cores, 32 GiB)" --case-count "$cases" \
+    > "$scratch/invoice-edit-$cases.json"
+done
+```
+
+Pass `--case-count 9000` with the same command to repeat the larger attempt. The outcome depends on the host and build time limit. To repeat the two untimed VM controls from the checkout root, generate the same oracle and grade each version directly.
+
+```bash
+PYTHONPATH=benchmarks/ttcs/invoice python3 -B - "$scratch/invoice-cases-9000.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from benchmark import ORACLE, read_cases, scaled_cases
+
+cases = scaled_cases(read_cases(ORACLE / "cases.json"), 9000)
+Path(sys.argv[1]).write_text(json.dumps(cases, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+PY
+for source in splash/invoice.splash edited/splash/invoice.splash; do
+  python3 -B benchmarks/ttcs/invoice/grade.py --lane splash-vm --splash "$scratch/splash" \
+    --candidate "benchmarks/ttcs/invoice/oracle/testdata/$source" \
+    --cases "$scratch/invoice-cases-9000.json"
+done
+```
+
 ## Apple M5 results
 
 The [raw comparison report](results/rust-comparison-apple-m5.json) contains all 348 timing records, method settings, compiler versions, source revisions, and the oracle SHA-256 digest. Every executable timing passed the nine-case oracle. The run used a 10-core Apple M5 with 32 GiB of memory under ordinary host load, without CPU isolation or OS cache flushing.
