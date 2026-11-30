@@ -480,7 +480,17 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 				if !host.IsInventoryLookup() || inventory.Lookup == nil {
 					return fail(HostUnavailable, "inventory.lookup adapter is unavailable")
 				}
+				if ctx != nil {
+					if err := ctx.Err(); err != nil {
+						return Value{}, err
+					}
+				}
 				quantity, found, err := inventory.Lookup(sku)
+				if ctx != nil {
+					if contextErr := ctx.Err(); contextErr != nil {
+						return Value{}, contextErr
+					}
+				}
 				if err != nil {
 					return fail(HostUnavailable, "inventory.lookup adapter failed")
 				}

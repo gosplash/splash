@@ -1,6 +1,9 @@
 package vm
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 // InventoryLookup reads stock for an exact SKU. A miss returns zero and false.
 type InventoryLookup func(sku int64) (quantity int64, found bool, err error)
@@ -9,6 +12,16 @@ type InventoryLookup func(sku int64) (quantity int64, found bool, err error)
 // grant to a single invocation. A zero GrantedSKU grants no access.
 type InventoryAccess struct {
 	Lookup     InventoryLookup
+	GrantedSKU int64
+}
+
+// InventoryLookupContext reads the exact granted SKU using the invocation context.
+// Like InventoryLookup, a miss returns zero and false.
+type InventoryLookupContext func(ctx context.Context, sku int64) (quantity int64, found bool, err error)
+
+// InventoryAccessContext binds a cooperative lookup and one SKU grant for this call.
+type InventoryAccessContext struct {
+	Lookup     InventoryLookupContext
 	GrantedSKU int64
 }
 

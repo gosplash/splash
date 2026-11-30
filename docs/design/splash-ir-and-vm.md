@@ -190,7 +190,9 @@ Make deterministic execution under deterministic host inputs a design objective.
 
 `vm.Runtime.RunMainContext` launches the zero-argument `main` with empty host grants. It checks for cancellation before entry work and before each instruction dispatch. An observed cancellation returns the original `context.Canceled` or `context.DeadlineExceeded` error and consumes no budget for the next instruction. A nil context reports `SPLASH_VM_INVALID_INVOCATION`. Instruction, frame, and aggregate limits still apply. A running instruction can finish or report its ordinary VM fault before the next cancellation check.
 
-Cancellation belongs to one invocation. Output already written remains visible, and a synchronous writer must return before the VM can observe cancellation again. A caller that needs bounded blocking must supply a cooperating writer. The context-aware launch supplies no inventory binding or source approval. Governed adapters keep their existing invocation interfaces.
+Cancellation belongs to one invocation. Output already written remains visible, and a synchronous writer must return before the VM can observe cancellation again. A caller that needs bounded blocking must supply a cooperating writer. The context-aware main launch supplies no inventory binding or source approval.
+
+`compiler.VMToolRuntime.InvokeContext` takes a cooperative inventory lookup for one scoped read. The existing role, exact selector, typed argument, and SKU grant checks apply before entry. The lookup receives the same context and the SKU checked at dispatch. The VM checks that context immediately before and after the lookup and before returning a successful tool result. An observed cancellation returns the invocation's context error and discards the read result. Ordinary provider errors and invalid responses retain their sanitized VM errors. The trusted adapter must cooperate to bound time spent in a synchronous lookup.
 
 ## Cross-platform execution and contracts
 
