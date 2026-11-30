@@ -25,6 +25,8 @@ FRAME_HEADER = struct.Struct("<4sHHI")
 MAX_FRAME = 256 * 1024
 MAX_BASE64 = 4 * ((MAX_FRAME + 2) // 3)
 TOOL_NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]{0,127}")
+GOVERNED_PROFILE = 2
+BATCH_TOOL_PROFILE = 3
 
 
 def valid_tool_selector(tool):
@@ -45,8 +47,9 @@ def load_governed_profile(path):
                 or set(profile) != {"schemaVersion", "formatVersion", "profile", "tool"}
                 or type(profile["schemaVersion"]) is not int or profile["schemaVersion"] != 1
                 or type(profile["formatVersion"]) is not int or profile["formatVersion"] != 1
-                or type(profile["profile"]) is not int or profile["profile"] != 2
-                or profile["tool"] is not None and not valid_tool_selector(profile["tool"])):
+                or type(profile["profile"]) is not int or profile["profile"] not in (GOVERNED_PROFILE, BATCH_TOOL_PROFILE)
+                or (profile["profile"] == BATCH_TOOL_PROFILE and profile["tool"] is None)
+                or (profile["tool"] is not None and not valid_tool_selector(profile["tool"]))):
             raise ValueError("invalid governed build profile")
     except (OSError, ValueError) as err:
         raise ReviewFailure("invalid_governed_build_profile") from err
@@ -124,7 +127,8 @@ def create_governed_build(policy_path, profile_path, objects, candidate, verifie
         arguments = ["emit-governed-vm", entry]
         if profile["tool"] is not None:
             tool = profile["tool"]
-            arguments.extend(("--tool", ":".join(tool[field] for field in ("path", "module", "name"))))
+            option = "--batch-tool" if profile["profile"] == BATCH_TOOL_PROFILE else "--tool"
+            arguments.extend((option, ":".join(tool[field] for field in ("path", "module", "name"))))
         _, emission = invoke(verifier, *arguments, failure_reason="governed_emission_failed")
         raw, artifact, verification = validate_governed_emission(
             emission, checked, verifier_digest, policy["entry"], profile,
