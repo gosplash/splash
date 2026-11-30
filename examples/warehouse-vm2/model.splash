@@ -1,0 +1,10 @@
+module model
+expose Failure, FailureKind
+
+enum FailureKind { UnknownSku InvalidSku InvalidQuantity InvalidUnitCents }
+
+type Failure {
+    kind: FailureKind
+    line: Int
+    sku: Int
+}

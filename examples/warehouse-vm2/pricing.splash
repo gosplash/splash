@@ -1,0 +1,33 @@
+module pricing
+expose quote
+
+type Quote {
+    subtotal: Int
+    discount: Int
+    freight: Int
+    tax: Int
+    total: Int
+}
+
+fn bulk_discount(subtotal: Int, shipped: Int) -> Int {
+    if shipped < 10 { return 0 }
+    return (subtotal + 5) / 10
+}
+
+fn warehouse_freight(shipped: Int) -> Int {
+    if shipped == 0 { return 0 }
+    return 600
+}
+
+fn freight_for(net_goods: Int, west: Int, east: Int) -> Int {
+    if net_goods >= 10000 { return 0 }
+    return warehouse_freight(west) + warehouse_freight(east)
+}
+
+fn quote(subtotal: Int, west: Int, east: Int) -> Quote {
+    let discount = bulk_discount(subtotal, west + east)
+    let net_goods = subtotal - discount
+    let freight = freight_for(net_goods, west, east)
+    let tax = (net_goods * 725 + 5000) / 10000
+    return Quote { subtotal: subtotal, discount: discount, freight: freight, tax: tax, total: net_goods + freight + tax }
+}

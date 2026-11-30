@@ -1,0 +1,97 @@
+module fulfillment
+expose Line, Order, LineState, PlannedLine, Plan, empty_planned_line, plan_order
+use inventory as stock
+use model as problem
+
+type Line {
+    present: Bool
+    sku: Int
+    quantity: Int
+    unit_cents: Int
+    next: Line?
+}
+
+type Order {
+    id: Int
+    allow_partial: Bool
+    lines: Line?
+    next: Order?
+}
+
+enum LineState { Filled Partial Backordered }
+
+type PlannedLine {
+    number: Int
+    sku: Int
+    quantity: Int
+    unit_cents: Int
+    west: Int
+    east: Int
+    backordered: Int
+    state: LineState
+    next: PlannedLine?
+}
+
+type Plan {
+    stock: stock.Stock
+    lines: PlannedLine?
+    subtotal: Int
+    west: Int
+    east: Int
+}
+
+fn empty_line() -> Line {
+    return Line { present: false, sku: 0, quantity: 0, unit_cents: 0, next: none }
+}
+
+fn empty_planned_line() -> PlannedLine {
+    return PlannedLine {
+        number: 0, sku: 0, quantity: 0, unit_cents: 0, west: 0, east: 0,
+        backordered: 0, state: LineState.Backordered, next: none
+    }
+}
+
+fn failure(kind: problem.FailureKind, line: Line, number: Int) -> problem.Failure {
+    return problem.Failure { kind: kind, line: number, sku: line.sku }
+}
+
+fn shipment_state(shipped: Int, missing: Int) -> LineState {
+    if shipped == 0 { return LineState.Backordered }
+    if missing == 0 { return LineState.Filled }
+    return LineState.Partial
+}
+
+// A rejected tail leaves its tentative stock unreachable from the caller.
+fn plan_lines(history: stock.Stock, lines: Line?, allow_partial: Bool, number: Int) -> Result<Plan, problem.Failure> {
+    let line = lines ?? empty_line()
+    if !line.present {
+        return Result.Ok(Plan { stock: history, lines: none, subtotal: 0, west: 0, east: 0 })
+    }
+    if line.sku <= 0 {
+        return Result.Err(failure(problem.FailureKind.InvalidSku, line, number))
+    }
+    if line.quantity < 1 || line.quantity > 1000 {
+        return Result.Err(failure(problem.FailureKind.InvalidQuantity, line, number))
+    }
+    if line.unit_cents < 1 || line.unit_cents > 100000 {
+        return Result.Err(failure(problem.FailureKind.InvalidUnitCents, line, number))
+    }
+
+    let allocated = try stock.reserve(history, line.sku, line.quantity, allow_partial, number)
+    let tail = try plan_lines(allocated.stock, line.next, allow_partial, number + 1)
+    let shipped = allocated.west + allocated.east
+    let missing = line.quantity - shipped
+    let planned = PlannedLine {
+        number: number, sku: line.sku, quantity: line.quantity, unit_cents: line.unit_cents,
+        west: allocated.west, east: allocated.east, backordered: missing,
+        state: shipment_state(shipped, missing), next: tail.lines
+    }
+    return Result.Ok(Plan {
+        stock: tail.stock, lines: planned, subtotal: shipped * line.unit_cents + tail.subtotal,
+        west: allocated.west + tail.west, east: allocated.east + tail.east
+    })
+}
+
+fn plan_order(history: stock.Stock, order: Order) -> Result<Plan, problem.Failure> {
+    return plan_lines(history, order.lines, order.allow_partial, 1)
+}
