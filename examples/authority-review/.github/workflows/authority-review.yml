@@ -43,8 +43,14 @@ jobs:
             "$repository" "$baseline" "$CANDIDATE_SHA"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --url "$verifier_url" --output "$review_dir/verifier"
+          review_args=(--review-request "$RUNNER_TEMP/splash-authority-request.json")
+          signature="decisions/$CANDIDATE_SHA.sig"
+          if [[ -e "$signature" ]]; then
+            review_args+=(--review-signature "$signature" --allowed-signers allowed_signers)
+          fi
           python3 -B protected_review.py --policy policy.json --objects "$review_dir/objects.git" \
             --candidate "$CANDIDATE_SHA" --verifier "$review_dir/verifier" \
+            "${review_args[@]}" \
             | tee "$RUNNER_TEMP/splash-authority-review.json"
 
       - name: Store the review report
@@ -52,5 +58,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: splash-authority-review
-          path: ${{ runner.temp }}/splash-authority-review.json
+          path: |
+            ${{ runner.temp }}/splash-authority-review.json
+            ${{ runner.temp }}/splash-authority-request.json
           if-no-files-found: ignore

@@ -503,7 +503,7 @@ The exit status is zero only for `preserved`, which requires complete agreement 
 
 A protected workflow must supply the contract, baseline, candidate inputs and pinned compiler from outside candidate write access. The contract digest identifies the file used by this invocation. Authenticating the contract and deciding whether to authorize a known change belong to the protected workflow. This entry-closure evaluator has no approval override.
 
-The [protected GitHub review example](../../examples/authority-review/README.md) provisions those inputs from a separate reviewer-owned repository. It uses exact Git commits, a protected baseline identity and property selection, and a digest-pinned verifier.
+The [protected GitHub review example](../../examples/authority-review/README.md) provisions those inputs from a separate reviewer-owned repository. It uses exact Git commits, a protected baseline identity and property selection, and a digest-pinned verifier. The workflow can separately accept an authorized reviewer's signature over complete evidence for specific changes. It retains the compiler's verdict and the signed request's digest.
 
 ### Further authority snapshot work
 
