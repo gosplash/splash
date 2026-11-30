@@ -406,7 +406,7 @@ fn bad() -> String {
 }
 ```
 
-The checker also requires every known inferred effect to be covered by its function's declared capabilities. Inference starts from modeled operations and propagates along resolved calls to a fixed point, including recursive groups. A missing grant diagnostic identifies the modeled operation and one deterministic path to it. The frontend models calls to the imported `std/ai` adapter's `prompt` operation as `AI`. Provider execution is a separate runtime concern. Built-in `inventory.lookup@1` contributes `DB.read`. Built-in `inventory.reserve@1` contributes `DB.write`. Built-in `println` adds no capability in this vocabulary.
+The checker also requires every known inferred effect to be covered by its function's declared capabilities. Inference starts from modeled operations and propagates along resolved calls to a fixed point, including recursive groups. A missing grant diagnostic identifies the modeled operation and one deterministic path to it. The frontend models calls to the imported `std/ai` adapter's `prompt` operation as `AI`. Provider execution is a separate runtime concern. Built-in `inventory.lookup@1` contributes `DB.read`. Built-in `inventory.reserve@1` and `inventory.reserve_batch@1` contribute `DB.write`. Built-in `println` adds no capability in this vocabulary.
 
 Unresolved calls, unsupported source forms, and unmodeled adapter operations leave effect coverage incomplete for the affected function and its callers. Incomplete summaries retain known inferred effects. `splash effects` reports them separately from the unknown remainder, including on source that fails policy verification. Complete summaries may also list declared grants that neither the implementation nor resolved callee contracts require. Narrowing a declaration remains a contract change.
 
@@ -640,7 +640,9 @@ With `use std/inventory`, `inventory.lookup(sku)` takes an `Int` SKU, returns `I
 
 `inventory.reserve(sku, quantity)` takes two positive `Int` values and requires `DB.write` in `needs`. The version-1 VM operation returns a positive reservation ID after the trusted adapter commits the stock change. Insufficient stock leaves inventory unchanged and returns `none`. The trusted host supplies an exact SKU grant and an unexpired, single-use approval bound to the versioned operation, SKU, quantity, scope, principal and invocation. A dispatched request consumes its approval even when stock is insufficient. If the adapter returns an invalid result or reports an error after dispatch without usable commitment evidence, execution reports an unknown reservation outcome.
 
-Ordinary CLI runs have empty host grants. The Go backend rejects rendered lookup and reservation calls.
+`inventory.reserve_batch(skus, quantities)` takes two `List<Int>` operands and requires `DB.write` in `needs`. The lists must contain 1 through 32 positive SKU and quantity pairs in matching positions. Approval binds the exact ordered pairs and granted SKU set along with the operation version, principal, invocation, and expiry. Every requested SKU requires a grant. The simulated adapter adds quantities for repeated SKUs and checks the entire batch before changing stock. A commit changes all requested stock and returns one positive receipt ID. Shortage, quantity overflow, and receipt ID exhaustion leave stock and the prior receipt unchanged and return `none`. A dispatched batch consumes its approval. An adapter error or invalid response after dispatch reports an unknown outcome.
+
+Ordinary CLI runs have empty host grants. The Go backend rejects rendered inventory calls.
 
 ---
 
