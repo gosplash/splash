@@ -31,7 +31,7 @@ env PATH= "$build_dir/warehouse-governed-oracle" --promoted-fixture \
 
 The bounded stdin envelope is one JSON object with five standard padded base64 strings. Use `hostedReceipt` and `localReceipt` for the unchanged hosted and local promotion receipt bytes. Use `read`, `commit`, and `shortage` for the three staged `.spb` files. Each receipt is limited to 64 KiB and each artifact to 256 KiB.
 
-The host checks the raw pin, the inner receipt digest and identity, the shared candidate tuple, and each role's integration and artifact identity before decoding any bytecode. It reads the V1 fields needed for this handoff and tolerates additional promotion evidence fields. It passes the exact admitted bytes to the existing synthetic scenario, with the same host-owned roles, per-call grants and approvals. A success transcript is written only after it matches the promotion receipt's transcript digest. The host can run without source files or Go on `PATH`.
+The host checks the raw pin, the inner receipt digest and identity, the shared candidate tuple, and each role's integration and artifact identity before decoding any bytecode. It reads exact V1 member names, rejects duplicate members and malformed Unicode, and tolerates additional promotion evidence fields. It passes the exact admitted bytes to the existing synthetic scenario, with the same host-owned roles, per-call grants and approvals. A success transcript is written only after it matches the promotion receipt's transcript digest. The host can run without source files or Go on `PATH`.
 
 ## Source and trust boundaries
 

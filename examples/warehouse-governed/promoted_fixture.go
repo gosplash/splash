@@ -8,10 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"gosplash.dev/splash/internal/bytecode"
-	"gosplash.dev/splash/internal/ir"
 )
 
 const (
@@ -20,52 +21,6 @@ const (
 	localPromotionPrefix     = "splash-governed-warehouse-promotion-v1:sha256:"
 	integrationPrefix        = "splash-governed-vm-integration-v1:sha256:"
 )
-
-type promotionCandidate struct {
-	Repository string `json:"candidateRepository"`
-	Ref        string `json:"candidateRef"`
-	Commit     string `json:"candidateCommit"`
-}
-
-// These projections use only the facts the synthetic host needs from the
-// two authenticated receipts. Promotion owns the remaining evidence fields.
-type hostedPromotionReceipt struct {
-	promotionCandidate
-	SchemaVersion      int    `json:"schemaVersion"`
-	LocalPromotionID   string `json:"localPromotionId"`
-	LocalReceiptSHA256 string `json:"localReceiptSha256"`
-	Origins            map[string]struct {
-		IntegrationID string `json:"integrationId"`
-	} `json:"origins"`
-}
-
-type localPromotionReceipt struct {
-	promotionCandidate
-	SchemaVersion int    `json:"schemaVersion"`
-	PromotionID   string `json:"promotionId"`
-	Oracle        struct {
-		TranscriptDigest string `json:"transcriptDigest"`
-	} `json:"oracle"`
-	Artifacts map[string]struct {
-		IntegrationID string           `json:"integrationId"`
-		Artifact      promotedArtifact `json:"artifact"`
-	} `json:"artifacts"`
-}
-
-type promotedArtifact struct {
-	Name          string            `json:"name"`
-	Kind          string            `json:"kind"`
-	FormatVersion int               `json:"formatVersion"`
-	Profile       int               `json:"profile"`
-	Size          int               `json:"size"`
-	Digest        string            `json:"digest"`
-	Selection     promotedSelection `json:"selection"`
-}
-
-type promotedSelection struct {
-	Entry string              `json:"entry"`
-	Tool  *ir.ToolDeclaration `json:"tool"`
-}
 
 func runPromotedFixture(input io.Reader, output io.Writer, expectedReceipt string) error {
 	if !lowerHex(expectedReceipt, 64) {
@@ -142,21 +97,25 @@ func readPromotedEnvelope(data []byte) ([]byte, []byte, fixtureArtifacts, error)
 }
 
 func admitPromotedArtifacts(hostedBytes, localBytes []byte, artifacts fixtureArtifacts) (string, error) {
-	var hosted hostedPromotionReceipt
-	if json.Unmarshal(hostedBytes, &hosted) != nil || hosted.SchemaVersion != 1 ||
-		hosted.Repository == "" || hosted.Ref == "" || hosted.Commit == "" ||
-		!lowerHex(hosted.LocalReceiptSHA256, 64) || !taggedDigest(hosted.LocalPromotionID, localPromotionPrefix) || len(hosted.Origins) != 3 {
+	hosted := readReceiptObject(hostedBytes)
+	candidate := hosted.candidate()
+	localDigest, localID := hosted.text("localReceiptSha256"), hosted.text("localPromotionId")
+	origins := hosted.object("origins")
+	if hosted.number("schemaVersion") != 1 || candidate.repository == "" || candidate.ref == "" || candidate.commit == "" ||
+		!lowerHex(localDigest, 64) || !taggedDigest(localID, localPromotionPrefix) || len(origins) != 3 {
 		return "", errors.New("invalid hosted promotion receipt")
 	}
-	if digestText(localBytes) != hosted.LocalReceiptSHA256 {
+	if digestText(localBytes) != localDigest {
 		return "", errors.New("local promotion receipt digest mismatch")
 	}
-	var local localPromotionReceipt
-	if json.Unmarshal(localBytes, &local) != nil || local.SchemaVersion != 1 ||
-		local.PromotionID != hosted.LocalPromotionID || !taggedDigest(local.Oracle.TranscriptDigest, "sha256:") || len(local.Artifacts) != 3 {
+	local := readReceiptObject(localBytes)
+	transcriptDigest := local.object("oracle").text("transcriptDigest")
+	records := local.object("artifacts")
+	if local.number("schemaVersion") != 1 || local.text("promotionId") != localID ||
+		!taggedDigest(transcriptDigest, "sha256:") || len(records) != 3 {
 		return "", errors.New("invalid local promotion receipt")
 	}
-	if local.promotionCandidate != hosted.promotionCandidate {
+	if local.candidate() != candidate {
 		return "", errors.New("promotion candidate mismatch")
 	}
 	// Check the complete triplet before any of its bytes reach the bytecode decoder.
@@ -164,26 +123,168 @@ func admitPromotedArtifacts(hostedBytes, localBytes []byte, artifacts fixtureArt
 		role string
 		raw  []byte
 	}{{"read", artifacts.Read}, {"commit", artifacts.Commit}, {"shortage", artifacts.Shortage}} {
-		origin := hosted.Origins[entry.role]
-		record := local.Artifacts[entry.role]
-		if !taggedDigest(origin.IntegrationID, integrationPrefix) || origin.IntegrationID != record.IntegrationID {
+		originID := origins.object(entry.role).text("integrationId")
+		record := records.object(entry.role)
+		if !taggedDigest(originID, integrationPrefix) || originID != record.text("integrationId") {
 			return "", fmt.Errorf("promoted %s integration mismatch", entry.role)
 		}
-		if !record.Artifact.valid(entry.role) {
+		artifact := record.object("artifact")
+		if !validPromotedArtifact(artifact, entry.role) {
 			return "", fmt.Errorf("invalid promoted %s artifact record", entry.role)
 		}
-		if record.Artifact.Size != len(entry.raw) || record.Artifact.Digest != "sha256:"+digestText(entry.raw) {
+		if artifact.number("size") != int64(len(entry.raw)) || artifact.text("digest") != "sha256:"+digestText(entry.raw) {
 			return "", fmt.Errorf("promoted %s artifact digest mismatch", entry.role)
 		}
 	}
-	return local.Oracle.TranscriptDigest, nil
+	return transcriptDigest, nil
 }
 
-func (artifact promotedArtifact) valid(role string) bool {
-	tool := artifact.Selection.Tool
-	return artifact.Name == role+".spb" && artifact.Kind == "splash-vm-governed-bytecode" && artifact.FormatVersion == 1 && artifact.Profile == 2 &&
-		artifact.Size > 0 && artifact.Size <= bytecode.MaxClosedApplicationBytes && taggedDigest(artifact.Digest, "sha256:") &&
-		artifact.Selection.Entry == role+".splash" && ((role == "read" && tool != nil && *tool == readDeclaration) || (role != "read" && tool == nil))
+func validPromotedArtifact(artifact receiptObject, role string) bool {
+	selection := artifact.object("selection")
+	size := artifact.number("size")
+	if artifact.text("name") != role+".spb" || artifact.text("kind") != "splash-vm-governed-bytecode" ||
+		artifact.number("formatVersion") != 1 || artifact.number("profile") != 2 ||
+		size <= 0 || size > bytecode.MaxClosedApplicationBytes || !taggedDigest(artifact.text("digest"), "sha256:") ||
+		selection.text("entry") != role+".splash" {
+		return false
+	}
+	if role == "read" {
+		tool := selection.object("tool")
+		return tool.text("path") == readDeclaration.Path && tool.text("module") == readDeclaration.Module &&
+			tool.text("name") == readDeclaration.Name
+	}
+	return selection["tool"] == nil
+}
+
+// Admission projects exact member names from the authenticated objects.
+// Other evidence values are parsed for JSON validity without imposing a schema.
+type receiptObject map[string]any
+
+type promotionCandidate struct {
+	repository string
+	ref        string
+	commit     string
+}
+
+func (object receiptObject) object(name string) receiptObject {
+	value, _ := object[name].(receiptObject)
+	return value
+}
+
+func (object receiptObject) text(name string) string {
+	value, _ := object[name].(string)
+	return value
+}
+
+func (object receiptObject) number(name string) int64 {
+	value, _ := object[name].(json.Number)
+	integer, err := value.Int64()
+	if err != nil {
+		return 0
+	}
+	return integer
+}
+
+func (object receiptObject) candidate() promotionCandidate {
+	return promotionCandidate{
+		repository: object.text("candidateRepository"),
+		ref:        object.text("candidateRef"),
+		commit:     object.text("candidateCommit"),
+	}
+}
+
+func readReceiptObject(raw []byte) receiptObject {
+	if !validReceiptUnicode(raw) {
+		return nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	value, ok := readReceiptValue(decoder, 0)
+	if !ok {
+		return nil
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil
+	}
+	object, _ := value.(receiptObject)
+	return object
+}
+
+func readReceiptValue(decoder *json.Decoder, depth int) (any, bool) {
+	// Bound the stack independently of the receipt's byte limit.
+	if depth > 10_000 {
+		return nil, false
+	}
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, false
+	}
+	switch token {
+	case json.Delim('{'):
+		object := make(receiptObject)
+		for decoder.More() {
+			key, err := decoder.Token()
+			name, isName := key.(string)
+			if _, exists := object[name]; err != nil || !isName || exists {
+				return nil, false
+			}
+			value, ok := readReceiptValue(decoder, depth+1)
+			if !ok {
+				return nil, false
+			}
+			object[name] = value
+		}
+		end, err := decoder.Token()
+		return object, err == nil && end == json.Delim('}')
+	case json.Delim('['):
+		for decoder.More() {
+			if _, ok := readReceiptValue(decoder, depth+1); !ok {
+				return nil, false
+			}
+		}
+		// No admission field uses arrays, so a non-object marker suffices.
+		end, err := decoder.Token()
+		return json.Delim('['), err == nil && end == json.Delim(']')
+	default:
+		_, delimiter := token.(json.Delim)
+		return token, !delimiter
+	}
+}
+
+func validReceiptUnicode(raw []byte) bool {
+	if !utf8.Valid(raw) {
+		return false
+	}
+	// Reject unpaired UTF-16 escapes before decoding turns them into U+FFFD.
+	for index := 0; index < len(raw); index++ {
+		if raw[index] != '\\' {
+			continue
+		}
+		index++
+		if index >= len(raw) || raw[index] != 'u' {
+			continue
+		}
+		if len(raw)-index < 5 {
+			return false
+		}
+		unit, err := strconv.ParseUint(string(raw[index+1:index+5]), 16, 16)
+		if err != nil || unit >= 0xDC00 && unit <= 0xDFFF {
+			return false
+		}
+		index += 4
+		if unit < 0xD800 || unit > 0xDBFF {
+			continue
+		}
+		if len(raw)-index < 7 || string(raw[index+1:index+3]) != `\u` {
+			return false
+		}
+		low, err := strconv.ParseUint(string(raw[index+3:index+7]), 16, 16)
+		if err != nil || low < 0xDC00 || low > 0xDFFF {
+			return false
+		}
+		index += 6
+	}
+	return true
 }
 
 func lowerHex(value string, size int) bool {

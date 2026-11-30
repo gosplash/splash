@@ -134,6 +134,53 @@ func TestPromotedFixtureCLI(t *testing.T) {
 	}
 }
 
+func TestPromotionReceiptProjection(t *testing.T) {
+	artifacts := fixtureArtifacts{Read: []byte("read"), Commit: []byte("commit"), Shortage: []byte("shortage")}
+	data, _ := promotedTestEnvelope(t, map[string][]byte{
+		"read": artifacts.Read, "commit": artifacts.Commit, "shortage": artifacts.Shortage,
+	}, []byte("fixture transcript"), nil)
+	for _, test := range []struct {
+		name, old, new, want string
+		local                bool
+	}{
+		{"exact hosted name", `"schemaVersion":1`, `"SchemaVersion":1`, "invalid hosted promotion receipt", false},
+		{"exact tool name", `"module":"governed_read"`, `"Module":"governed_read"`, "invalid promoted read artifact record", true},
+		{"duplicate hosted field", `"schemaVersion":1`, `"schemaVersion":1,"schemaVersion":1`, "invalid hosted promotion receipt", false},
+		{"duplicate artifact field", `"formatVersion":1`, `"formatVersion":1,"formatVersio\u006e":1`, "invalid local promotion receipt", true},
+		{"duplicate additional field", `"promotionBranch":"main"`, `"notes":[{"label":true,"label":true}]`, "invalid hosted promotion receipt", false},
+		{"invalid UTF-8", `"promotionBranch":"main"`, "\"notes\":\"\xff\"", "invalid hosted promotion receipt", false},
+		{"unpaired Unicode escape", `"promotionBranch":"main"`, `"notes":"\ud800"`, "invalid hosted promotion receipt", false},
+		{"valid additional fields", `"promotionBranch":"main"`, `"notes":[{"label":"工場 \ud83d\udee0 �","literal":"\\ud800"},42,null]`, "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			hosted, local := data["hostedReceipt"], data["localReceipt"]
+			if test.local {
+				updated := bytes.Replace(local, []byte(test.old), []byte(test.new), 1)
+				if bytes.Equal(updated, local) {
+					t.Fatal("local fixture did not change")
+				}
+				oldDigest, newDigest := sha256.Sum256(local), sha256.Sum256(updated)
+				hosted = bytes.Replace(hosted, fmt.Appendf(nil, "%x", oldDigest), fmt.Appendf(nil, "%x", newDigest), 1)
+				local = updated
+			} else {
+				updated := bytes.Replace(hosted, []byte(test.old), []byte(test.new), 1)
+				if bytes.Equal(updated, hosted) {
+					t.Fatal("hosted fixture did not change")
+				}
+				hosted = updated
+			}
+			_, err := admitPromotedArtifacts(hosted, local, artifacts)
+			if test.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || err.Error() != test.want {
+				t.Fatalf("admission error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
 func promotedTestEnvelope(t *testing.T, artifacts map[string][]byte, transcript []byte, edit func(map[string]any, map[string]any)) (map[string][]byte, string) {
 	t.Helper()
 	bareDigest := strings.Repeat("a", 64)
