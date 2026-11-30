@@ -151,15 +151,19 @@ Import `SplashVM` in the client. Create a `ClosedApplication` from artifact `Dat
 
 ### Closed Kotlin/JVM embedding
 
-On macOS arm64, Kotlin/JVM can call the v1 shared library through the JDK Foreign Function and Memory API. The reference profile uses locally provisioned Eclipse Temurin 25.0.5.1+2 and Kotlin 2.4.21. Set the paths below to those tools and run from the repository root.
+On macOS and Linux arm64, Kotlin/JVM can call the v1 shared library through the JDK Foreign Function and Memory API. The reference profile uses locally provisioned Eclipse Temurin 25.0.5.1+2 and Kotlin 2.4.21. Linux also needs a native C compiler for cgo and the harness's C probes. Set the paths below to those tools and run from the repository root. [Temurin 25.0.5.1+2](https://github.com/adoptium/temurin25-binaries/releases/tag/jdk-25.0.5.1%2B2) · [Kotlin 2.4.21](https://github.com/JetBrains/kotlin/releases/tag/v2.4.21)
 
 ```sh
 build_dir=$(mktemp -d)
 jdk=/absolute/path/to/jdk-25.0.5.1+2/Contents/Home
 kotlinc=/absolute/path/to/kotlinc/bin/kotlinc
+shared="$build_dir/libsplash_vm.dylib"
+# On Linux arm64, use the unpacked JDK directory and an ELF shared library.
+# jdk=/absolute/path/to/jdk-25.0.5.1+2
+# shared="$build_dir/libsplash_vm.so"
 CGO_ENABLED=0 go build -o "$build_dir/splash" ./cmd/splash
 CGO_ENABLED=1 go build -tags=splash_c_abi -buildmode=c-shared \
-  -o "$build_dir/libsplash_vm.dylib" ./cmd/splash-cabi
+  -o "$shared" ./cmd/splash-cabi
 JAVA_HOME="$jdk" "$kotlinc" -jdk-home "$jdk" -jvm-target 25 -module-name SplashVM \
   bindings/kotlin/SplashVM.kt bindings/kotlin/NativeCalls.kt -d "$build_dir/SplashVM.jar"
 JAVA_HOME="$jdk" "$kotlinc" -jdk-home "$jdk" -jvm-target 25 -include-runtime \
@@ -169,7 +173,7 @@ mkdir "$build_dir/runtime"
 (cd "$build_dir/runtime" && env PATH= "$jdk/bin/java" \
   --enable-native-access=ALL-UNNAMED --illegal-native-access=deny \
   -cp "$build_dir/consumer.jar:$build_dir/SplashVM.jar" dev.gosplash.vm.reference.ConsumerKt \
-  "$build_dir/libsplash_vm.dylib" "$build_dir/warehouse.spb")
+  "$shared" "$build_dir/warehouse.spb")
 python3 -B bindings/kotlin/conformance.py "$build_dir/splash" --java-home "$jdk" --kotlinc "$kotlinc"
 ```
 
@@ -179,7 +183,7 @@ Open the library with `dev.gosplash.vm.SplashVM.open(Path)` and use one `SplashV
 
 `load` rejects empty or oversized input with `Status.INVALID_ARGUMENT` before allocating a native span. `SplashVM.MAX_CLOSED_ARTIFACT_BYTES` includes the frame header, and the reference runner reads at most one byte beyond that limit to detect oversized files.
 
-The conformance command checks the FFM layouts, status values, and artifact cap against the C header, checks native handle and fault behavior, and replays the public Warehouse and invoice oracles with an empty runtime directory and `PATH`. This profile covers macOS arm64 desktop JVM. Android, Kotlin/Native, and physical iOS have separate toolchain and runtime requirements.
+The conformance command checks the FFM layouts, status values, and artifact cap against the C header, checks native handle and fault behavior, and replays the public Warehouse and invoice oracles with an empty runtime directory and `PATH`. The Linux arm64 conformance ran on Debian Bookworm with Go 1.26.3 and GCC 12.2. Android, Kotlin/Native, and physical iOS have separate toolchain and runtime requirements.
 
 ## Admission, authority and runtime evidence
 
