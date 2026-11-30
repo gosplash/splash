@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+from copy import deepcopy
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -28,6 +29,8 @@ NO_PATH = {"PATH": ""}
 
 
 class DurableWorkerTests(unittest.TestCase):
+    typed_order = False
+
     @classmethod
     def setUpClass(cls):
         root = tempfile.TemporaryDirectory(prefix="splash-durable-worker-fixture-")
@@ -43,7 +46,9 @@ class DurableWorkerTests(unittest.TestCase):
 
         sys.path.insert(0, str(REPO / "examples/authority-review"))
         import test_protected_warehouse_admission_input as admission_test
-        from protected_warehouse_admission_input import collect_warehouse_admission_input
+        from protected_warehouse_admission_input import (
+            collect_warehouse_admission_input, collect_warehouse_typed_order_admission_input,
+        )
         from test_protected_warehouse_staging import TRANSCRIPT
 
         fixture = admission_test.WarehouseAdmissionInputTests(
@@ -53,8 +58,12 @@ class DurableWorkerTests(unittest.TestCase):
         fixture.setUpClass()
         cls.addClassCleanup(fixture.doCleanups)
         fixture.setUp()
-        policy, provider, _ = fixture.promotion_fixture(authorized=True)
-        admitted = collect_warehouse_admission_input(policy, 71, 81, 91, provider=provider)
+        if cls.typed_order:
+            policy, provider, _ = fixture.promotion_fixture(typed_order=True)
+            admitted = collect_warehouse_typed_order_admission_input(policy, 71, 81, 91, provider=provider)
+        else:
+            policy, provider, _ = fixture.promotion_fixture(authorized=True)
+            admitted = collect_warehouse_admission_input(policy, 71, 81, 91, provider=provider)
         cls.pin = admitted.receipt_sha256
         cls.envelope = cls.fixture_dir / "promoted.json"
         cls.envelope.write_bytes(admitted.envelope)
@@ -64,14 +73,15 @@ class DurableWorkerTests(unittest.TestCase):
         if hashlib.sha256(receipt).hexdigest() != cls.pin:
             raise AssertionError("collector pin did not match the exact hosted receipt bytes")
         cls.target = {"receiptSha256": cls.pin, "role": "commit", "artifactSha256": hashlib.sha256(commit).hexdigest()}
-        empty = cls.fixture_dir / "empty"
-        empty.mkdir()
-        legacy = subprocess.run(
-            [fixture.native_grader, "--promoted-fixture", "--receipt-sha256", cls.pin],
-            cwd=empty, env=NO_PATH, input=admitted.envelope, capture_output=True, check=True, timeout=15,
-        )
-        if (legacy.stdout, legacy.stderr) != (TRANSCRIPT, b"") or any(empty.iterdir()):
-            raise AssertionError("unchanged signed Warehouse transcript did not match")
+        if not cls.typed_order:
+            empty = cls.fixture_dir / "empty"
+            empty.mkdir()
+            legacy = subprocess.run(
+                [fixture.native_grader, "--promoted-fixture", "--receipt-sha256", cls.pin],
+                cwd=empty, env=NO_PATH, input=admitted.envelope, capture_output=True, check=True, timeout=15,
+            )
+            if (legacy.stdout, legacy.stderr) != (TRANSCRIPT, b"") or any(empty.iterdir()):
+                raise AssertionError("unchanged signed Warehouse transcript did not match")
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory(prefix="splash-durable-worker-db-")
@@ -93,6 +103,8 @@ class DurableWorkerTests(unittest.TestCase):
         }
         self.issued = {"issuer": self.issuer, "issuanceId": self.issuance_id,
                        "target": self.target, "authorization": self.authorization}
+        self.grant = {"role": "commit", "principal": "warehouse-operator",
+                      "invocation": "commit-order-1", "scope": [2307, 1412]}
         reservation_store.create(self.db, OPENING)
         reservation_store.register_issuer(self.db, self.issuer)
         reservation_store.issue(self.db, self.issued)
@@ -100,14 +112,20 @@ class DurableWorkerTests(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(list(self.cwd.iterdir()), [])
 
-    def command(self, adapter=ADAPTER, pin=None):
+    def command(self, adapter=ADAPTER, pin=None, *, order=None, issued=None, grant=None):
+        issued = self.issued if issued is None else issued
         config = self.root / f"{adapter.stem}-config.json"
-        config.write_text(json.dumps({
+        values = {
             "python": str(PYTHON), "adapter": str(adapter), "database": str(self.db),
-            "issuer": self.issuer, "issuanceId": self.issuance_id, "authorization": self.authorization,
+            "issuer": issued["issuer"], "issuanceId": issued["issuanceId"], "authorization": issued["authorization"],
             "grant": {key: self.authorization[key] for key in ("principal", "invocation", "scope")},
-        }), encoding="utf-8")
-        return [self.worker_binary, "--envelope", self.envelope,
+        }
+        if self.typed_order:
+            values.update(order=ORDER if order is None else order, target=issued["target"],
+                          grant=self.grant if grant is None else grant)
+        config.write_text(json.dumps(values), encoding="utf-8")
+        mode = ["--typed-order"] if self.typed_order else []
+        return [self.worker_binary, *mode, "--envelope", self.envelope,
                 "--receipt-sha256", pin or self.pin, "--config", config]
 
     def adapter_for(self, mode):
@@ -119,8 +137,8 @@ class DurableWorkerTests(unittest.TestCase):
         )
         return script
 
-    def invocation(self, adapter=ADAPTER, pin=None):
-        result = subprocess.run(self.command(adapter, pin), cwd=self.cwd, env=NO_PATH,
+    def invocation(self, adapter=ADAPTER, pin=None, **inputs):
+        result = subprocess.run(self.command(adapter, pin, **inputs), cwd=self.cwd, env=NO_PATH,
                                 capture_output=True, check=False, timeout=35)
         return result.returncode, result.stdout, result.stderr
 
@@ -140,14 +158,15 @@ with closing(sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True))
         stock, decisions = json.loads(result.stdout)
         return {int(key): balance for key, balance in stock.items()}, decisions
 
-    def reconcile(self):
+    def reconcile(self, issued=None):
+        issued = self.issued if issued is None else issued
         result = subprocess.run(
-            [PYTHON, "-B", ADAPTER, "reconcile", self.db, self.issuer, self.issuance_id],
+            [PYTHON, "-B", ADAPTER, "reconcile", self.db, issued["issuer"], issued["issuanceId"]],
             cwd=self.cwd, env=NO_PATH, check=True, capture_output=True, timeout=10,
         )
         self.assertEqual(result.stderr, b"")
         reply = json.loads(result.stdout)
-        self.assertEqual(reply["requestDigest"], reservation_store.binding_digest(self.issued))
+        self.assertEqual(reply["requestDigest"], reservation_store.binding_digest(issued))
         return reply
 
     def assert_committed(self, invocation):
@@ -226,6 +245,71 @@ with closing(sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True))
         self.assertIn(b"receipt digest mismatch", stderr)
         self.assertEqual(list(self.root.glob("arrived-*")), [])
         self.assertEqual(self.read_database(), (OPENING, []))
+
+
+
+class TypedDurableWorkerTests(DurableWorkerTests):
+    typed_order = True
+
+    def test_wrong_order_issued_target_and_grant_never_reach_store(self):
+        marker = self.adapter_for("race")
+        other_target = deepcopy(self.issued)
+        other_target["target"]["artifactSha256"] = "e" * 64
+        for inputs, expected_code in (
+            ({"order": list(reversed(ORDER))}, "SPLASH_VM_HOST_OPERATION_DENIED"),
+            ({"issued": other_target}, "SPLASH_VM_HOST_OPERATION_DENIED"),
+            ({"grant": dict(self.grant, principal="different-principal")}, "SPLASH_VM_HOST_OPERATION_DENIED"),
+            ({"grant": dict(self.grant, role="warehouse-observer")}, "SPLASH_VM_TOOL_INVOCATION_DENIED"),
+        ):
+            with self.subTest(field=next(iter(inputs)), code=expected_code):
+                code, stdout, stderr = self.invocation(marker, **inputs)
+                self.assertEqual((code, stderr), (1, b""))
+                self.assertEqual(json.loads(stdout), {
+                    "state": "no_dispatch", "consumption": "unconsumed", "result": None,
+                    "error": {"code": expected_code, "canceled": False, "deadlineExceeded": False, "outcomeUnknown": False},
+                })
+                self.assertEqual(self.read_database(), (OPENING, []))
+                self.assertEqual(self.reconcile()["state"], "no_dispatch")
+        self.assertEqual(list(self.root.glob("arrived-*")), [])
+        self.assert_committed(self.invocation())
+
+    def test_distinct_orders_and_stock_rejection_share_admitted_artifact(self):
+        second = [{"sku": 1412, "quantity": 2}, {"sku": 2307, "quantity": 1}]
+        shortage = [{"sku": 2307, "quantity": 2}, {"sku": 1412, "quantity": 8}]
+        new_issues = []
+        for number, order in ((2, second), (3, shortage)):
+            issued = dict(self.issued, issuanceId=f"order-{number}", authorization=dict(
+                self.authorization, lines=order, invocation=f"commit-order-{number}", expiresNanoseconds=123,
+            ))
+            reservation_store.issue(self.db, issued)
+            new_issues.append(issued)
+
+        self.assert_committed(self.invocation())
+        self.assert_database_committed()
+        second_receipt = {"outcome": "committed", "receipt": {"id": 2, "lines": second}}
+        rejected = {"outcome": "insufficient_stock", "receipt": None}
+        for number, order, issued, expected_state, expected_result in (
+            (2, second, new_issues[0], "committed", second_receipt),
+            (3, shortage, new_issues[1], "rejected", rejected),
+        ):
+            code, stdout, stderr = self.invocation(
+                order=order, issued=issued, grant=dict(self.grant, invocation=f"commit-order-{number}"),
+            )
+            self.assertEqual((code, stderr), (0, b""))
+            self.assertEqual(json.loads(stdout), {
+                "state": expected_state, "consumption": "consumed", "result": expected_result, "error": None,
+            })
+            reconciled = self.reconcile(issued)
+            self.assertEqual((reconciled["state"], reconciled["consumption"], reconciled["result"]),
+                             (expected_state, "consumed", expected_result))
+            self.assertEqual(self.read_database()[0], {1412: 4, 2307: 5})
+        self.assertEqual(self.reconcile()["result"], RECEIPT)
+        stock, decisions = self.read_database()
+        self.assertEqual(stock, {1412: 4, 2307: 5})
+        self.assertCountEqual(
+            [(outcome, receipt, json.loads(lines) if lines is not None else None) for outcome, receipt, lines in decisions],
+            [("committed", 1, ORDER), ("committed", 2, second), ("insufficient_stock", None, None)],
+        )
 
 
 def run_adapter(mode):

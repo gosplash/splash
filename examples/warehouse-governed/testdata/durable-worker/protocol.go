@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,11 +22,15 @@ const (
 	maxAdapterBytes = 16 * 1024
 )
 
-type workerConfig struct {
+type adapterConfig struct {
 	python, adapter, database string
-	issuer, issuanceID        string
-	authorization             authorizationJSON
-	grant                     grantJSON
+}
+
+type workerConfig struct {
+	adapterConfig
+	issuer, issuanceID string
+	authorization      authorizationJSON
+	grant              grantJSON
 }
 
 type operationJSON struct {
@@ -75,11 +80,19 @@ func (grant *grantJSON) UnmarshalJSON(data []byte) error {
 	})
 }
 
-func decodeConfig(input io.Reader) (workerConfig, error) {
-	var config workerConfig
+func readConfig(input io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(input, maxConfigBytes+1))
 	if err != nil || len(data) > maxConfigBytes || !utf8.Valid(data) {
-		return config, errors.New("cannot read a bounded UTF-8 configuration")
+		return nil, errors.New("cannot read a bounded UTF-8 configuration")
+	}
+	return data, nil
+}
+
+func decodeConfig(input io.Reader) (workerConfig, error) {
+	var config workerConfig
+	data, err := readConfig(input)
+	if err != nil {
+		return config, err
 	}
 	if err := decodeObject(data, map[string]any{
 		"python": &config.python, "adapter": &config.adapter, "database": &config.database,
@@ -88,12 +101,16 @@ func decodeConfig(input io.Reader) (workerConfig, error) {
 	}); err != nil {
 		return config, errors.New("invalid trusted configuration")
 	}
+	return config, config.validatePaths()
+}
+
+func (config adapterConfig) validatePaths() error {
 	for _, path := range []string{config.python, config.adapter, config.database} {
 		if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
-			return config, errors.New("Python, adapter and database paths must be absolute")
+			return errors.New("Python, adapter and database paths must be absolute")
 		}
 	}
-	return config, nil
+	return nil
 }
 
 func (config workerConfig) access(target vm.DurableReservationTarget) (vm.DurableReservationBatchAccess, error) {
@@ -172,60 +189,90 @@ type receiptJSON struct {
 	Lines []lineJSON `json:"lines"`
 }
 
-func decodeAdapterReply(data []byte) (vm.DurableReservationBatchReply, error) {
-	var reply vm.DurableReservationBatchReply
+type adapterReply struct {
+	digest             [sha256.Size]byte
+	state, consumption string
+	result             *resultJSON
+}
+
+func decodeDigest(text string) ([sha256.Size]byte, bool) {
+	var digest [sha256.Size]byte
+	decoded, err := hex.DecodeString(text)
+	if err != nil || len(decoded) != len(digest) || hex.EncodeToString(decoded) != text {
+		return digest, false
+	}
+	copy(digest[:], decoded)
+	return digest, true
+}
+
+func decodeAdapterWireReply(data []byte) (adapterReply, error) {
+	var reply adapterReply
 	invalid := errors.New("invalid durable store reply")
 	if len(data) > maxAdapterBytes || !utf8.Valid(data) {
 		return reply, invalid
 	}
-	var digest, state, consumption string
+	var digest string
 	var result json.RawMessage
 	if err := decodeObject(data, map[string]any{
-		"requestDigest": &digest, "state": &state, "consumption": &consumption, "result": &result,
+		"requestDigest": &digest, "state": &reply.state, "consumption": &reply.consumption, "result": &result,
 	}); err != nil {
 		return reply, invalid
 	}
-	digestBytes, err := hex.DecodeString(digest)
-	if err != nil || len(digestBytes) != len(reply.RequestDigest) || digest != hex.EncodeToString(digestBytes) {
+	var ok bool
+	if reply.digest, ok = decodeDigest(digest); !ok {
 		return reply, invalid
 	}
-	copy(reply.RequestDigest[:], digestBytes)
-	switch consumption {
-	case "unconsumed":
-		reply.Consumption = vm.DurableUnconsumed
-	case "consumed":
-		reply.Consumption = vm.DurableConsumed
-	default:
+	if reply.consumption != "unconsumed" && reply.consumption != "consumed" {
 		return reply, invalid
 	}
-	switch state {
+	switch reply.state {
 	case "no_dispatch":
-		if reply.Consumption != vm.DurableUnconsumed || string(result) != "null" {
+		if reply.consumption != "unconsumed" || string(result) != "null" {
 			return reply, invalid
 		}
 		return reply, nil
-	case "committed":
-		reply.State = vm.BatchCommitted
-	case "rejected":
-		reply.State = vm.BatchRejected
+	case "committed", "rejected":
 	default:
 		return reply, invalid
 	}
 
+	reply.result = new(resultJSON)
 	var receipt json.RawMessage
-	if err := decodeObject(result, map[string]any{
-		"outcome": &reply.Result.Outcome, "receipt": &receipt,
-	}); err != nil {
+	if err := decodeObject(result, map[string]any{"outcome": &reply.result.Outcome, "receipt": &receipt}); err != nil {
 		return reply, invalid
 	}
 	if string(receipt) != "null" {
-		var record receiptJSON
+		reply.result.Receipt = new(receiptJSON)
+		record := reply.result.Receipt
 		if err := decodeObject(receipt, map[string]any{"id": &record.ID, "lines": &record.Lines}); err != nil {
 			return reply, invalid
 		}
+	}
+	return reply, nil
+}
+
+func decodeAdapterReply(data []byte) (vm.DurableReservationBatchReply, error) {
+	wire, err := decodeAdapterWireReply(data)
+	if err != nil {
+		return vm.DurableReservationBatchReply{}, err
+	}
+	reply := vm.DurableReservationBatchReply{RequestDigest: wire.digest}
+	if wire.consumption == "consumed" {
+		reply.Consumption = vm.DurableConsumed
+	}
+	if wire.result == nil {
+		return reply, nil
+	}
+	if wire.state == "committed" {
+		reply.State = vm.BatchCommitted
+	} else {
+		reply.State = vm.BatchRejected
+	}
+	reply.Result.Outcome = vm.ReservationOutcome(wire.result.Outcome)
+	if record := wire.result.Receipt; record != nil {
 		request, err := batchRequest(record.Lines)
 		if err != nil {
-			return reply, invalid
+			return reply, errors.New("invalid durable store reply")
 		}
 		reply.Result.Receipt = vm.ReservationBatchReceipt{ID: record.ID, Request: request}
 	}
@@ -257,15 +304,15 @@ type outcomeJSON struct {
 }
 
 type resultJSON struct {
-	Outcome vm.ReservationOutcome `json:"outcome"`
-	Receipt *receiptJSON          `json:"receipt"`
+	Outcome string       `json:"outcome"`
+	Receipt *receiptJSON `json:"receipt"`
 }
 
 type errorJSON struct {
-	Code             vm.ErrorCode `json:"code"`
-	Canceled         bool         `json:"canceled"`
-	DeadlineExceeded bool         `json:"deadlineExceeded"`
-	OutcomeUnknown   bool         `json:"outcomeUnknown"`
+	Code             string `json:"code"`
+	Canceled         bool   `json:"canceled"`
+	DeadlineExceeded bool   `json:"deadlineExceeded"`
+	OutcomeUnknown   bool   `json:"outcomeUnknown"`
 }
 
 func workerOutcome(disposition vm.DurableReservationBatchDisposition, err error) outcomeJSON {
@@ -275,12 +322,12 @@ func workerOutcome(disposition vm.DurableReservationBatchDisposition, err error)
 		report.State = "committed"
 		receipt := disposition.Result.Receipt
 		report.Result = &resultJSON{
-			Outcome: disposition.Result.Outcome,
+			Outcome: string(disposition.Result.Outcome),
 			Receipt: &receiptJSON{ID: receipt.ID, Lines: batchLines(receipt.Request)},
 		}
 	case vm.BatchRejected:
 		report.State = "rejected"
-		report.Result = &resultJSON{Outcome: disposition.Result.Outcome}
+		report.Result = &resultJSON{Outcome: string(disposition.Result.Outcome)}
 	case vm.BatchUnknown:
 		report.State = "unknown"
 	}
@@ -296,7 +343,7 @@ func workerOutcome(disposition vm.DurableReservationBatchDisposition, err error)
 		}
 		var runtimeErr *vm.Error
 		if errors.As(err, &runtimeErr) {
-			report.Error.Code = runtimeErr.Code
+			report.Error.Code = string(runtimeErr.Code)
 			report.Error.OutcomeUnknown = runtimeErr.HostOutcomeUnknown
 		}
 	}
