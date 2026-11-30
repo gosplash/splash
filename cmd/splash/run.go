@@ -11,7 +11,7 @@ import (
 )
 
 func runVMCommand(args []string, output io.Writer) error {
-	const usage = "usage: splash run <file.splash> --backend vm [--max-instructions N] [--max-frames N] [--max-aggregate-slots N]"
+	const usage = "usage: splash run <file.splash|file.spb> --backend vm [--max-instructions N] [--max-frames N] [--max-aggregate-slots N]"
 	options := flag.NewFlagSet("splash run", flag.ContinueOnError)
 	options.SetOutput(io.Discard)
 	backend := options.String("backend", "", "execution backend (vm required)")
@@ -49,6 +49,10 @@ func runVMCommand(args []string, output io.Writer) error {
 	if *frames < 0 {
 		return errors.New("run: --max-frames must be nonnegative")
 	}
+	limits := vm.Limits{Instructions: *instructions, Frames: *frames, AggregateSlots: aggregateSlots}
+	if isVMArtifact(args[0]) {
+		return runVMArtifact(args[0], output, limits)
+	}
 	program, err := analyzeProgram(args[0])
 	if err != nil {
 		return fmt.Errorf("source analysis: %w", err)
@@ -57,5 +61,5 @@ func runVMCommand(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return verified.RunVM(output, vm.Limits{Instructions: *instructions, Frames: *frames, AggregateSlots: aggregateSlots})
+	return verified.RunVM(output, limits)
 }

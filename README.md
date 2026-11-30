@@ -64,6 +64,15 @@ Run it:
 
 The Splash VM executes supported programs through its own typed intermediate representation and validated bytecode. An existing Splash binary requires no installed Go toolchain for VM execution.
 
+Build a closed VM application once and run it from the portable `.spb` file:
+
+```bash
+./splash build main.splash --target vm -o invoice.spb
+./splash run invoice.spb --backend vm
+```
+
+The build verifies the source and its imports. The runner validates the artifact before execution and uses the same instruction, frame, and aggregate limits as source execution, with an additional 128 KiB output limit. Version 1 supports a closed subset of pure applications and omits source locations from runtime diagnostics. `splash build` defaults to the Go-backed native build. [Closed application artifact format](internal/bytecode/closed-artifact.md)
+
 The project is experimental. Mainline capabilities may be ahead of the latest published release.
 
 ## A fast feedback loop
@@ -263,10 +272,11 @@ Splash is early, but independently executable.
 | Persisted provenance | Initial Go source emission support |
 | Governed stateful VM execution | In development |
 | Protected release authorization | Planned |
-| Portable artifacts and Swift/Kotlin embedding | Planned |
+| Closed portable VM artifacts | Experimental, integration-tested |
+| Governed portable artifacts and Swift/Kotlin embedding | Planned |
 | Compiler-directed change verification | Research direction |
 
-Production infrastructure adapters, broader language coverage, durable approval issuance, portable executable loading, and authenticated deployment evidence remain active roadmap areas.
+Production infrastructure adapters, broader language coverage, durable approval issuance, governed artifact loading, and authenticated deployment evidence remain active roadmap areas.
 
 The [roadmap](ROADMAP.md) tracks capability gates and implementation evidence. The [specification](SPEC.md) defines language semantics and intended behavior.
 

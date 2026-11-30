@@ -26,7 +26,7 @@ The published prerelease is [v0.1.0-experimental.2](https://github.com/gosplash/
 | Runtime limits | Instruction and frame limits, a 4,096-element limit per list, and configurable cumulative logical aggregate-slot accounting across an invocation, preserving immutable structural sharing. These do not bound all traversal, serialization or physical memory costs. [#40](https://github.com/gosplash/splash/pull/40) |
 | Distribution and research | Five-platform experimental compiler distribution; reproducible invoice comparisons against Go and Rust; completed exploratory TTCS pilots. No comparative autonomous authoring advantage has yet been established. [#16](https://github.com/gosplash/splash/pull/16), [research](https://gosplash.dev/research/) |
 
-A prebuilt Splash binary can execute the admitted VM subset without an installed Go toolchain. The compiler and runtime are implemented in Go; generated Go remains a transitional backend. General effectful VM execution, role-bound public invocation, production approval and portable executable loading remain future work.
+A prebuilt Splash binary can execute the admitted VM subset, including closed portable applications, without an installed Go toolchain. The compiler and runtime are implemented in Go; generated Go remains a transitional backend. General effectful VM execution, role-bound public invocation, production approval and governed portable loading remain future work.
 
 Source verification, backend admission, bytecode validation, runtime authorization and functional correctness establish different properties. None is a substitute for the others.
 
@@ -59,9 +59,9 @@ The VM supports aggregate composition and allocation accounting, unit and one-pa
 
 ### 3. Portable Warehouse — independent distribution and embedding
 
-**Status:** Planned. Depends on governed execution and protected evidence from AUTH-003/004.
+**Status:** Closed VM artifacts are experimental. Governed loading and embedding depend on protected evidence from AUTH-003/004.
 
-- Define versioned portable bytecode artifacts, independently validate structure, types, instruction operands, imports, exports and supported limits at loading (VM-011).
+- The closed v1 format validates structure, types and operands within format and validation-work bounds. The runtime applies invocation limits during execution. Extend portable validation to governed imports and exports as the protected loading profile lands (VM-011). [Closed application artifact format](internal/bytecode/closed-artifact.md)
 - Link the approved source closure, exact verifier, policy rules, build inputs and executable bytes. Require protected reanalysis or authenticated evidence for governed loading; an artifact cannot establish its own trust merely by carrying a manifest.
 - Introduce a small public embedding API with explicit invocation exports, value ownership, cancellation, resource grants and lifecycle/threading contracts (VM-012). Validate the API before generating Swift or Kotlin bindings.
 - Evaluate the VM as the preferred execution path for supported programs (VM-013). Retain Go for transitional compatibility and differential testing until the supported replacement is established.

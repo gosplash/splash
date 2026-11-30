@@ -105,6 +105,24 @@ func (v *VerifiedProgram) LowerVM() (ir.Program, error) {
 	return lowering.LowerVM(p.modules, p.effects, nil, &source)
 }
 
+func (v *VerifiedProgram) lowerBytecode() (bytecode.Program, error) {
+	program, err := v.LowerVM()
+	if err != nil {
+		return bytecode.Program{}, err
+	}
+	return bytecode.Lower(program)
+}
+
+// EmitClosedVM produces portable application bytecode from verified source.
+// The artifact contains executable instructions without governed authority.
+func (v *VerifiedProgram) EmitClosedVM() ([]byte, error) {
+	executable, err := v.lowerBytecode()
+	if err != nil {
+		return nil, err
+	}
+	return bytecode.EncodeClosedApplication(executable)
+}
+
 // RunVM validates and executes the captured program through the VM.
 func (v *VerifiedProgram) RunVM(output io.Writer, limits vm.Limits) error {
 	return v.RunVMWithHost(output, limits, vm.HostAccess{})
@@ -117,11 +135,7 @@ func (v *VerifiedProgram) RunVMWithInventory(output io.Writer, limits vm.Limits,
 
 // RunVMWithHost executes verified source with invocation-local trusted host access.
 func (v *VerifiedProgram) RunVMWithHost(output io.Writer, limits vm.Limits, access vm.HostAccess) error {
-	program, err := v.LowerVM()
-	if err != nil {
-		return err
-	}
-	executable, err := bytecode.Lower(program)
+	executable, err := v.lowerBytecode()
 	if err != nil {
 		return err
 	}
