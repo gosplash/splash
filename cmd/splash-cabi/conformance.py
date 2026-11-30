@@ -1,8 +1,6 @@
 """Build and independently grade the native macOS arm64 closed C ABI."""
 
 import argparse
-import base64
-import json
 import os
 import platform
 import subprocess
