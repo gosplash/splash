@@ -135,6 +135,7 @@ class HostedShadowTests(unittest.TestCase):
             "workerImage": local.IMAGE, "analysisRulesVersion": "9",
             "oracle": local.ORACLE.decode(), "limits": local.LIMITS, "mandatory": False,
         }
+        self.toolchain = dict(TOOLCHAIN_PIN)
         self.output = self.root / "hosted-report"
 
     @staticmethod
@@ -151,7 +152,7 @@ class HostedShadowTests(unittest.TestCase):
 
     def review_context(self):
         local.write_json(self.reviewer / "closed-vm-shadow.json", self.profile)
-        local.write_json(self.reviewer / "native-build.json", TOOLCHAIN_PIN)
+        local.write_json(self.reviewer / "native-build.json", self.toolchain)
         self.review_revision = self.commit(self.reviewer)
         self.api = RepositoryAPI(self.review_revision)
         return read_context(hosted_environment(self.review_revision))
@@ -163,7 +164,7 @@ class HostedShadowTests(unittest.TestCase):
             "archiveDigest": local.digest(b"fixed Git source archive"),
             "sourceTree": self.git(self.worker, "rev-parse", self.worker_revision + "^{tree}"),
         })
-        self.assertEqual(toolchain, TOOLCHAIN_PIN)
+        self.assertEqual(toolchain, self.toolchain)
         self.assertEqual(profile, self.profile)
         return path
 
@@ -278,7 +279,7 @@ class HostedShadowTests(unittest.TestCase):
 
     def assert_preparation_files(self, envelope, status, expected):
         self.assertEqual(envelope["mode"], "prepare_only")
-        self.assertEqual(envelope["status"], status)
+        self.assertEqual(envelope["status"], status, envelope.get("reason"))
         self.assertIs(envelope["fullReplayRequired"], True)
         self.assertEqual(set(envelope.get("files", {})), set(expected))
         self.assertEqual({item.name for item in self.output.iterdir()}, {"hosted-preparation.json", *expected})
@@ -410,6 +411,8 @@ class HostedShadowTests(unittest.TestCase):
             self.skipTest("set SPLASH_TEST_CLOSED_VM_WORKER to a Linux amd64 build")
         worker = Path(local.REAL_WORKER)
         self.profile["workerDigest"] = local.digest(worker.read_bytes())
+        build_info = json.loads(subprocess.check_output(["go", "version", "-m", "-json", worker]))
+        self.toolchain["goVersion"] = build_info["GoVersion"]
 
         def bootstrap(*args):
             self.bootstrap_worker(*args)
