@@ -32,6 +32,7 @@ func run(ctx context.Context, args []string, output, diagnostic io.Writer) int {
 	envelope := flags.String("envelope", "", "absolute path to the promoted envelope")
 	receipt := flags.String("receipt-sha256", "", "separately trusted hosted promotion receipt SHA-256")
 	configPath := flags.String("config", "", "absolute path to the trusted worker configuration")
+	typed := flags.Bool("typed-order", false, "exercise the public typed order API")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -41,6 +42,10 @@ func run(ctx context.Context, args []string, output, diagnostic io.Writer) int {
 	if flags.NArg() != 0 || !filepath.IsAbs(*envelope) || !filepath.IsAbs(*configPath) || *receipt == "" {
 		fmt.Fprintln(diagnostic, "durable-worker requires --envelope, --receipt-sha256 and --config")
 		return 2
+	}
+
+	if *typed {
+		return runTypedWorker(ctx, *envelope, *receipt, *configPath, output, diagnostic)
 	}
 
 	runtime, err := loadRuntime(*envelope, *receipt)
@@ -73,7 +78,11 @@ func run(ctx context.Context, args []string, output, diagnostic io.Writer) int {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	disposition, invocationErr := runtime.RunMainWithDurableReservationBatchContext(ctx, access)
-	if err := json.NewEncoder(output).Encode(workerOutcome(disposition, invocationErr)); err != nil {
+	return writeWorkerOutcome(output, diagnostic, workerOutcome(disposition, invocationErr), invocationErr)
+}
+
+func writeWorkerOutcome(output, diagnostic io.Writer, report outcomeJSON, invocationErr error) int {
+	if err := json.NewEncoder(output).Encode(report); err != nil {
 		fmt.Fprintln(diagnostic, "durable-worker: cannot write invocation outcome")
 		return 2
 	}

@@ -24,9 +24,17 @@ func (output *adapterOutput) Write(data []byte) (int, error) {
 }
 
 func (config workerConfig) reserve(ctx context.Context, request vm.DurableReservationBatchRequest) (vm.DurableReservationBatchReply, error) {
-	data, err := json.Marshal(adapterRequest(request))
+	data, err := config.callStore(ctx, adapterRequest(request))
 	if err != nil {
 		return vm.DurableReservationBatchReply{}, err
+	}
+	return decodeAdapterReply(data)
+}
+
+func (config adapterConfig) callStore(ctx context.Context, request requestJSON) ([]byte, error) {
+	data, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
 	}
 	var output adapterOutput
 	command := exec.CommandContext(ctx, config.python, "-B", config.adapter, "reserve", config.database)
@@ -36,7 +44,7 @@ func (config workerConfig) reserve(ctx context.Context, request vm.DurableReserv
 	command.Stderr = io.Discard
 	command.WaitDelay = time.Second
 	if err := command.Run(); err != nil {
-		return vm.DurableReservationBatchReply{}, err
+		return nil, err
 	}
-	return decodeAdapterReply(output.buffer.Bytes())
+	return output.buffer.Bytes(), nil
 }
