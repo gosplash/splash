@@ -336,12 +336,7 @@ def check_ledgers(output, snapshots, profile, limits_digest):
     return matched, data
 
 
-def check_preparation(output, snapshots, profile, limits_digest):
-    name = "preparation.json"
-    if not stat.S_ISDIR(output.lstat().st_mode) or {path.name for path in output.iterdir()} != {name}:
-        raise ValueError("unexpected preparation file inventory")
-    data = read_regular(output / name, LEDGER_LIMIT)
-    report = read_object(data)
+def verify_worker_preparation(report, snapshots, profile, limits_digest):
     measurement_fields = set(report["measurement"])
     if set(report) != PREPARATION_FIELDS or measurement_fields not in (MEASUREMENT_FIELDS, MEASUREMENT_FIELDS | MEASUREMENT_DIGESTS):
         raise ValueError("unexpected preparation fields")
@@ -393,10 +388,16 @@ def check_preparation(output, snapshots, profile, limits_digest):
         reasons.append("executable_measurement_changed")
     if report["reasons"] != reasons or report["status"] != ("fallback" if reasons else "prepared"):
         raise ValueError("preparation status does not match the evidence")
-    return {
-        "status": "fallback" if reasons else "ready", "evidenceStatus": "matched",
-        "reasons": reasons, "workerPreparationDigest": digest(data),
-    }, {name: data}
+    return {"status": "fallback" if reasons else "ready", "evidenceStatus": "matched", "reasons": reasons}
+
+
+def check_preparation(output, snapshots, profile, limits_digest):
+    name = "preparation.json"
+    if not stat.S_ISDIR(output.lstat().st_mode) or {path.name for path in output.iterdir()} != {name}:
+        raise ValueError("unexpected preparation file inventory")
+    data = read_regular(output / name, LEDGER_LIMIT)
+    matched = verify_worker_preparation(read_object(data), snapshots, profile, limits_digest)
+    return {**matched, "workerPreparationDigest": digest(data)}, {name: data}
 
 
 def read_worker(worker):

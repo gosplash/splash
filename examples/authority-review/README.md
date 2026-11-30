@@ -194,6 +194,14 @@ The workflow checks the protected reviewer tip and its repository and workflow i
 
 The `splash-closed-vm-shadow` artifact always contains `preparation.json` when the protected checks succeed. That record identifies the verified reviewer revision, workflow context, expected candidate and baseline, profile digests, approved toolchain, worker archive and binary, and image pin where they were observed. A completed replay can also include the driver receipt and matching ledger bytes, each bound by its SHA-256 in the preparation record. Unavailable preparation records a reason. A worker mismatch can include a fallback receipt without launching the worker. Successful upload establishes publication of a shadow observation. Read the independent replay outcomes for the behavioral result. Run and artifact authentication, hosted conformance validation, and eligibility for selective verification remain separate.
 
+### Capture preparation on GitHub Actions
+
+Select `prepare_only` in the same **Protected Splash closed-VM shadow** workflow and dispatch the exact commit at the configured candidate tip. Use an approved Splash worker revision that supports preparation. The workflow uses the same protected checkout, candidate capture, pinned Go toolchain, worker, and OCI image. The default `shadow` mode still replays the probe.
+
+Preparation runs have the title `Closed VM preparation · <candidate SHA>` and publish the `splash-closed-vm-preparation` artifact. The step checks the first-attempt run metadata and protected reviewer tip before preparing and again before publishing. Its `hosted-preparation.json` records the run identity, pinned inputs, and file digests. Matched evidence also includes `preparation-receipt.json` and the exact worker `preparation.json`. A worker or provisioning failure leaves an unavailable envelope and includes a local receipt when its provenance can be verified. A validated fallback preserves the worker's reasons.
+
+This bundle records preparation and admission. The ordinary shadow bundle carries behavioral observations, and full replay, ordinary CI, and release verification remain required.
+
 ### Assess earlier evidence against a later candidate
 
 Run the read-only applicability assessor from a trusted reference checkout with Git and an authenticated `gh` that can read the reviewer repository and Actions artifacts. Use two completed first-attempt shadow runs from the same reviewer revision. Wait for the prior run and its named artifact to finish before dispatching the current run. The candidates must be distinct commits, and the current candidate must still be the tip of the branch configured in the protected shadow profile.
