@@ -97,7 +97,7 @@ func (v *VerifiedProgram) LowerVM() (ir.Program, error) {
 	if v == nil || v.verified == nil {
 		return ir.Program{}, ErrUnverifiedProgram
 	}
-	return lowering.LowerVM(v.verified.modules, v.verified.effects)
+	return lowering.LowerVM(v.verified.modules, v.verified.effects, nil)
 }
 
 // RunVM validates and executes the captured program through the VM.

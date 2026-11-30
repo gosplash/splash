@@ -70,6 +70,7 @@ type Function struct {
 	Params []ir.Kind
 	Result ir.Kind
 	Locals []ir.Kind // Parameter slots come first.
+	Tool   ir.ToolDeclaration
 	Code   []Instruction
 	Source token.Position
 }
@@ -80,6 +81,7 @@ type Program struct {
 	Composites  ir.CompositeTypes
 	Functions   []Function
 	HostImports []ir.HostImport
+	ToolExports []ir.ToolExport
 	Entry       int // -1 for a program only used through direct invocation.
 }
 
@@ -105,6 +107,7 @@ func Lower(input ir.Program) (Program, error) {
 		Composites:  slices.Clone(input.Composites),
 		Functions:   make([]Function, len(input.Functions)),
 		HostImports: slices.Clone(input.HostImports),
+		ToolExports: slices.Clone(input.ToolExports),
 	}
 	for index, fn := range input.Functions {
 		result.Functions[index] = lowerFunction(fn)
@@ -113,7 +116,7 @@ func Lower(input ir.Program) (Program, error) {
 }
 
 func lowerFunction(fn ir.Function) Function {
-	out := Function{Params: slices.Clone(fn.Params), Result: fn.Result, Locals: slices.Clone(fn.Locals), Source: fn.Source}
+	out := Function{Params: slices.Clone(fn.Params), Result: fn.Result, Locals: slices.Clone(fn.Locals), Source: fn.Source, Tool: fn.Tool}
 	temps := make(map[int]int)
 	blockStarts := make([]int, len(fn.Blocks))
 	var branches []int
@@ -203,6 +206,12 @@ func Validate(program Program) error {
 		}
 	}
 	if err := program.Composites.ValidateSchemas(program.Records, program.Enums); err != nil {
+		return &ValidationError{Detail: err.Error()}
+	}
+	if err := ir.ValidateToolExports(program.ToolExports, program.Entry, len(program.Functions), func(index int) (ir.ToolDeclaration, []ir.Kind, ir.Kind) {
+		fn := program.Functions[index]
+		return fn.Tool, fn.Params, fn.Result
+	}); err != nil {
 		return &ValidationError{Detail: err.Error()}
 	}
 	for _, fn := range program.Functions {

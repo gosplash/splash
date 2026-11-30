@@ -34,7 +34,7 @@ func unsupported(source token.Position, detail string) *AdmissionError {
 }
 
 // LowerVM consumes the captured typed modules and their resolved bindings.
-func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary) (ir.Program, error) {
+func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, tools map[*ast.FunctionDecl]ir.ToolDeclaration) (ir.Program, error) {
 	readEffect, _ := effects.Lookup(string(hostops.InventoryLookup().Capability))
 	readFunctions := make(map[*ast.FunctionDecl]bool)
 	for _, summary := range summaries {
@@ -70,7 +70,8 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary) (ir
 			return ir.Program{}, unsupported(token.Position{}, "VM requires checked module declarations")
 		}
 		file := module.File
-		if len(file.Module.Annotations) != 0 {
+		toolContainment := tools != nil && len(file.Module.Annotations) == 1 && file.Module.Annotations[0].Kind == ast.AnnotContainment
+		if len(file.Module.Annotations) != 0 && !toolContainment {
 			return ir.Program{}, unsupported(file.Module.Pos(), "VM does not support module annotations")
 		}
 		for _, use := range file.Uses {
@@ -96,9 +97,19 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary) (ir
 			case *ast.FunctionDecl:
 				// A checked inventory read requires both the static declaration
 				// and a separately supplied runtime grant for dispatch.
-				staticSandbox := len(d.Annotations) == 1 && d.Annotations[0].Kind == ast.AnnotSandbox && len(d.Annotations[0].Args) != 0
-				supportedEffects := len(d.Effects) == 0 || effects.Parse(d.Effects) == readEffect && readFunctions[d]
-				if len(d.TypeParams) != 0 || !supportedEffects || (len(d.Annotations) != 0 && !staticSandbox) || d.IsAsync || d.Body == nil {
+				annotations := d.Annotations
+				declared := effects.Parse(d.Effects)
+				if tools != nil {
+					if index := slices.IndexFunc(annotations, func(ann ast.Annotation) bool { return ann.Kind == ast.AnnotTool }); index >= 0 {
+						annotations = slices.Delete(slices.Clone(annotations), index, index+1)
+					}
+				}
+				if _, tool := tools[d]; tool && (len(annotations) != len(d.Annotations)-1 || declared != readEffect || !readFunctions[d]) {
+					return ir.Program{}, unsupported(d.Pos(), "VM tool requires a complete checked inventory read")
+				}
+				staticSandbox := len(annotations) == 1 && annotations[0].Kind == ast.AnnotSandbox && len(annotations[0].Args) != 0
+				supportedEffects := len(d.Effects) == 0 || declared == readEffect && readFunctions[d]
+				if len(d.TypeParams) != 0 || !supportedEffects || (len(annotations) != 0 && !staticSandbox) || d.IsAsync || d.Body == nil {
 					return ir.Program{}, unsupported(d.Pos(), "VM supports ordinary, non-generic functions with bodies")
 				}
 				targets[d] = len(declarations)
@@ -133,7 +144,16 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary) (ir
 		if err != nil {
 			return ir.Program{}, err
 		}
-		if owned.module == entry && fn.Name == "main" {
+		if decl, tool := tools[fn]; tool {
+			if len(signature.Params) != 1 || signature.Params[0] != ir.Int || signature.Result != ir.IntOptional {
+				return ir.Program{}, unsupported(fn.Pos(), "VM tool requires the checked signature Int to Int?")
+			}
+			signature.Tool = decl
+			program.ToolExports = append(program.ToolExports, ir.ToolExport{
+				Declaration: decl, Function: id, Parameter: signature.Params[0], Result: signature.Result,
+			})
+		}
+		if tools == nil && owned.module == entry && fn.Name == "main" {
 			if signature.Result != ir.Void || len(signature.Params) != 0 {
 				return ir.Program{}, unsupported(fn.Pos(), "main must have no parameters and return Void")
 			}
@@ -141,7 +161,7 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary) (ir
 		}
 		program.Functions = append(program.Functions, signature)
 	}
-	if program.Entry < 0 {
+	if program.Entry < 0 && len(program.ToolExports) == 0 {
 		return ir.Program{}, unsupported(entry.File.Module.Pos(), "VM requires a main function")
 	}
 

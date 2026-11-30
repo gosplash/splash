@@ -18,21 +18,22 @@ import (
 type ErrorCode string
 
 const (
-	InvalidBytecode     ErrorCode = "SPLASH_VM_INVALID_BYTECODE"
-	InvalidInvocation   ErrorCode = "SPLASH_VM_INVALID_INVOCATION"
-	InstructionLimit    ErrorCode = "SPLASH_VM_INSTRUCTION_LIMIT"
-	FrameLimit          ErrorCode = "SPLASH_VM_FRAME_LIMIT"
-	AggregateSlotLimit  ErrorCode = "SPLASH_VM_AGGREGATE_SLOT_LIMIT"
-	OutputError         ErrorCode = "SPLASH_VM_OUTPUT_ERROR"
-	IntegerOverflow     ErrorCode = "SPLASH_RUNTIME_INTEGER_OVERFLOW"
-	DivisionByZero      ErrorCode = "SPLASH_RUNTIME_DIVISION_BY_ZERO"
-	AbsentOptional      ErrorCode = "SPLASH_RUNTIME_ABSENT_OPTIONAL"
-	ListIndexBounds     ErrorCode = "SPLASH_RUNTIME_LIST_INDEX_OUT_OF_BOUNDS"
-	EnumVariantMismatch ErrorCode = "SPLASH_RUNTIME_ENUM_VARIANT_MISMATCH"
-	HostOperationDenied ErrorCode = "SPLASH_VM_HOST_OPERATION_DENIED"
-	HostInvalidRequest  ErrorCode = "SPLASH_VM_HOST_INVALID_REQUEST"
-	HostUnavailable     ErrorCode = "SPLASH_VM_HOST_UNAVAILABLE"
-	HostInvalidResponse ErrorCode = "SPLASH_VM_HOST_INVALID_RESPONSE"
+	InvalidBytecode      ErrorCode = "SPLASH_VM_INVALID_BYTECODE"
+	InvalidInvocation    ErrorCode = "SPLASH_VM_INVALID_INVOCATION"
+	InstructionLimit     ErrorCode = "SPLASH_VM_INSTRUCTION_LIMIT"
+	FrameLimit           ErrorCode = "SPLASH_VM_FRAME_LIMIT"
+	AggregateSlotLimit   ErrorCode = "SPLASH_VM_AGGREGATE_SLOT_LIMIT"
+	OutputError          ErrorCode = "SPLASH_VM_OUTPUT_ERROR"
+	IntegerOverflow      ErrorCode = "SPLASH_RUNTIME_INTEGER_OVERFLOW"
+	DivisionByZero       ErrorCode = "SPLASH_RUNTIME_DIVISION_BY_ZERO"
+	AbsentOptional       ErrorCode = "SPLASH_RUNTIME_ABSENT_OPTIONAL"
+	ListIndexBounds      ErrorCode = "SPLASH_RUNTIME_LIST_INDEX_OUT_OF_BOUNDS"
+	EnumVariantMismatch  ErrorCode = "SPLASH_RUNTIME_ENUM_VARIANT_MISMATCH"
+	HostOperationDenied  ErrorCode = "SPLASH_VM_HOST_OPERATION_DENIED"
+	ToolInvocationDenied ErrorCode = "SPLASH_VM_TOOL_INVOCATION_DENIED"
+	HostInvalidRequest   ErrorCode = "SPLASH_VM_HOST_INVALID_REQUEST"
+	HostUnavailable      ErrorCode = "SPLASH_VM_HOST_UNAVAILABLE"
+	HostInvalidResponse  ErrorCode = "SPLASH_VM_HOST_INVALID_RESPONSE"
 )
 
 type Error struct {
@@ -104,6 +105,7 @@ func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, e
 		Composites:  slices.Clone(program.Composites),
 		Functions:   slices.Clone(program.Functions),
 		HostImports: slices.Clone(program.HostImports),
+		ToolExports: slices.Clone(program.ToolExports),
 	}
 	for index := range snapshot.Functions {
 		fn := &snapshot.Functions[index]
@@ -160,15 +162,15 @@ func (runtime *Runtime) RunMainWithInventory(inventory InventoryAccess) error {
 	if entry < 0 || entry >= len(runtime.program.Functions) {
 		return &Error{Code: InvalidInvocation, Detail: "program has no main entry"}
 	}
-	_, err := runtime.invoke(entry, nil, inventory)
+	_, err := runtime.invoke(entry, nil, inventory, false)
 	return err
 }
 
 func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
-	return runtime.invoke(functionID, args, InventoryAccess{})
+	return runtime.invoke(functionID, args, InventoryAccess{}, false)
 }
 
-func (runtime *Runtime) invoke(functionID int, args []Value, inventory InventoryAccess) (Value, error) {
+func (runtime *Runtime) invoke(functionID int, args []Value, inventory InventoryAccess, tool bool) (Value, error) {
 	if functionID < 0 || functionID >= len(runtime.program.Functions) {
 		return Value{}, &Error{Code: InvalidInvocation, Detail: "unknown function"}
 	}
@@ -213,6 +215,15 @@ func (runtime *Runtime) invoke(functionID int, args []Value, inventory Inventory
 					argument.aggregate.values[0].Kind != payload) {
 				return Value{}, &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "enum argument payload does not match its variant"}
 			}
+		}
+	}
+	if tool {
+		sku := args[0].Int
+		if sku <= 0 {
+			return Value{}, &Error{Code: HostInvalidRequest, Source: fn.Source, Detail: "inventory tool requires a positive SKU"}
+		}
+		if inventory.GrantedSKU != sku {
+			return Value{}, &Error{Code: HostOperationDenied, Source: fn.Source, Detail: "inventory tool requires a grant for the requested SKU"}
 		}
 	}
 	if runtime.maxFrames < 1 {
