@@ -16,6 +16,9 @@ import (
 // Each V1 frame is at most 256 KiB. Include base64 expansion and envelope overhead.
 const maxArtifactFixtureInput = 3*((bytecode.MaxClosedApplicationBytes+2)/3*4) + 128
 
+// StockReaderRole is the role required by the Warehouse stock host.
+const StockReaderRole = "warehouse-stock-reader"
+
 var stockDeclaration = ir.ToolDeclaration{Path: "read.splash", Module: "governed_read", Name: "stock"}
 
 // StockDeclaration returns the exact tool admitted for the Warehouse read role.

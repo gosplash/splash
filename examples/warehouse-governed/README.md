@@ -33,6 +33,24 @@ The bounded stdin envelope is one JSON object with five standard padded base64 s
 
 The host checks the raw pin, the inner receipt digest and identity, the shared candidate tuple, and each role's integration and artifact identity before decoding any bytecode. It reads exact V1 member names, rejects duplicate members and malformed Unicode, and tolerates additional promotion evidence fields. It passes the exact admitted bytes to the existing synthetic scenario, with the same host-owned roles, per-call grants and approvals. A success transcript is written only after it matches the promotion receipt's transcript digest. The host can run without source files or Go on `PATH`.
 
+### Read promoted stock from Go
+
+`gosplash.dev/splash/vm` accepts the same complete envelope and separately supplied lowercase raw receipt SHA-256 through `vm.LoadPromotedWarehouseReader(envelope, trustedPin, vm.DefaultLimits())`. The trusted supervisor authenticates the envelope's origin and freshness before loading and obtains the pin independently. The loader checks all three bound artifacts and instantiates only the stock tool.
+
+After authenticating and authorizing the caller, supply the host's role, the independently granted SKU, and a cooperative lookup adapter to the reader.
+
+```go
+result, err := reader.LookupStock(ctx, requestedSKU, vm.WarehouseStockAccess{
+    Role:       authenticatedRole,
+    GrantedSKU: authorizedSKU,
+    Lookup:     lookupInventory,
+})
+```
+
+The role must equal `vm.WarehouseStockReaderRole`, and the requested SKU must match the grant. The adapter receives the invocation context and exact SKU when the tool dispatches. A zero quantity with `Found: true` represents observed empty stock. `Found: false` represents absence. Errors yield an empty result. Use `errors.As` with `*vm.Error` for execution faults and `errors.Is` for admission, lifecycle, and context errors.
+
+Each lookup has fresh limits. Incidental output counts against the private byte limit and is discarded. A reader and its copies share one active invocation. Independent readers can run concurrently. Cancellation is cooperative, so a synchronous adapter must return for the lookup to finish.
+
 ## Source and trust boundaries
 
 - [read.splash](read.splash) captures a read-only closure with the exact `governed_read.stock(Int) -> Int?` tool. The trusted host supplies the authenticated reader role and a fresh grant for the requested SKU. The read adapter takes a separate, exact-SKU snapshot from live transaction state for each call.
