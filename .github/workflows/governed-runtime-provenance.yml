@@ -187,7 +187,7 @@ jobs:
           fi
 
       - name: Download the checked package from this run
-        uses: actions/download-artifact@9000827ccba6bd643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ env.GRADED_ARTIFACT_ID }}
           path: ${{ runner.temp }}/splash-governed-runtime
