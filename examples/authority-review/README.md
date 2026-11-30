@@ -80,6 +80,20 @@ SPLASH_TEST_GO_ARCHIVE=/path/to/go.tar.gz \
   python3 -B -m unittest discover -s examples/authority-review -p test_protected_build.py -v
 ```
 
+## Derive a governed VM artifact
+
+The reference governed builder reads the candidate from Git objects and copies the digest-pinned Splash verifier into its private workspace. It verifies the configured entry, then derives an artifact for the exact capture and independently checks the returned identities, frame, byte digest and tool selection. An output bundle contains `application.spb` and the canonical `build-receipt.json`.
+
+Set the entry in the source policy. Use [governed-build.example.json](governed-build.example.json) to select the exact inventory read tool, or set `"tool": null` for a batch application. Provide both configurations from the protected environment.
+
+```sh
+python3 -B examples/authority-review/protected_governed_build.py \
+  --policy "$POLICY" --profile "$PROFILE" --objects "$OBJECTS" \
+  --candidate "$CANDIDATE" --verifier "$VERIFIER" --output "$BUNDLE"
+```
+
+The receipt binds the integration and baseline commits, source policy and profile digests, verification identity, and exact governed artifact. Promotion must authenticate the build and link the receipt to a current protected authority decision before a runtime admits these bytes.
+
 ## Link the authority decision to the integration build
 
 Install `protected_integration.py` and `.github/workflows/integration-build.yml` alongside the protected review and build files. Commit `integration.json` from `integration.example.json` on the protected default branch. Set `candidateRef` to the full branch ref in the candidate repository. Also commit `allowed_signers`. An empty file allows preservation and configures no authorized reviewer keys.

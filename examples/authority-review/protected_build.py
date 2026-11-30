@@ -86,17 +86,11 @@ def manifest_identity(prefix, *fields):
     return prefix + digest.hexdigest()
 
 
-def validate_emission(report, checked, verifier_sha256):
-    verification = report.get("verification")
-    artifact = report.get("artifact")
+def validate_emission_verification(verification, checked, verifier_sha256):
     identity = checked["identity"]
     coverage = checked.get("effectCoverage")
-    if (set(report) != {"schemaVersion", "verification", "artifact"}
-            or type(report["schemaVersion"]) is not int or report["schemaVersion"] != 1
-            or not isinstance(verification, dict)
+    if (not isinstance(verification, dict)
             or set(verification) != {"sourceId", "verificationId", *VERIFICATION_FIELDS}
-            or not isinstance(artifact, dict) or set(artifact) != {"source", "kind", "digest", "artifactId"}
-            or artifact["kind"] != "go-executable-source" or not isinstance(artifact["source"], str)
             or not matches(SOURCE_ID, verification["sourceId"])
             or not matches(ANALYSIS_ID, verification["analysisId"])
             or any(verification[key] != identity.get(key) for key in ("sourceId", "analysisId"))
@@ -106,12 +100,28 @@ def validate_emission(report, checked, verifier_sha256):
             or verification["effectCoverage"] not in ("complete", "incomplete")
             or not isinstance(coverage, dict) or verification["effectCoverage"] != coverage.get("status")):
         raise ReviewFailure("invalid_emission")
-
     try:
-        generated = artifact["source"].encode("utf-8")
         verification_id = manifest_identity(
             "splash-verification-v1:sha256:", *(verification[field] for field in VERIFICATION_FIELDS),
         )
+    except UnicodeError as err:
+        raise ReviewFailure("invalid_emission") from err
+    if verification["verificationId"] != verification_id:
+        raise ReviewFailure("invalid_emission")
+    return verification_id
+
+
+def validate_emission(report, checked, verifier_sha256):
+    verification = report.get("verification")
+    artifact = report.get("artifact")
+    if (set(report) != {"schemaVersion", "verification", "artifact"}
+            or type(report["schemaVersion"]) is not int or report["schemaVersion"] != 1
+            or not isinstance(artifact, dict) or set(artifact) != {"source", "kind", "digest", "artifactId"}
+            or artifact["kind"] != "go-executable-source" or not isinstance(artifact["source"], str)):
+        raise ReviewFailure("invalid_emission")
+    verification_id = validate_emission_verification(verification, checked, verifier_sha256)
+    try:
+        generated = artifact["source"].encode("utf-8")
     except UnicodeError as err:
         raise ReviewFailure("invalid_emission") from err
 
@@ -119,8 +129,7 @@ def validate_emission(report, checked, verifier_sha256):
     artifact_id = manifest_identity(
         "splash-artifact-v1:sha256:", verification_id, artifact["kind"], source_digest,
     )
-    if (artifact["digest"] != source_digest or artifact["artifactId"] != artifact_id
-            or verification["verificationId"] != verification_id):
+    if artifact["digest"] != source_digest or artifact["artifactId"] != artifact_id:
         raise ReviewFailure("invalid_emission")
     return generated, {key: artifact[key] for key in ("kind", "digest", "artifactId")}, verification
 
