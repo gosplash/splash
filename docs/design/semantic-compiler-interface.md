@@ -359,6 +359,35 @@ Declaration IDs use the source path relative to the entry directory, the declare
 
 An unresolved call may reference any declaration in the entry closure. When the comparison finds changes, the report includes the unresolved call’s owner and its known reverse dependents even if no resolved call crosses between them and a changed declaration. Other unmodeled source dependencies use the same widening. Incomplete type evidence and changes to source structure widen impact to the relevant module, transitive importers, and their known reverse dependents. Checked initializer, constraint, and generic evidence has gaps. Generated consumers, external callers and services, host implementation behavior, build and test inputs, compiler and toolchain changes, and runtime state require separate evidence. A complete source graph or passing source verification supplies no functional or promotion verdict.
 
+## Public test dependency attribution JSON v1
+
+From a trusted repository checkout, build Splash and collect the public harness attribution record.
+
+```sh
+go build -o /absolute/path/to/splash ./cmd/splash
+python3 -B benchmarks/compiler/public_test_attribution.py --splash /absolute/path/to/splash
+```
+
+The attribution command uses Python 3.9 or later and an already built compiler. It loads the checkout's public Invoice grader to generate and stage the real probe. The command reads a fixed set of public repository paths and stages the Splash programs as data in temporary directories. Use a trusted copy of the attribution code, the public grader, and the supplied executable. The command collects source and emission evidence without running any test commands or building a host executable. The supplied binary is copied and hashed before the compiler queries run.
+
+The JSON envelope contains `schemaVersion`, `evidence`, `inspectionCompiler`, `requiresFullSuite`, and `tests`. Each `testId` is a command-level unit. Case labels and scenarios are informational within that unit.
+
+| `testId` | Public command and checked roots |
+| --- | --- |
+| `invoice.splash-vm.reference` | Public Invoice grader's `splash-vm` reference lane with the checked-in nine-case oracle table. The generated probe links `invoice_probe.main`. |
+| `invoice.splash-go.reference` | The same grader, reference source, and case table with its `splash` native Go profile. The generated probe links `invoice_probe.main`. |
+| `warehouse.vm2.oracle` | The standalone Warehouse VM 2.0 oracle. It links `warehouse.main` and declares the intentionally invalid generated input as a separate subcheck. |
+| `warehouse.governed.oracle` | The standalone Go oracle build and invocation with an empty execution `PATH`. Roots are `governed_read.stock`, `governed_commit.main`, and `governed_shortage.main`. |
+
+The Invoice IDs cover the positive Splash reference commands. The public starter controls, native Go and Rust competitors, and the Governed Go test controls have their existing commands outside these IDs. The attribution command has no arbitrary candidate, case table, or suite root option.
+
+- `commands` records argument vectors relative to the repository root, with argument roles and environment overrides. Substitute an absolute path to the supplied compiler for `{splash}` and an absolute path for the oracle build output and invocation for `{governedOracle}`. The recorded runners retain their usual verification and behavioral verdicts.
+- `inputs` records repo-relative declared inputs with roles, status, and SHA-256 digests. `generatedInputs` carries the actual generated Invoice probe bytes as base64 and their digest. `stagedInputs` maps local source paths to declared repository files or generated inputs. The input list describes staging and harness declarations. The exact captured closure is identified by the compiler's `sourceId` and `analysisId`.
+- `sourceCaptures` records the source check verdict, available effect coverage, and diagnostic codes. A root is `matched` when the compiler verifies the capture, inspection returns the same source and analysis IDs, and the checked symbol and declaration locator match the configured root. Unavailable evidence has a reason. Roots use entry-relative path, module, and declaration name so comparisons can link to compiler declaration IDs. `invocationKind` describes how the harness uses the declaration. Source verification is separate from runtime admission, host binding, and behavioral evidence.
+- `generatedArtifacts` can include the executable Go source artifact emitted by Splash for the native Invoice lane. Its provenance must match the measured compiler and the verified capture, and the digest must match the emitted bytes. The native build receipt and executable remain unknown.
+- `declaredRuntimeState` identifies where the harness declares fixtures and state. The Governed oracle supplies synthetic principals, grants, approvals, a fixed clock, opening stock, adapter behavior, and expected results. The `inspectionCompiler` digest applies to the attribution queries. The Governed runner embeds compiler packages in a separately built host. Its actual executable, build closure, and linkage to the inspecting compiler remain unknown.
+- `dependencies` records unknown completeness and no observed execution dependencies. Actual and transitive reads, selected tools and caches, external behavior, and runtime state and outputs need separate evidence. The record contains no executed test result or authenticated build receipt. `requiresFullSuite` remains true.
+
 ## Snapshot and artifact provenance
 
 Check, inspect, and dependency reports expose `identity.sourceId` and `identity.analysisId` for one successful capture. The analysis computes them lazily from captured data.
