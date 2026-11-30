@@ -263,3 +263,19 @@ A second, independently frozen cohort exercised sixteen public synthetic cases w
 | Additional evaluation | 16 | 7 | 6 of 7 | 7 of 7 |
 
 These counts cover admitted candidate replays. Admission failures and unavailable captures remain visible in the case records. The cohorts each confirmed one unaffected edit, with matching staged input, source, analysis and bytecode identities and two independently passed literal replays. The evidence supports read-only applicability evaluation for this fixed single-entry pure VM probe. Generalization to native, stateful, or externally dependent tests needs separate evidence. Both workflows retain fresh replay and ordinary full CI.
+
+### Hosted prospective calibration
+
+On November 30, 2026, nine frozen public synthetic cases each had a preparation run and a separate shadow run for the same candidate. The prospective assessor read the earlier shadow observation and current preparation. The independent current shadow supplied the observed replay outcome. The manifest records the frozen expectations, candidate commits and trees, reviewer profiles, workflow timestamps, artifact IDs and SHA-256 digests, and reasons for each prospective result. [Calibration evidence manifest](hosted-closed-vm-calibration.json) · [Reviewer fixture](https://github.com/gosplash/splash-cv005-preparation-fixture)
+
+| Observation | Counts |
+| --- | --- |
+| Current preparation | 5 ready, 3 fallback, 1 unavailable |
+| Independent candidate replay | 4 passed, 2 failed, 3 `not_run` |
+| Prospective applicability | 1 applicable, 8 `fresh_replay_required` |
+
+The outside-only edit was the sole applicable case. Both observed failures, a literal mismatch and a checked runtime fault, had ready preparation and required fresh replay in the prospective report. The three reviewer-profile variants lacked a prior replay from their exact reviewer revision. Their reports retain that verification result alongside the current preparation status. A wrong candidate pin produced an unavailable preparation envelope, and an unprotected reviewer ref produced no artifact.
+
+Across the nine cases, the median GitHub Actions provisioning step was 19 seconds in each mode. These timings cover the protected checks, Git capture, provisioning, preparation or admitted replay, and local publication. Full replay, ordinary CI, and release verification remain required.
+
+The restored standard profile produced a separate positive pair. To repeat the read-only comparison, use the manifest's `positiveReproduction.policy` as the policy file and its `pins.prior` and `pins.currentPreparation` with the `--current-preparation` command above. Use `pins.currentShadow` to check the separate passing replay with the default assessor. The original fixture tips and retained GitHub artifacts are required for these exact pins. [Restored current preparation](https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399706481) · [Independent current replay](https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399801619)

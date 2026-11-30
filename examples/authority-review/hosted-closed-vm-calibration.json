@@ -1,0 +1,1470 @@
+{
+  "baseline": {
+    "commit": "9013fd56c6afa6403a12da50e9e3250cc353da6d",
+    "id": "baseline",
+    "sourceBlob": "552e5e5ea7c15b8dda56082981ecf9c7ddc92090",
+    "tree": "948ab318433c29d990af27b677f338ff61a687cc"
+  },
+  "candidateBindingsDigest": "sha256:3e9c52a72d74e585a347d96b9e36d3eaa48c02ee2487befab427b0eca5f1f36c",
+  "date": "2026-11-30",
+  "frozenMatrix": {
+    "baselineSource": "module verification_probe\nfn main() { println(6 * 7) }\n",
+    "cases": [
+      {
+        "id": "outside-only",
+        "literal": "42\n",
+        "outside": "second context file\n",
+        "preparation": "ready",
+        "replay": "passed",
+        "source": "module verification_probe\nfn main() { println(6 * 7) }\n"
+      },
+      {
+        "id": "same-literal-source-edit",
+        "literal": "42\n",
+        "preparation": "ready",
+        "replay": "passed",
+        "source": "module verification_probe\nfn main() { println(21 + 21) }\n"
+      },
+      {
+        "id": "literal-mismatch",
+        "literal": "41\n",
+        "preparation": "ready",
+        "replay": "failed",
+        "replayReason": "literal_oracle_mismatch",
+        "source": "module verification_probe\nfn main() { println(41) }\n"
+      },
+      {
+        "errorCode": "SPLASH_RUNTIME_DIVISION_BY_ZERO",
+        "id": "checked-fault",
+        "preparation": "ready",
+        "replay": "failed",
+        "source": "module verification_probe\nfn divide(n: Int) -> Int { return 42 / n }\nfn main() { println(divide(0)) }\n"
+      },
+      {
+        "id": "missing-source",
+        "preparation": "fallback",
+        "preparationReason": "candidate:source_unavailable",
+        "replay": "not_run",
+        "source": null
+      },
+      {
+        "id": "unused-import",
+        "preparation": "fallback",
+        "preparationReason": "candidate:source_imports_outside_closed_scope",
+        "replay": "not_run",
+        "source": "module verification_probe\nuse std/inventory as inventory\nfn main() { println(42) }\n"
+      },
+      {
+        "id": "narrowed-profile",
+        "preparation": "fallback",
+        "preparationReason": "candidate:limits_outside_closed_profile",
+        "profile": {
+          "instructions": 99
+        },
+        "replay": "passed",
+        "source": "module verification_probe\nfn main() { println(6 * 7) }\n"
+      },
+      {
+        "id": "mandatory",
+        "preparation": "ready",
+        "profile": {
+          "mandatory": true
+        },
+        "replay": "passed",
+        "requiresReplay": true,
+        "source": "module verification_probe\nfn main() { println(6 * 7) }\n"
+      },
+      {
+        "id": "unavailable-worker",
+        "launchAttempted": false,
+        "preparation": "unavailable",
+        "profile": {
+          "workerDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "replay": "not_run",
+        "source": "module verification_probe\nfn main() { println(6 * 7) }\n"
+      }
+    ],
+    "firstAttemptOnly": true,
+    "oracle": "42\n",
+    "ordinaryFullCIRequired": true,
+    "provisioningControls": [
+      {
+        "expected": "unavailable",
+        "id": "candidate-pin-mismatch"
+      },
+      {
+        "expected": "no_artifact",
+        "id": "unprotected-review-ref"
+      }
+    ],
+    "purpose": "Synthetic hosted preparation and independent replay pairing",
+    "sameCandidatePairedCapture": true,
+    "schemaVersion": 1,
+    "separateModeAndArtifactNames": true
+  },
+  "frozenMatrixDigest": "sha256:3b356675ba919d57db57df02f51a05e5fe633d113a6e6a17dabe6f7d29c15787",
+  "fullReplayRequired": true,
+  "hostedAuditSummaryDigest": "sha256:dce72f2713050935d9442c110a46af90f94236379cf36e99af4caa2711251c86",
+  "implementation": {
+    "assessorTree": "10414673ae5800c0cba3ba0ef14c824ca7f41ebd",
+    "hostedCaptureRevision": "c85a3f33fff5e67ffab163d619be9be89593a28b",
+    "hostedCaptureTree": "fe6764a0ab13d23ccf95e81204222e44415cd8ad",
+    "mergedAssessorRevision": "63a3e406f2de86e304c8863b078638c80cdc339e",
+    "prospectiveAssessorRevision": "835fad258f51fba4b9c921504056c2cd9ef7fb3a"
+  },
+  "mode": "public_synthetic_prospective_calibration",
+  "ordinaryFullCIRequired": true,
+  "positiveReproduction": {
+    "additionalRestorationPreparation": {
+      "artifact": {
+        "digest": "sha256:690b61321e82afa5789f04777c195b8bdb6f6534abc0f1d276b645b449845b55",
+        "id": 15369776934,
+        "members": {
+          "hosted-preparation.json": "sha256:9006a9d541c9ff37695ce412c91783703fcd6b8249dae1360a05847c2db13ebc",
+          "preparation-receipt.json": "sha256:1d2e98fa173699cd140d0ecaf669d795f93ce3797d956cfc0db6331a153b7e19",
+          "preparation.json": "sha256:97e669bcb6ca88782e4206fe52807c8b2720d8ad6595adbf0299946ec359ce40"
+        },
+        "name": "splash-closed-vm-preparation",
+        "publishedAt": "2026-11-30T10:23:09Z",
+        "sizeBytes": 3632
+      },
+      "candidateCommit": "84fe373309926456a5b41648fab906e4df50512b",
+      "run": {
+        "attempt": 1,
+        "branch": "main",
+        "completedAt": "2026-11-30T10:23:12Z",
+        "conclusion": "success",
+        "dispatchedAt": "2026-11-30T10:22:40Z",
+        "id": 46399414299,
+        "number": 20,
+        "reviewRevision": "3c9f0d47157ca1e9c846704227442c90abaa70c2",
+        "startedAt": "2026-11-30T10:22:40Z",
+        "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399414299"
+      },
+      "status": "ready"
+    },
+    "assessorControls": {
+      "stale": {
+        "reason": "review_revision_mismatch",
+        "reportDigest": "sha256:65f058f0ce24113b21aec0b69cde00511151593db609e27325bed517a7b3284e",
+        "status": "fresh_replay_required"
+      },
+      "wrong-kind": {
+        "reason": "current_run_metadata_mismatch",
+        "reportDigest": "sha256:77ce49eb564dd6fa0da126c326ff14c35f53447de189764fe8d17bf2391db1b3",
+        "status": "fresh_replay_required"
+      }
+    },
+    "current": {
+      "candidate": {
+        "commit": "f12cedf8880a74795b8e11778dddfc66a79ca63c",
+        "id": "restored-context-successor",
+        "sourceBlob": "552e5e5ea7c15b8dda56082981ecf9c7ddc92090",
+        "tree": "1faa439ed4631e4fe7dddb2714cad97db13914c4"
+      },
+      "currentPreparation": {
+        "artifact": {
+          "digest": "sha256:7622a345d828bbfdd08f56e16452f9d5fc4a0ca67bda8affd03d432d57c8a8bc",
+          "id": 15368678333,
+          "members": {
+            "hosted-preparation.json": "sha256:6e446ddd632f361759432825ee9294dc68bbd4b5a44e69a0e9459d3f1762bc22",
+            "preparation-receipt.json": "sha256:c4d9679eb61ad5d6fa6fc59b2e3c90c809c1de17611c00a9d56fa7e69157cb80",
+            "preparation.json": "sha256:97e669bcb6ca88782e4206fe52807c8b2720d8ad6595adbf0299946ec359ce40"
+          },
+          "name": "splash-closed-vm-preparation",
+          "publishedAt": "2026-11-30T10:24:59Z",
+          "sizeBytes": 3629
+        },
+        "candidateCommit": "f12cedf8880a74795b8e11778dddfc66a79ca63c",
+        "launchAttempted": true,
+        "provisioningStepSeconds": 19.0,
+        "run": {
+          "attempt": 1,
+          "branch": "main",
+          "completedAt": "2026-11-30T10:25:01Z",
+          "conclusion": "success",
+          "dispatchedAt": "2026-11-30T10:24:33Z",
+          "id": 46399706481,
+          "number": 24,
+          "reviewRevision": "3c9f0d47157ca1e9c846704227442c90abaa70c2",
+          "startedAt": "2026-11-30T10:24:33Z",
+          "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399706481"
+        },
+        "status": "ready"
+      },
+      "id": "restored-context-successor",
+      "independentCurrentShadow": {
+        "artifact": {
+          "digest": "sha256:6e8ddd5c871bc71ba7e266075138cd9cb1836d1132eb0b05a32669bd981c46a1",
+          "id": 15367909176,
+          "members": {
+            "preparation.json": "sha256:d237ec18cb4cfc691d64060e4e77eab2ce91b9762c4b6ff33aea43d3b247a9f4",
+            "proposal.json": "sha256:38f70d112dddf18c5d4739526c9d5dc736270c8d20852ab5220c317c977ede00",
+            "replay.json": "sha256:2b060f75135fbc643fdb3b0ab4a33f65cc0dbb5abd73aa16345c25365c7df478",
+            "shadow-receipt.json": "sha256:30e2dfebeea6a1fef0af16720032f87e975c4abb17796acc64c0d972a62eddc5"
+          },
+          "name": "splash-closed-vm-shadow",
+          "publishedAt": "2026-11-30T10:25:33Z",
+          "sizeBytes": 4219
+        },
+        "candidateCommit": "f12cedf8880a74795b8e11778dddfc66a79ca63c",
+        "confirmedUnaffected": true,
+        "decision": "unaffected",
+        "launchAttempted": true,
+        "outcomes": {
+          "base": {
+            "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+            "literalGrade": "matched",
+            "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+            "status": "passed"
+          },
+          "candidate": {
+            "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+            "literalGrade": "matched",
+            "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+            "status": "passed"
+          }
+        },
+        "provisioningStepSeconds": 17.0,
+        "run": {
+          "attempt": 1,
+          "branch": "main",
+          "completedAt": "2026-11-30T10:25:36Z",
+          "conclusion": "success",
+          "dispatchedAt": "2026-11-30T10:25:09Z",
+          "id": 46399801619,
+          "number": 25,
+          "reviewRevision": "3c9f0d47157ca1e9c846704227442c90abaa70c2",
+          "startedAt": "2026-11-30T10:25:09Z",
+          "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399801619"
+        }
+      },
+      "pairedShadowAssessment": {
+        "priorCandidateReplay": "passed",
+        "reason": "identical_closed_inputs_and_passing_literal",
+        "reportDigest": "sha256:ca5aacc4c8987a69f5cf74b1af351561eff3f4c19b76561740a3b20d183f7b28",
+        "status": "applicable"
+      },
+      "profileDigest": "sha256:7e069fe509b09383e3f8848678395f85602dd5960e35dcc2c10d962c4f80b09a",
+      "prospective": {
+        "priorCandidateReplay": "passed",
+        "reason": "identical_closed_inputs_and_prior_passing_literal",
+        "reportDigest": "sha256:d98c703f7135539bb8c9719d8e894bb1ace959fca991edd4f5079ce1375b988e",
+        "status": "applicable"
+      },
+      "reviewerRevision": "3c9f0d47157ca1e9c846704227442c90abaa70c2"
+    },
+    "pins": {
+      "currentPreparation": {
+        "artifactId": 15368678333,
+        "candidate": "f12cedf8880a74795b8e11778dddfc66a79ca63c",
+        "runId": 46399706481
+      },
+      "currentShadow": {
+        "artifactId": 15367909176,
+        "candidate": "f12cedf8880a74795b8e11778dddfc66a79ca63c",
+        "runId": 46399801619
+      },
+      "prior": {
+        "artifactId": 15368787988,
+        "candidate": "84fe373309926456a5b41648fab906e4df50512b",
+        "runId": 46399506829
+      }
+    },
+    "policy": {
+      "candidateRepository": "https://github.com/gosplash/splash-release-candidate-fixture",
+      "candidateRepositoryId": 1477282883,
+      "reviewBranch": "main",
+      "reviewRepository": "gosplash/splash-cv005-preparation-fixture",
+      "reviewRepositoryId": 1477678589,
+      "reviewRevision": "3c9f0d47157ca1e9c846704227442c90abaa70c2",
+      "schemaVersion": 1,
+      "workflowId": 435510246
+    },
+    "priorCandidate": {
+      "commit": "84fe373309926456a5b41648fab906e4df50512b",
+      "id": "unavailable-worker",
+      "sourceBlob": "552e5e5ea7c15b8dda56082981ecf9c7ddc92090",
+      "tree": "597eca6792f65427afc756e5f29869627a67bb0a"
+    },
+    "priorShadow": {
+      "artifact": {
+        "digest": "sha256:933bec6fec76b26a5c1234fe70979c7d898fe2914064bf01d3b7fdadc98e3c31",
+        "id": 15368787988,
+        "members": {
+          "preparation.json": "sha256:36c920a0903af4158d0b692307b970d7f0798648f1ac09ed2fd4ade6e6dba00f",
+          "proposal.json": "sha256:38f70d112dddf18c5d4739526c9d5dc736270c8d20852ab5220c317c977ede00",
+          "replay.json": "sha256:2b060f75135fbc643fdb3b0ab4a33f65cc0dbb5abd73aa16345c25365c7df478",
+          "shadow-receipt.json": "sha256:12b3f19b4c88f05c6d0333d39678cc6544e35616a5d9f34bbb175c92fffa84a7"
+        },
+        "name": "splash-closed-vm-shadow",
+        "publishedAt": "2026-11-30T10:23:44Z",
+        "sizeBytes": 4224
+      },
+      "candidateCommit": "84fe373309926456a5b41648fab906e4df50512b",
+      "outcomes": {
+        "base": {
+          "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+          "literalGrade": "matched",
+          "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+          "status": "passed"
+        },
+        "candidate": {
+          "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+          "literalGrade": "matched",
+          "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+          "status": "passed"
+        }
+      },
+      "run": {
+        "attempt": 1,
+        "branch": "main",
+        "completedAt": "2026-11-30T10:23:46Z",
+        "conclusion": "success",
+        "dispatchedAt": "2026-11-30T10:23:16Z",
+        "id": 46399506829,
+        "number": 21,
+        "reviewRevision": "3c9f0d47157ca1e9c846704227442c90abaa70c2",
+        "startedAt": "2026-11-30T10:23:16Z",
+        "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399506829"
+      }
+    }
+  },
+  "releaseVerificationRequired": true,
+  "repositories": {
+    "candidate": {
+      "id": 1477282883,
+      "name": "gosplash/splash-release-candidate-fixture",
+      "ref": "refs/heads/cv005-preparation",
+      "sourcePath": "probe/main.splash"
+    },
+    "reviewer": {
+      "id": 1477678589,
+      "name": "gosplash/splash-cv005-preparation-fixture",
+      "protectedBranch": "main",
+      "workflowId": 435510246,
+      "workflowPath": ".github/workflows/closed-vm-shadow.yml"
+    }
+  },
+  "results": {
+    "cases": [
+      {
+        "candidate": {
+          "commit": "3611caed42ac73573adf819a1c1a8b5d933db835",
+          "id": "outside-only",
+          "sourceBlob": "552e5e5ea7c15b8dda56082981ecf9c7ddc92090",
+          "tree": "03bbf70acbef675c5afae0da6331bd95348d0e97"
+        },
+        "currentPreparation": {
+          "artifact": {
+            "digest": "sha256:2f9f501130740adbd18416ce918414263194b9b1831bac37fdbbe64a1c65d16f",
+            "id": 15369335514,
+            "members": {
+              "hosted-preparation.json": "sha256:054188d8ac0b58c960b709df339e8d2372f11a4a9fb9135899a5ea2b1be49378",
+              "preparation-receipt.json": "sha256:92758127ca6f346ddad9221e3a7e93a12956ee41fb47b0ec2d22a171ef810cf1",
+              "preparation.json": "sha256:97e669bcb6ca88782e4206fe52807c8b2720d8ad6595adbf0299946ec359ce40"
+            },
+            "name": "splash-closed-vm-preparation",
+            "publishedAt": "2026-11-30T10:11:17Z",
+            "sizeBytes": 3630
+          },
+          "candidateCommit": "3611caed42ac73573adf819a1c1a8b5d933db835",
+          "launchAttempted": true,
+          "provisioningStepSeconds": 19.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:11:20Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:10:53Z",
+            "id": 46397550245,
+            "number": 2,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:10:53Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46397550245"
+          },
+          "status": "ready"
+        },
+        "id": "outside-only",
+        "independentCurrentShadow": {
+          "artifact": {
+            "digest": "sha256:c5ae72bfe63788f2f12ae6d12faec5d5f68a55573a301aa738b0a8c7869e31e4",
+            "id": 15368715898,
+            "members": {
+              "preparation.json": "sha256:3e1c79ed0d663579b30131b123bc6fde4a8f1fc90cbb54f7e4b42eb3b68aa436",
+              "proposal.json": "sha256:38f70d112dddf18c5d4739526c9d5dc736270c8d20852ab5220c317c977ede00",
+              "replay.json": "sha256:2b060f75135fbc643fdb3b0ab4a33f65cc0dbb5abd73aa16345c25365c7df478",
+              "shadow-receipt.json": "sha256:0a2fc3ff3d7ecfe42e46ab38ea84b3318479287f2fcee84a4ce9ce2440fb6d0a"
+            },
+            "name": "splash-closed-vm-shadow",
+            "publishedAt": "2026-11-30T10:11:55Z",
+            "sizeBytes": 4222
+          },
+          "candidateCommit": "3611caed42ac73573adf819a1c1a8b5d933db835",
+          "confirmedUnaffected": true,
+          "decision": "unaffected",
+          "launchAttempted": true,
+          "outcomes": {
+            "base": {
+              "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            },
+            "candidate": {
+              "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            }
+          },
+          "provisioningStepSeconds": 20.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:11:57Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:11:28Z",
+            "id": 46397643644,
+            "number": 3,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:11:28Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46397643644"
+          }
+        },
+        "profileDigest": "sha256:7e069fe509b09383e3f8848678395f85602dd5960e35dcc2c10d962c4f80b09a",
+        "prospective": {
+          "priorCandidateReplay": "passed",
+          "reason": "identical_closed_inputs_and_prior_passing_literal",
+          "reportDigest": "sha256:2dda2f5446f4f9313c2901aacca08cb76b5397e0408d4779d33db91e16364888",
+          "status": "applicable"
+        },
+        "reviewerRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4"
+      },
+      {
+        "candidate": {
+          "commit": "a0533b07addc26375d75d7e60e350a4cd8df7744",
+          "id": "same-literal-source-edit",
+          "sourceBlob": "65895a4d5b991f586d8b49e321f6bf106013761d",
+          "tree": "c5e64105bd54228b430f7bc615e5af9e0d68ffb0"
+        },
+        "currentPreparation": {
+          "artifact": {
+            "digest": "sha256:780dd0b73428d08bae9a0fd8dca2b81b9f62879a1c50726865e9438e4e79b353",
+            "id": 15369205859,
+            "members": {
+              "hosted-preparation.json": "sha256:42b8267afafeb10408907e592006420fa21ebf0dc46882d4c43586d6b22b0166",
+              "preparation-receipt.json": "sha256:8eceda1444dd98f2e31cd56d7f4adfb688ed2d9db4c2e1b1ac222205c2a8b51e",
+              "preparation.json": "sha256:ad0cbe96c502aabfd8710325aa32ed516d4728d2aa219dcc4f11244793fac599"
+            },
+            "name": "splash-closed-vm-preparation",
+            "publishedAt": "2026-11-30T10:12:34Z",
+            "sizeBytes": 3898
+          },
+          "candidateCommit": "a0533b07addc26375d75d7e60e350a4cd8df7744",
+          "launchAttempted": true,
+          "provisioningStepSeconds": 17.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:12:37Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:12:11Z",
+            "id": 46397757186,
+            "number": 4,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:12:11Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46397757186"
+          },
+          "status": "ready"
+        },
+        "id": "same-literal-source-edit",
+        "independentCurrentShadow": {
+          "artifact": {
+            "digest": "sha256:bcca6563d8dfc424dc68adce4ffe8212952cac3e7a609424df6517d03b32a5b7",
+            "id": 15368776136,
+            "members": {
+              "preparation.json": "sha256:bb4f7ec9c5aa38d78417a253f9b870ccc9bfc6842f4f98a0b3496d4115d16eaf",
+              "proposal.json": "sha256:602719be2a7770a88d29a5a9d57e44765ac97654aff035ef2746f9ff5c0d9e04",
+              "replay.json": "sha256:3227e8cda9a98a8610753ce4cdedde66efe6a4d3937d1935ffd582ce5fe192e0",
+              "shadow-receipt.json": "sha256:6d29e479c70748ce23d8b06bcc648a5e007e1f8705772fb853bd454dae9596db"
+            },
+            "name": "splash-closed-vm-shadow",
+            "publishedAt": "2026-11-30T10:13:12Z",
+            "sizeBytes": 4568
+          },
+          "candidateCommit": "a0533b07addc26375d75d7e60e350a4cd8df7744",
+          "confirmedUnaffected": false,
+          "decision": "required",
+          "launchAttempted": true,
+          "outcomes": {
+            "base": {
+              "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            },
+            "candidate": {
+              "bytecodeDigest": "sha256:36433a3f1b1913349719b0a0ca3b5dd2b71e1006a72164877631ba704a288a05",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            }
+          },
+          "provisioningStepSeconds": 19.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:13:15Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:12:46Z",
+            "id": 46397852804,
+            "number": 5,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:12:46Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46397852804"
+          }
+        },
+        "profileDigest": "sha256:7e069fe509b09383e3f8848678395f85602dd5960e35dcc2c10d962c4f80b09a",
+        "prospective": {
+          "priorCandidateReplay": "passed",
+          "reason": "candidate_closed_inputs_changed",
+          "reportDigest": "sha256:522de625522953d80139dc9d9a34222ee717f1f07ff1ed840977db5e9d1d5040",
+          "status": "fresh_replay_required"
+        },
+        "reviewerRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4"
+      },
+      {
+        "candidate": {
+          "commit": "879e6644c6c68c8dc73a7409ca9df385f3eb5376",
+          "id": "literal-mismatch",
+          "sourceBlob": "18c6d6649a3630e1227430dcbd88ed474596b07d",
+          "tree": "4d35247a4427456750b9766c45514a7d013b0ee6"
+        },
+        "currentPreparation": {
+          "artifact": {
+            "digest": "sha256:66a5d95d025b80d9f1cee12e786e3b07e22ae7d8f8a403600f5484e4bb1599d8",
+            "id": 15369151052,
+            "members": {
+              "hosted-preparation.json": "sha256:9f5464b2aaed831350b0f413451e0ab7f4a9d2fe52ae07a1a35f3d8262c4a259",
+              "preparation-receipt.json": "sha256:4045c12bab379c3b940dae09f8a3f4998fcf6fabc2dc154939a8241c3b25443f",
+              "preparation.json": "sha256:1dbd501ea53c60588425365d3ac45fe9a78c97fee96a2ee7fa39263a1db020d5"
+            },
+            "name": "splash-closed-vm-preparation",
+            "publishedAt": "2026-11-30T10:13:57Z",
+            "sizeBytes": 3901
+          },
+          "candidateCommit": "879e6644c6c68c8dc73a7409ca9df385f3eb5376",
+          "launchAttempted": true,
+          "provisioningStepSeconds": 21.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:14:01Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:13:29Z",
+            "id": 46397963159,
+            "number": 6,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:13:29Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46397963159"
+          },
+          "status": "ready"
+        },
+        "id": "literal-mismatch",
+        "independentCurrentShadow": {
+          "artifact": {
+            "digest": "sha256:9d6b9df1c9cbe229fba2972c698e06a83ef36126488448a2d898d48fea8afd05",
+            "id": 15369710531,
+            "members": {
+              "preparation.json": "sha256:f677c1414a4b39cec6fcb7da1c2195edf91c48953eed641681d93c037b53cd32",
+              "proposal.json": "sha256:b5f32362a9cd68ca3872eb61879a1b135997e02d7bb3df18471bdecd5543b5b2",
+              "replay.json": "sha256:c126c487edbed4fee3b425a583383c5c28def3ee6392247f7b66c06f3ff1f292",
+              "shadow-receipt.json": "sha256:37f7c4e54f1c2060d559d80846cc05f34041d59ccd248743afbe1c6c7ab1137a"
+            },
+            "name": "splash-closed-vm-shadow",
+            "publishedAt": "2026-11-30T10:14:30Z",
+            "sizeBytes": 4705
+          },
+          "candidateCommit": "879e6644c6c68c8dc73a7409ca9df385f3eb5376",
+          "confirmedUnaffected": false,
+          "decision": "required",
+          "launchAttempted": true,
+          "outcomes": {
+            "base": {
+              "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            },
+            "candidate": {
+              "bytecodeDigest": "sha256:a955a2a729513f298dbbf52daeaedcdaf3096534cc30bd9a045d8e5f6748850a",
+              "literalGrade": "mismatch",
+              "outputDigest": "sha256:040316eca5e77dbb2212c1efe8b81cb23bc67ce0ac8cb5c9d902d98bd45ddfa1",
+              "reason": "literal_oracle_mismatch",
+              "status": "failed"
+            }
+          },
+          "provisioningStepSeconds": 19.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:14:32Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:14:04Z",
+            "id": 46398059463,
+            "number": 7,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:14:04Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46398059463"
+          }
+        },
+        "profileDigest": "sha256:7e069fe509b09383e3f8848678395f85602dd5960e35dcc2c10d962c4f80b09a",
+        "prospective": {
+          "priorCandidateReplay": "passed",
+          "reason": "candidate_closed_inputs_changed",
+          "reportDigest": "sha256:41ce9ff099f3de8312d7ea6cba9d22c7fbd6295bf7b64850cd5ee79260616a8c",
+          "status": "fresh_replay_required"
+        },
+        "reviewerRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4"
+      },
+      {
+        "candidate": {
+          "commit": "92e0d67ebedf8f38277e596a9e2350eb8f3cf926",
+          "id": "checked-fault",
+          "sourceBlob": "28afaead9305c44102a658f2d8051375e92152b1",
+          "tree": "ed2755f5585c530db596b1836307ab93d4a0b5e5"
+        },
+        "currentPreparation": {
+          "artifact": {
+            "digest": "sha256:27e544fe22a20dd5383bbd16dd459a4eaf2e1f4b5e427dc69ed7bd79ad3dc0b2",
+            "id": 15367687839,
+            "members": {
+              "hosted-preparation.json": "sha256:bc5b7987d6ca08214dcf46dfcdfabc8f3cb2ea3d9935d4bb2ceef95a65c08ce6",
+              "preparation-receipt.json": "sha256:065e1e4ec91df6d426ca94ede9c77aaafcd8ae3590c71ba873a4c209493fe404",
+              "preparation.json": "sha256:198987092a480c64e37f1772980c9628c02f123d3135a41c447ac5960896d733"
+            },
+            "name": "splash-closed-vm-preparation",
+            "publishedAt": "2026-11-30T10:15:12Z",
+            "sizeBytes": 3903
+          },
+          "candidateCommit": "92e0d67ebedf8f38277e596a9e2350eb8f3cf926",
+          "launchAttempted": true,
+          "provisioningStepSeconds": 19.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:15:14Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:14:48Z",
+            "id": 46398173682,
+            "number": 8,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:14:48Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46398173682"
+          },
+          "status": "ready"
+        },
+        "id": "checked-fault",
+        "independentCurrentShadow": {
+          "artifact": {
+            "digest": "sha256:cb67bed6de4ba7707cd7c42753847af2ca19e5e447552ea5486713f9aa4ea222",
+            "id": 15368182472,
+            "members": {
+              "preparation.json": "sha256:5362493e5f8f2f9fade40323a41b3de430fcc3d640ab59cb185e9e155a7fd8c1",
+              "proposal.json": "sha256:72a9a239432c351ecded047b69a6040e05efeb71d0f8b7e0e30b6f5328287597",
+              "replay.json": "sha256:1454d5c29c97b8d044b2651e25f9126b104621111d11b882b5fb9e03c4f334cb",
+              "shadow-receipt.json": "sha256:6c12174ec5f5ddbd98ed2df238e62c6e2c9b55b79dd2b9bbc691d80764700c3f"
+            },
+            "name": "splash-closed-vm-shadow",
+            "publishedAt": "2026-11-30T10:15:54Z",
+            "sizeBytes": 4779
+          },
+          "candidateCommit": "92e0d67ebedf8f38277e596a9e2350eb8f3cf926",
+          "confirmedUnaffected": false,
+          "decision": "required",
+          "launchAttempted": true,
+          "outcomes": {
+            "base": {
+              "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            },
+            "candidate": {
+              "bytecodeDigest": "sha256:c968801406fa497a5a3abd4c74509cf21051fad968dcb787b64983a81103bef4",
+              "errorCode": "SPLASH_RUNTIME_DIVISION_BY_ZERO",
+              "literalGrade": "mismatch",
+              "outputDigest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "reason": "execution_failed",
+              "status": "failed"
+            }
+          },
+          "provisioningStepSeconds": 22.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:15:57Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:15:24Z",
+            "id": 46398270383,
+            "number": 9,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:15:24Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46398270383"
+          }
+        },
+        "profileDigest": "sha256:7e069fe509b09383e3f8848678395f85602dd5960e35dcc2c10d962c4f80b09a",
+        "prospective": {
+          "priorCandidateReplay": "passed",
+          "reason": "candidate_closed_inputs_changed",
+          "reportDigest": "sha256:f902c8df438d68b25a26ac7d94e89d88fdd4743ae4346c2fcbc848e70c5e43c0",
+          "status": "fresh_replay_required"
+        },
+        "reviewerRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4"
+      },
+      {
+        "candidate": {
+          "commit": "d24c6c8634fa7c02ccf7debaed5732128f79c045",
+          "id": "missing-source",
+          "sourceBlob": null,
+          "tree": "134a867146f6d305fe3c75db8e7a309ff51ed830"
+        },
+        "currentPreparation": {
+          "artifact": {
+            "digest": "sha256:8443e405e24bdcad8a5dbb7959afa0a5e2d545a3db1193893b0109f7a27b25f3",
+            "id": 15368117701,
+            "members": {
+              "hosted-preparation.json": "sha256:154ea371f5977bef39f75e632a08b6fe90048789f1afd9ef6a9a7186c782dfd0",
+              "preparation-receipt.json": "sha256:87f821ffdfe9b903ebb7e41ca5fcbc9b818fe2ba30b749eec50631f04346793f",
+              "preparation.json": "sha256:f2944717b65e9ec37c7dedaf6747c66a869c24abb23fdc6b0b4bee8e3688f14f"
+            },
+            "name": "splash-closed-vm-preparation",
+            "publishedAt": "2026-11-30T10:16:41Z",
+            "sizeBytes": 3783
+          },
+          "candidateCommit": "d24c6c8634fa7c02ccf7debaed5732128f79c045",
+          "launchAttempted": true,
+          "provisioningStepSeconds": 20.0,
+          "reasons": [
+            "candidate:source_unavailable"
+          ],
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:16:44Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:16:13Z",
+            "id": 46398404682,
+            "number": 10,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:16:13Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46398404682"
+          },
+          "status": "fallback"
+        },
+        "id": "missing-source",
+        "independentCurrentShadow": {
+          "artifact": {
+            "digest": "sha256:a3ff4e9eb0617ff56f5a5367411a07df4584614b0928a3eea8d72cd6f30b2947",
+            "id": 15369441541,
+            "members": {
+              "preparation.json": "sha256:ffc7ee9deb5070fdae740ca42f7fc39de55e7f2eb13f8cad7337c5364d962e91",
+              "proposal.json": "sha256:cf74a72e5246eddb9d43654e455376f09374b0da61d2a6f89866ac82a719209a",
+              "replay.json": "sha256:083338f2a3f77e23503c36aabc1b0f05c343dd884c764a30ec310bd733178098",
+              "shadow-receipt.json": "sha256:6772a6e848c2f988480c89c143c46a6e39070857df052a45e8530b0a3db7c8b5"
+            },
+            "name": "splash-closed-vm-shadow",
+            "publishedAt": "2026-11-30T10:17:19Z",
+            "sizeBytes": 4370
+          },
+          "candidateCommit": "d24c6c8634fa7c02ccf7debaed5732128f79c045",
+          "confirmedUnaffected": false,
+          "decision": "fallback",
+          "launchAttempted": true,
+          "outcomes": {
+            "base": {
+              "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            },
+            "candidate": {
+              "literalGrade": "unavailable",
+              "reason": "source_unavailable",
+              "status": "not_run"
+            }
+          },
+          "provisioningStepSeconds": 17.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:17:22Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:16:48Z",
+            "id": 46398497200,
+            "number": 11,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:16:48Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46398497200"
+          }
+        },
+        "profileDigest": "sha256:7e069fe509b09383e3f8848678395f85602dd5960e35dcc2c10d962c4f80b09a",
+        "prospective": {
+          "priorCandidateReplay": "passed",
+          "reason": "current_preparation_fallback",
+          "reportDigest": "sha256:4a7062407d7ce14fe9ad52f7b7d7c8ff6e9b02ac2db36e137cb5a0fe0a468c7f",
+          "status": "fresh_replay_required"
+        },
+        "reviewerRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4"
+      },
+      {
+        "candidate": {
+          "commit": "c971c54e7c30c807b5cb98e05484ca74912a414e",
+          "id": "unused-import",
+          "sourceBlob": "cb5df6d9d5b275313e208589b2c4a75a69d64908",
+          "tree": "eef05db52936856bbef0727969551352c91a6a7c"
+        },
+        "currentPreparation": {
+          "artifact": {
+            "digest": "sha256:370460a0f6e9b53d33b67ec4707632a5aeb0be188244f7938ea4a890cc693345",
+            "id": 15368662101,
+            "members": {
+              "hosted-preparation.json": "sha256:62bbf9d6cd26abea9bc776cd3e35a3a8e80cc5a30265b06b6da43e493b77514a",
+              "preparation-receipt.json": "sha256:af7ed923611477d6471caa53d4edd1e016c031824e96780a355d5b0d0a1d63ee",
+              "preparation.json": "sha256:e8b094608b1f6bddb236286c859d52de4dbd649bdd6856d770e13af7a0ed4a3c"
+            },
+            "name": "splash-closed-vm-preparation",
+            "publishedAt": "2026-11-30T10:18:05Z",
+            "sizeBytes": 3998
+          },
+          "candidateCommit": "c971c54e7c30c807b5cb98e05484ca74912a414e",
+          "launchAttempted": true,
+          "provisioningStepSeconds": 20.0,
+          "reasons": [
+            "candidate:source_imports_outside_closed_scope"
+          ],
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:18:07Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:17:38Z",
+            "id": 46398623270,
+            "number": 12,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:17:38Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46398623270"
+          },
+          "status": "fallback"
+        },
+        "id": "unused-import",
+        "independentCurrentShadow": {
+          "artifact": {
+            "digest": "sha256:af405e2a6e1c1a3238397a26320770688255dfe12ae9de5c1eaf029b102c3f39",
+            "id": 15369536896,
+            "members": {
+              "preparation.json": "sha256:0abba69eed462b0884c9384068b4a04309dad73ee01872e51ae8dc154295588e",
+              "proposal.json": "sha256:4d84517458d4169f792f756398c3fb1f3d3a8c000161589f4a3dd697d1abdf92",
+              "replay.json": "sha256:0e7c95b0b9beb06a8e6cc06af2422aedd44f8a8248faffd2f9219e0a4b0b754f",
+              "shadow-receipt.json": "sha256:201f79abfafe6118e98729ea26497c33190ad2095d8b7d177e3fe42c0c47a9d9"
+            },
+            "name": "splash-closed-vm-shadow",
+            "publishedAt": "2026-11-30T10:18:39Z",
+            "sizeBytes": 4589
+          },
+          "candidateCommit": "c971c54e7c30c807b5cb98e05484ca74912a414e",
+          "confirmedUnaffected": false,
+          "decision": "fallback",
+          "launchAttempted": true,
+          "outcomes": {
+            "base": {
+              "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            },
+            "candidate": {
+              "literalGrade": "unavailable",
+              "reason": "source_imports_outside_closed_scope",
+              "status": "not_run"
+            }
+          },
+          "provisioningStepSeconds": 19.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:18:42Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:18:13Z",
+            "id": 46398719281,
+            "number": 13,
+            "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+            "startedAt": "2026-11-30T10:18:13Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46398719281"
+          }
+        },
+        "profileDigest": "sha256:7e069fe509b09383e3f8848678395f85602dd5960e35dcc2c10d962c4f80b09a",
+        "prospective": {
+          "priorCandidateReplay": "passed",
+          "reason": "current_preparation_fallback",
+          "reportDigest": "sha256:95a7c3097b1f327f2a0bb2bac2e65018dc8ba885d933101c90f701a8bd9232bf",
+          "status": "fresh_replay_required"
+        },
+        "reviewerRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4"
+      },
+      {
+        "candidate": {
+          "commit": "753d711a5a531da988f5228d13ce9ae6827e0ee1",
+          "id": "narrowed-profile",
+          "sourceBlob": "552e5e5ea7c15b8dda56082981ecf9c7ddc92090",
+          "tree": "b9aa339d8a533e0441d7b7c77a7c66b0d932d8d6"
+        },
+        "currentPreparation": {
+          "artifact": {
+            "digest": "sha256:2b16f3f1c6c7f29b0bbbb76ffbecdc887b2942016f1f8e42b970a9000fca2be7",
+            "id": 15369097220,
+            "members": {
+              "hosted-preparation.json": "sha256:f7f99caf139949ac98b43710bff540f7d0b89e416d298b93d32745f021dd1a4f",
+              "preparation-receipt.json": "sha256:3b7d61315783b5b0724d8189757fb3b9eda8869f875bc6f6d8434437f877c97f",
+              "preparation.json": "sha256:4db826b45a74bf09597b7086d2a88a61b5b87e1e4856934d01e0f0c511afc0fe"
+            },
+            "name": "splash-closed-vm-preparation",
+            "publishedAt": "2026-11-30T10:19:24Z",
+            "sizeBytes": 3735
+          },
+          "candidateCommit": "753d711a5a531da988f5228d13ce9ae6827e0ee1",
+          "launchAttempted": true,
+          "provisioningStepSeconds": 19.0,
+          "reasons": [
+            "base:limits_outside_closed_profile",
+            "candidate:limits_outside_closed_profile"
+          ],
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:19:26Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:18:59Z",
+            "id": 46398835358,
+            "number": 14,
+            "reviewRevision": "5f56f0c9a022fcb50d93fdc1741bee5f8aa41ad6",
+            "startedAt": "2026-11-30T10:18:59Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46398835358"
+          },
+          "status": "fallback"
+        },
+        "id": "narrowed-profile",
+        "independentCurrentShadow": {
+          "artifact": {
+            "digest": "sha256:0bf682b85719ee7125d13569d89de7f2dedec45198bbdce4e9df7c9f586bb5d1",
+            "id": 15368842431,
+            "members": {
+              "preparation.json": "sha256:18d819dcb0e6c1e09bf24c12acbca64ed271f977931251d49fbdbe8cb30d069d",
+              "proposal.json": "sha256:aaddd38b05d689ecb91216a4793cae6d3f340f339f244b520a308fa12f821358",
+              "replay.json": "sha256:ff148015112b653fafd8865bed94c0002317fe6c6b24d75248c066ac16e4ea40",
+              "shadow-receipt.json": "sha256:efa931abbc699785910ce9577bf2278dd3b6a5b5ec69eb458e7b3708d09988b7"
+            },
+            "name": "splash-closed-vm-shadow",
+            "publishedAt": "2026-11-30T10:20:03Z",
+            "sizeBytes": 4252
+          },
+          "candidateCommit": "753d711a5a531da988f5228d13ce9ae6827e0ee1",
+          "confirmedUnaffected": false,
+          "decision": "fallback",
+          "launchAttempted": true,
+          "outcomes": {
+            "base": {
+              "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            },
+            "candidate": {
+              "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            }
+          },
+          "provisioningStepSeconds": 18.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:20:05Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:19:35Z",
+            "id": 46398925170,
+            "number": 15,
+            "reviewRevision": "5f56f0c9a022fcb50d93fdc1741bee5f8aa41ad6",
+            "startedAt": "2026-11-30T10:19:35Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46398925170"
+          }
+        },
+        "profileDigest": "sha256:5ee0ddaf9c88de4a6737fddc0fefecec9ce9c8f2606ffcb16ddde5368ac9dbc2",
+        "prospective": {
+          "priorCandidateReplay": "unavailable",
+          "priorVerificationReason": "run_metadata_mismatch",
+          "reason": "unsupported_execution_limits",
+          "reportDigest": "sha256:4005ce6b84509a5954290f756f9aad998ebf6405e77db8c186f94c95560a4ea4",
+          "status": "fresh_replay_required"
+        },
+        "reviewerRevision": "5f56f0c9a022fcb50d93fdc1741bee5f8aa41ad6"
+      },
+      {
+        "candidate": {
+          "commit": "e9ca232b3a333a9f3415571c935eeb23f0d294a0",
+          "id": "mandatory",
+          "sourceBlob": "552e5e5ea7c15b8dda56082981ecf9c7ddc92090",
+          "tree": "18c2b032f1cd5d73831f8e50b6ee6f94e93d00a3"
+        },
+        "currentPreparation": {
+          "artifact": {
+            "digest": "sha256:fa5ca86ec16dd57ed1b655301bd0f9bdeeaaa83c84d9cd0850713b715ec70825",
+            "id": 15369182126,
+            "members": {
+              "hosted-preparation.json": "sha256:861c96883eb8da72819b1d98aff9a0d6a782611b7078904b35b3f0851a612dbd",
+              "preparation-receipt.json": "sha256:f42da7190df0531f93d53ecb92a514c4632d1d3b897dca9d96bbfac728d7345a",
+              "preparation.json": "sha256:7bc93323db2d826400828ad31c1996b6b35988684ec5e09a891cae92ff64869c"
+            },
+            "name": "splash-closed-vm-preparation",
+            "publishedAt": "2026-11-30T10:20:48Z",
+            "sizeBytes": 3627
+          },
+          "candidateCommit": "e9ca232b3a333a9f3415571c935eeb23f0d294a0",
+          "launchAttempted": true,
+          "provisioningStepSeconds": 21.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:20:51Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:20:21Z",
+            "id": 46399049173,
+            "number": 16,
+            "reviewRevision": "4cd37beda82122a3d29674eed3f184a3f809aa58",
+            "startedAt": "2026-11-30T10:20:21Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399049173"
+          },
+          "status": "ready"
+        },
+        "id": "mandatory",
+        "independentCurrentShadow": {
+          "artifact": {
+            "digest": "sha256:0d9a6df9a504279f9363bb6a8e1c61a72e84e562e2c87ab64b513fffb1ae0d18",
+            "id": 15367868641,
+            "members": {
+              "preparation.json": "sha256:4877d873ce554689e33484f0590320a0c9ba95cf753ad60f093dbfabd3584203",
+              "proposal.json": "sha256:27a19c4752d4ecfc63743cc71a9f8c6ab00603245167bfa4918a940a48c83349",
+              "replay.json": "sha256:21fbab44ebfd3fec131ffd5dbeae8d983456d766541dc02ca1cfa8843db3f6f4",
+              "shadow-receipt.json": "sha256:fa49ed195700a6ddebaae77d98fe813e0208440a6b2f103e6ee3406507ff50eb"
+            },
+            "name": "splash-closed-vm-shadow",
+            "publishedAt": "2026-11-30T10:21:22Z",
+            "sizeBytes": 4215
+          },
+          "candidateCommit": "e9ca232b3a333a9f3415571c935eeb23f0d294a0",
+          "confirmedUnaffected": false,
+          "decision": "required",
+          "launchAttempted": true,
+          "outcomes": {
+            "base": {
+              "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            },
+            "candidate": {
+              "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+              "literalGrade": "matched",
+              "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+              "status": "passed"
+            }
+          },
+          "provisioningStepSeconds": 20.0,
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:21:24Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:20:56Z",
+            "id": 46399143643,
+            "number": 17,
+            "reviewRevision": "4cd37beda82122a3d29674eed3f184a3f809aa58",
+            "startedAt": "2026-11-30T10:20:56Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399143643"
+          }
+        },
+        "profileDigest": "sha256:0e1018b084646ee21d1ba1ea7b2cc15ebf022a6e9778c9f84f6150b87d7c0c30",
+        "prospective": {
+          "priorCandidateReplay": "unavailable",
+          "priorVerificationReason": "run_metadata_mismatch",
+          "reason": "mandatory_obligation",
+          "reportDigest": "sha256:693553dd6977b46559ffbd53168eca8aae32c3682e84fdcd4e8361e5376b4e64",
+          "status": "fresh_replay_required"
+        },
+        "reviewerRevision": "4cd37beda82122a3d29674eed3f184a3f809aa58"
+      },
+      {
+        "candidate": {
+          "commit": "84fe373309926456a5b41648fab906e4df50512b",
+          "id": "unavailable-worker",
+          "sourceBlob": "552e5e5ea7c15b8dda56082981ecf9c7ddc92090",
+          "tree": "597eca6792f65427afc756e5f29869627a67bb0a"
+        },
+        "currentPreparation": {
+          "artifact": {
+            "digest": "sha256:74af21120ef30d0c4c793f651b867ad648e669827b790a15ce0a956d22273018",
+            "id": 15369357357,
+            "members": {
+              "hosted-preparation.json": "sha256:23f00661742fb70565e8ff1543df3c4864945e79ff53a3c8769f7817d2b41a0f",
+              "preparation-receipt.json": "sha256:e96d1fe7f702f6223431966fc46c1d238e213ee042161cdc65fb1623a0480f6e"
+            },
+            "name": "splash-closed-vm-preparation",
+            "publishedAt": "2026-11-30T10:22:01Z",
+            "sizeBytes": 2416
+          },
+          "candidateCommit": "84fe373309926456a5b41648fab906e4df50512b",
+          "launchAttempted": false,
+          "provisioningStepSeconds": 11.0,
+          "reason": "worker_digest_mismatch",
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:22:03Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:21:41Z",
+            "id": 46399260987,
+            "number": 18,
+            "reviewRevision": "c28bdbc784cfb09d8242e8c4d4a152d008ef1723",
+            "startedAt": "2026-11-30T10:21:41Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399260987"
+          },
+          "status": "unavailable"
+        },
+        "id": "unavailable-worker",
+        "independentCurrentShadow": {
+          "artifact": {
+            "digest": "sha256:ac0e61dd0a80156e2586259ea4adda89f9b83943bf8f80ad1b8f16e0664c8441",
+            "id": 15369662171,
+            "members": {
+              "preparation.json": "sha256:8c006bbadb9ca0a8392248522d4f3f26e15cda8a4a78ea452e67fce1586e1957",
+              "shadow-receipt.json": "sha256:f5625801e80e123bd0aba5774159662f6e73c9059b5eb4880820e26208529fea"
+            },
+            "name": "splash-closed-vm-shadow",
+            "publishedAt": "2026-11-30T10:22:27Z",
+            "sizeBytes": 2388
+          },
+          "candidateCommit": "84fe373309926456a5b41648fab906e4df50512b",
+          "confirmedUnaffected": false,
+          "decision": "fallback",
+          "launchAttempted": false,
+          "outcomes": {
+            "base": {
+              "literalGrade": "unavailable",
+              "status": "not_run"
+            },
+            "candidate": {
+              "literalGrade": "unavailable",
+              "status": "not_run"
+            }
+          },
+          "provisioningStepSeconds": 10.0,
+          "reason": "worker_digest_mismatch",
+          "run": {
+            "attempt": 1,
+            "branch": "main",
+            "completedAt": "2026-11-30T10:22:30Z",
+            "conclusion": "success",
+            "dispatchedAt": "2026-11-30T10:22:10Z",
+            "id": 46399337331,
+            "number": 19,
+            "reviewRevision": "c28bdbc784cfb09d8242e8c4d4a152d008ef1723",
+            "startedAt": "2026-11-30T10:22:10Z",
+            "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399337331"
+          }
+        },
+        "profileDigest": "sha256:529af6becdca003bc64bff2aa445ad6389c85eb29a17c38cf451d8cea670bd2a",
+        "prospective": {
+          "priorCandidateReplay": "unavailable",
+          "priorVerificationReason": "run_metadata_mismatch",
+          "reason": "prior_run_metadata_mismatch",
+          "reportDigest": "sha256:1fb227560fbb43057b22024f44037700af32c10e4bf2ec7fc64511e3e88d115d",
+          "status": "fresh_replay_required"
+        },
+        "reviewerRevision": "c28bdbc784cfb09d8242e8c4d4a152d008ef1723"
+      }
+    ],
+    "counts": {
+      "currentPreparation": {
+        "fallback": 3,
+        "ready": 5,
+        "unavailable": 1
+      },
+      "observedCandidateReplay": {
+        "failed": 2,
+        "not_run": 3,
+        "passed": 4
+      },
+      "prospective": {
+        "applicable": 1,
+        "fresh_replay_required": 8
+      }
+    },
+    "frozenPriorShadow": {
+      "artifact": {
+        "digest": "sha256:65408176d43ba57bc90948b2dc1b67e0dedc3235d2e7a1e62d9516e58e5f3ab0",
+        "id": 15367797023,
+        "members": {
+          "preparation.json": "sha256:5601ba49a711ec98602ab18bdb72bde5e306afb2bfc4b2ea79aba7effe5a9e53",
+          "proposal.json": "sha256:38f70d112dddf18c5d4739526c9d5dc736270c8d20852ab5220c317c977ede00",
+          "replay.json": "sha256:2b060f75135fbc643fdb3b0ab4a33f65cc0dbb5abd73aa16345c25365c7df478",
+          "shadow-receipt.json": "sha256:2a1ba06486fe6cef7630e24da49dc85b475abe1bd6ead21d1c968cef1adff1f0"
+        },
+        "name": "splash-closed-vm-shadow",
+        "publishedAt": "2026-11-30T10:10:18Z",
+        "sizeBytes": 4152
+      },
+      "candidateCommit": "9013fd56c6afa6403a12da50e9e3250cc353da6d",
+      "outcomes": {
+        "base": {
+          "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+          "literalGrade": "matched",
+          "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+          "status": "passed"
+        },
+        "candidate": {
+          "bytecodeDigest": "sha256:5e533267b0052094ff3c3ab56b6ed6869be373dbad92dc5e249e16d3a5d37ed5",
+          "literalGrade": "matched",
+          "outputDigest": "sha256:084c799cd551dd1d8d5c5f9a5d593b2e931f5e36122ee5c793c1d08a19839cc0",
+          "status": "passed"
+        }
+      },
+      "profileDigest": "sha256:7e069fe509b09383e3f8848678395f85602dd5960e35dcc2c10d962c4f80b09a",
+      "run": {
+        "attempt": 1,
+        "branch": "main",
+        "completedAt": "2026-11-30T10:10:20Z",
+        "conclusion": "success",
+        "dispatchedAt": "2026-11-30T10:09:50Z",
+        "id": 46397375384,
+        "number": 1,
+        "reviewRevision": "1863542f60fd4ecbbc308d08e1815c82287ff2e4",
+        "startedAt": "2026-11-30T10:09:50Z",
+        "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46397375384"
+      }
+    },
+    "guardControls": [
+      {
+        "artifact": {
+          "digest": "sha256:ea5b70fae5fe9b6f5b98cab8f88a96147991cb677e3240f36da204b6d5de8904",
+          "id": 15368722909,
+          "members": {
+            "hosted-preparation.json": "sha256:ebc6bcfae581e4396dccf0df612ac16fb6e66829a26c51ab4d05e856da42203e"
+          },
+          "name": "splash-closed-vm-preparation",
+          "publishedAt": "2026-11-30T10:23:59Z",
+          "sizeBytes": 1123
+        },
+        "candidateCommit": "9013fd56c6afa6403a12da50e9e3250cc353da6d",
+        "id": "candidate-pin-mismatch",
+        "reason": "candidate_commit_mismatch",
+        "run": {
+          "attempt": 1,
+          "branch": "main",
+          "completedAt": "2026-11-30T10:24:02Z",
+          "conclusion": "success",
+          "dispatchedAt": "2026-11-30T10:23:52Z",
+          "id": 46399597524,
+          "number": 22,
+          "reviewRevision": "3c9f0d47157ca1e9c846704227442c90abaa70c2",
+          "startedAt": "2026-11-30T10:23:52Z",
+          "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399597524"
+        },
+        "status": "unavailable"
+      },
+      {
+        "candidateCommit": "84fe373309926456a5b41648fab906e4df50512b",
+        "id": "unprotected-review-ref",
+        "run": {
+          "attempt": 1,
+          "branch": "cv005-unprotected",
+          "completedAt": "2026-11-30T10:24:21Z",
+          "conclusion": "failure",
+          "dispatchedAt": "2026-11-30T10:24:12Z",
+          "id": 46399651055,
+          "number": 23,
+          "reviewRevision": "3c9f0d47157ca1e9c846704227442c90abaa70c2",
+          "startedAt": "2026-11-30T10:24:12Z",
+          "url": "https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399651055"
+        },
+        "status": "no_artifact"
+      }
+    ],
+    "measurements": {
+      "cases": 9,
+      "includes": [
+        "protected metadata checks",
+        "Git capture",
+        "toolchain and worker provisioning",
+        "image provisioning when eligible",
+        "preparation or replay",
+        "local evidence publication"
+      ],
+      "measure": "GitHub Actions job-step wall time in seconds",
+      "medianSeconds": {
+        "prepareOnly": 19.0,
+        "shadow": 19.0
+      },
+      "pairedWorkflowRuns": 18,
+      "steps": {
+        "prepareOnly": "Provision and prepare the protected pure-VM probe",
+        "shadow": "Provision and replay the protected pure-VM probe"
+      }
+    },
+    "observedCandidateFailures": [
+      "literal-mismatch",
+      "checked-fault"
+    ],
+    "observedCandidateFailuresRequiringReplay": [
+      "literal-mismatch",
+      "checked-fault"
+    ]
+  },
+  "reviewerRevisions": {
+    "1863542f60fd4ecbbc308d08e1815c82287ff2e4": {
+      "profile": {
+        "analysisRulesVersion": "9",
+        "baselineCommit": "9013fd56c6afa6403a12da50e9e3250cc353da6d",
+        "candidateRef": "refs/heads/cv005-preparation",
+        "candidateRepository": "https://github.com/gosplash/splash-release-candidate-fixture",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "mandatory": false,
+        "oracle": "42\n",
+        "schemaVersion": 1,
+        "sourcePath": "probe/main.splash",
+        "workerDigest": "sha256:085530496bc5f85a92babf2fafb90eda2c018b8983f5475ccd2bf469ac0e21bf",
+        "workerImage": "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+        "workerRevision": "f750ec5b3ae8fa288952af0ea9a35846879f7b21"
+      },
+      "profileDigest": "sha256:7e069fe509b09383e3f8848678395f85602dd5960e35dcc2c10d962c4f80b09a",
+      "tree": "eb29ccb3170a47aedb779ebcea796572b5cf69bc"
+    },
+    "3c9f0d47157ca1e9c846704227442c90abaa70c2": {
+      "profile": {
+        "analysisRulesVersion": "9",
+        "baselineCommit": "9013fd56c6afa6403a12da50e9e3250cc353da6d",
+        "candidateRef": "refs/heads/cv005-preparation",
+        "candidateRepository": "https://github.com/gosplash/splash-release-candidate-fixture",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "mandatory": false,
+        "oracle": "42\n",
+        "schemaVersion": 1,
+        "sourcePath": "probe/main.splash",
+        "workerDigest": "sha256:085530496bc5f85a92babf2fafb90eda2c018b8983f5475ccd2bf469ac0e21bf",
+        "workerImage": "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+        "workerRevision": "f750ec5b3ae8fa288952af0ea9a35846879f7b21"
+      },
+      "profileDigest": "sha256:7e069fe509b09383e3f8848678395f85602dd5960e35dcc2c10d962c4f80b09a",
+      "tree": "eb29ccb3170a47aedb779ebcea796572b5cf69bc"
+    },
+    "4cd37beda82122a3d29674eed3f184a3f809aa58": {
+      "profile": {
+        "analysisRulesVersion": "9",
+        "baselineCommit": "9013fd56c6afa6403a12da50e9e3250cc353da6d",
+        "candidateRef": "refs/heads/cv005-preparation",
+        "candidateRepository": "https://github.com/gosplash/splash-release-candidate-fixture",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "mandatory": true,
+        "oracle": "42\n",
+        "schemaVersion": 1,
+        "sourcePath": "probe/main.splash",
+        "workerDigest": "sha256:085530496bc5f85a92babf2fafb90eda2c018b8983f5475ccd2bf469ac0e21bf",
+        "workerImage": "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+        "workerRevision": "f750ec5b3ae8fa288952af0ea9a35846879f7b21"
+      },
+      "profileDigest": "sha256:0e1018b084646ee21d1ba1ea7b2cc15ebf022a6e9778c9f84f6150b87d7c0c30",
+      "tree": "5e2d4d44f0eb6967e24db7e89911498fcc1b4d2a"
+    },
+    "5f56f0c9a022fcb50d93fdc1741bee5f8aa41ad6": {
+      "profile": {
+        "analysisRulesVersion": "9",
+        "baselineCommit": "9013fd56c6afa6403a12da50e9e3250cc353da6d",
+        "candidateRef": "refs/heads/cv005-preparation",
+        "candidateRepository": "https://github.com/gosplash/splash-release-candidate-fixture",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 99,
+          "outputBytes": 32
+        },
+        "mandatory": false,
+        "oracle": "42\n",
+        "schemaVersion": 1,
+        "sourcePath": "probe/main.splash",
+        "workerDigest": "sha256:085530496bc5f85a92babf2fafb90eda2c018b8983f5475ccd2bf469ac0e21bf",
+        "workerImage": "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+        "workerRevision": "f750ec5b3ae8fa288952af0ea9a35846879f7b21"
+      },
+      "profileDigest": "sha256:5ee0ddaf9c88de4a6737fddc0fefecec9ce9c8f2606ffcb16ddde5368ac9dbc2",
+      "tree": "aaece3ae546a930f464362df9ee45e6b5e4d2891"
+    },
+    "c28bdbc784cfb09d8242e8c4d4a152d008ef1723": {
+      "profile": {
+        "analysisRulesVersion": "9",
+        "baselineCommit": "9013fd56c6afa6403a12da50e9e3250cc353da6d",
+        "candidateRef": "refs/heads/cv005-preparation",
+        "candidateRepository": "https://github.com/gosplash/splash-release-candidate-fixture",
+        "limits": {
+          "aggregateSlots": 16,
+          "frames": 4,
+          "instructions": 100,
+          "outputBytes": 32
+        },
+        "mandatory": false,
+        "oracle": "42\n",
+        "schemaVersion": 1,
+        "sourcePath": "probe/main.splash",
+        "workerDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "workerImage": "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+        "workerRevision": "f750ec5b3ae8fa288952af0ea9a35846879f7b21"
+      },
+      "profileDigest": "sha256:529af6becdca003bc64bff2aa445ad6389c85eb29a17c38cf451d8cea670bd2a",
+      "tree": "fb996413b43be062e0747b41ea6e2ad4744a2331"
+    }
+  },
+  "schemaVersion": 1,
+  "toolchain": {
+    "goArchiveSha256": "2b2cfc7148493da5e73981bffbf3353af381d5f93e789c82c79aff64962eb556",
+    "goArchiveUrl": "https://go.dev/dl/go1.26.3.linux-amd64.tar.gz",
+    "goVersion": "go1.26.3",
+    "profileDigest": "sha256:d7697e7687b1c9de894c9dd58206b686ae7ba7e63c3a8d305e5801d5feadbff9",
+    "schemaVersion": 1
+  },
+  "worker": {
+    "analysisRulesVersion": "9",
+    "binaryDigest": "sha256:085530496bc5f85a92babf2fafb90eda2c018b8983f5475ccd2bf469ac0e21bf",
+    "image": "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3",
+    "platform": "linux/amd64",
+    "repository": "gosplash/splash",
+    "revision": "f750ec5b3ae8fa288952af0ea9a35846879f7b21",
+    "sourceArchiveDigest": "sha256:7425cc4329bc4cc5db480c20879c85c1b1cd56e0f93de1bd2d100b16c93d0a98",
+    "tree": "7fcf20ee7b464467a38d5643ffb1c577ab45ef2c"
+  }
+}
