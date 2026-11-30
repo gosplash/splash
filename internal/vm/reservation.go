@@ -11,10 +11,11 @@ import (
 
 // HostAccess holds trusted bindings and grants for one invocation.
 type HostAccess struct {
-	SourceApproval   SourceApprovalAccess
-	Inventory        InventoryAccess
-	Reservation      InventoryReservationAccess
-	ReservationBatch InventoryReservationBatchAccess
+	SourceApproval     SourceApprovalAccess
+	Inventory          InventoryAccess
+	Reservation        InventoryReservationAccess
+	ReservationBatch   InventoryReservationBatchAccess
+	durableReservation *durableReservationInvocation
 }
 
 // InvocationIdentity is the principal and invocation authenticated by the host.
