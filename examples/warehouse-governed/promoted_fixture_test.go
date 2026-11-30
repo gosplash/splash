@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -13,7 +15,9 @@ import (
 	"strings"
 	"testing"
 
+	"gosplash.dev/splash/internal/bytecode"
 	"gosplash.dev/splash/internal/compiler"
+	"gosplash.dev/splash/internal/vm"
 	"gosplash.dev/splash/internal/warehouse"
 )
 
@@ -142,12 +146,113 @@ func TestPromotedFixtureOwnsPreparedPrograms(t *testing.T) {
 	}
 	for range 2 {
 		var output bytes.Buffer
-		if err := gradeArtifactPrograms(promoted.Programs(), &output); err != nil {
+		if err := gradeArtifactPrograms(promoted, &output); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(output.Bytes(), source.Bytes()) {
 			t.Fatalf("prepared fixture output = %q, want %q", &output, &source)
 		}
+	}
+}
+
+func TestPromotedFixtureReservationTargets(t *testing.T) {
+	artifacts := compilePromotedArtifacts(t)
+	load := func(revision string) (*warehouse.PromotedFixture, [sha256.Size]byte) {
+		t.Helper()
+		files, pin := promotedTestEnvelope(t, artifacts, []byte("fixture transcript"), func(hosted, _ map[string]any) {
+			hosted["promotionRevision"] = revision
+		})
+		envelope, err := json.Marshal(files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture, err := warehouse.LoadPromotedFixture(bytes.NewReader(envelope), pin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fixture, sha256.Sum256(files["hostedReceipt"])
+	}
+	revision := strings.Repeat("c", 40)
+	fixture, receiptDigest := load(revision)
+	commit, err := fixture.NewCommitRuntime(io.Discard, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortage, err := fixture.NewShortageRuntime(io.Discard, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherFixture, _ := load(strings.Repeat("d", 40))
+	other, err := otherFixture.NewCommitRuntime(io.Discard, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := []vm.ReservationRequest{{SKU: 2307, Quantity: 3}, {SKU: 1412, Quantity: 4}}
+	access, err := authorize(commit, lines, []int64{2307, 1412}, "fixture-invocation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stock, err := vm.NewReservationBatchStock(map[int64]int64{2307: 9, 1412: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	access.Reserve = func(request vm.ReservationBatchRequest) (vm.ReservationBatchResult, error) {
+		calls++
+		return stock.Reserve(request)
+	}
+	for _, runtime := range []*vm.Runtime{shortage, other} {
+		var fault *vm.Error
+		if err := runtime.RunMainWithHost(vm.HostAccess{ReservationBatch: access}); !errors.As(err, &fault) ||
+			fault.Code != vm.HostOperationDenied || fault.Detail != "inventory.reserve_batch approval does not match the artifact target" || calls != 0 {
+			t.Fatalf("different promoted target: calls = %d, error = %v", calls, err)
+		}
+	}
+	reloadedFixture, _ := load(revision)
+	reloaded, err := reloadedFixture.NewCommitRuntime(io.Discard, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reloaded.RunMainWithHost(vm.HostAccess{ReservationBatch: access}); err != nil {
+		t.Fatal(err)
+	}
+	quantities, receipt := stock.Snapshot()
+	if calls != 1 || receipt.ID != 1 || quantities[2307] != 6 || quantities[1412] != 6 {
+		t.Fatalf("matching promoted target: calls = %d, receipt = %+v, stock = %v", calls, receipt, quantities)
+	}
+
+	for _, test := range []struct {
+		role    string
+		runtime *vm.Runtime
+		lines   []vm.ReservationRequest
+	}{
+		{"commit", commit, lines},
+		{"shortage", shortage, []vm.ReservationRequest{{SKU: 2307, Quantity: 2}, {SKU: 1412, Quantity: 8}}},
+	} {
+		t.Run("exact measured "+test.role, func(t *testing.T) {
+			raw := artifacts[test.role]
+			program, err := bytecode.DecodeGovernedApplication(bytes.NewReader(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			measured, err := vm.NewPromotedReservationBatchRuntime(program, io.Discard, limits,
+				receiptDigest, test.role, sha256.Sum256(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			access, err := authorize(measured, test.lines, []int64{2307, 1412}, "measured-target")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dispatches := 0
+			access.Reserve = func(vm.ReservationBatchRequest) (vm.ReservationBatchResult, error) {
+				dispatches++
+				return vm.ReservationBatchResult{Outcome: vm.ReservationInsufficientStock}, nil
+			}
+			if err := test.runtime.RunMainWithHost(vm.HostAccess{ReservationBatch: access}); err != nil || dispatches != 1 {
+				t.Fatalf("measured target: dispatches = %d, error = %v", dispatches, err)
+			}
+		})
 	}
 }
 

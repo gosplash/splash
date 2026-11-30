@@ -80,7 +80,7 @@ func newWriteProgram(entry string, instantiate func(io.Writer, vm.Limits) (*vm.R
 	return target, nil
 }
 
-func authorize(lines []vm.ReservationRequest, skus []int64, invocation string) (vm.InventoryReservationBatchAccess, error) {
+func authorize(runtime *vm.Runtime, lines []vm.ReservationRequest, skus []int64, invocation string) (vm.InventoryReservationBatchAccess, error) {
 	request, err := vm.NewReservationBatchRequest(lines)
 	if err != nil {
 		return vm.InventoryReservationBatchAccess{}, err
@@ -93,7 +93,7 @@ func authorize(lines []vm.ReservationRequest, skus []int64, invocation string) (
 	return vm.InventoryReservationBatchAccess{
 		Identity: identity, Scope: scope,
 		Clock: func() time.Time { return time.Unix(10, 0) },
-		Approval: vm.NewReservationBatchApproval(vm.ReservationBatchAuthorization{
+		Approval: runtime.NewReservationBatchApproval(vm.ReservationBatchAuthorization{
 			Operation: batchOperation, Request: request, Scope: scope,
 			Identity: identity, ExpiresAt: time.Unix(11, 0),
 		}),
@@ -254,15 +254,15 @@ func gradePrepared(read *readProgram, commit, shortage *writeProgram, output io.
 	if err != nil {
 		return err
 	}
-	allowed, err := authorize(firstOrder, []int64{2307, 1412}, "first-order")
+	allowed, err := authorize(commit.runtime, firstOrder, []int64{2307, 1412}, "first-order")
 	if err != nil {
 		return err
 	}
-	westOnly, err := authorize(firstOrder, []int64{2307}, "west-only")
+	westOnly, err := authorize(commit.runtime, firstOrder, []int64{2307}, "west-only")
 	if err != nil {
 		return err
 	}
-	lastLine, err := authorize(secondOrder, []int64{2307, 1412}, "second-order")
+	lastLine, err := authorize(shortage.runtime, secondOrder, []int64{2307, 1412}, "second-order")
 	if err != nil {
 		return err
 	}

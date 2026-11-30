@@ -13,10 +13,16 @@ func gradeArtifactFixture(input io.Reader, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return gradeArtifactPrograms(*programs, output)
+	return gradeArtifactPrograms(programs, output)
 }
 
-func gradeArtifactPrograms(programs warehouse.FixturePrograms, output io.Writer) error {
+type artifactRuntimes interface {
+	NewReadRuntime(io.Writer, vm.Limits) (*vm.Runtime, error)
+	NewCommitRuntime(io.Writer, vm.Limits) (*vm.Runtime, error)
+	NewShortageRuntime(io.Writer, vm.Limits) (*vm.Runtime, error)
+}
+
+func gradeArtifactPrograms(programs artifactRuntimes, output io.Writer) error {
 	read := new(readProgram)
 	tool, err := programs.NewReadRuntime(&read.output, limits)
 	if err != nil {
