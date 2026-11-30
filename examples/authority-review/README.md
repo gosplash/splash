@@ -126,6 +126,10 @@ The governed integration receipt uses the `splash-governed-vm-integration-v1:sha
 
 The verifier captures only the required bounded regular files and the optional review-request and signature pair. It checks the canonical authority report and current authorization, then recomputes the typed governed build and integration linkage. The result has `link` with the checked integration and artifact identities and `artifact_bytes` from the same verified snapshot for later grading. Authenticating the origin of a hosted bundle, grading its behavior, and final promotion are separate stages.
 
+### Authenticate governed integration evidence
+
+The protected caller can use `protected_governed_hosted_evidence.collect_governed_evidence` with a trusted expected reviewer repository, revision, workflow ID, candidate repository/ref, and candidate commit. It checks the current refs, validates the exact governed workflow and artifact, bounds and checks the archive, and passes it to the independent local verifier. The returned record holds the verified bytes and their GitHub origin. Call `check_governed_freshness` after grading when publishing a hosted result.
+
 ### Grade and stage the verified Warehouse artifacts locally
 
 `protected_warehouse_staging.stage_warehouse_promotion` takes the independently verified `read`, `commit`, and `shortage` snapshots, a trusted `CandidatePin` for their common repository, ref and commit, and a protected `WarehouseOracle` with the prebuilt Linux amd64 grader, its SHA-256 digest, a digest-pinned image and the exact expected transcript. Each snapshot must select the Warehouse entry or tool for its assigned role. Publishing the complete directory requires filesystem support for atomic exclusive rename.
