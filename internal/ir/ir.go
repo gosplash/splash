@@ -65,11 +65,12 @@ func (kind Kind) String() string {
 }
 
 type Program struct {
-	Records    []Record
-	Enums      []Enum
-	Composites CompositeTypes
-	Functions  []Function
-	Entry      int
+	Records     []Record
+	Enums       []Enum
+	Composites  CompositeTypes
+	Functions   []Function
+	HostImports []HostImport
+	Entry       int
 }
 
 // Record holds declaration-order field types. Its table index is its nominal
@@ -282,11 +283,13 @@ const (
 	MakeEnum
 	EnumIs
 	EnumPayload
+	HostCall
 )
 
 // Instruction defines a fresh temporary in Dest when Type is non-void.
 // Args reads temporaries in this block. MakeRecord takes them in declaration
-// order after the initializers have run. Index names a local, function or field.
+// order after the initializers have run. Index names a local, function, field,
+// or host import, depending on the opcode.
 type Instruction struct {
 	Op     Op
 	Type   Kind
@@ -335,6 +338,9 @@ func invalid(source token.Position, format string, args ...any) error {
 // Validate checks structure and types everywhere, and definite local
 // initialization on every reachable control-flow path.
 func Validate(program Program) error {
+	if err := ValidateHostImports(program.HostImports); err != nil {
+		return &ValidationError{Detail: err.Error()}
+	}
 	if err := program.Composites.ValidateSchemas(program.Records, program.Enums); err != nil {
 		return &ValidationError{Detail: err.Error()}
 	}
@@ -484,6 +490,12 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 		return expect(Int, Int)
 	case Not:
 		return expect(Bool, Bool)
+	case HostCall:
+		if inst.Index < 0 || inst.Index >= len(program.HostImports) || inst.Int != 0 || inst.Bool || inst.Text != "" {
+			return invalid(inst.Source, "invalid host call operands")
+		}
+		host := program.HostImports[inst.Index]
+		return expect(host.Result, host.Parameter)
 	case Call:
 		if inst.Index < 0 || inst.Index >= len(program.Functions) {
 			return invalid(inst.Source, "call target %d out of range", inst.Index)

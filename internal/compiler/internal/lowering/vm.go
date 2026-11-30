@@ -7,6 +7,8 @@ import (
 	"slices"
 
 	"gosplash.dev/splash/internal/ast"
+	"gosplash.dev/splash/internal/effects"
+	"gosplash.dev/splash/internal/hostops"
 	"gosplash.dev/splash/internal/ir"
 	"gosplash.dev/splash/internal/token"
 	"gosplash.dev/splash/internal/typechecker"
@@ -32,7 +34,13 @@ func unsupported(source token.Position, detail string) *AdmissionError {
 }
 
 // LowerVM consumes the captured typed modules and their resolved bindings.
-func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
+func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary) (ir.Program, error) {
+	readFunctions := make(map[*ast.FunctionDecl]bool)
+	for _, summary := range summaries {
+		if summary.Gap == nil && summary.Inferred == hostops.InventoryLookupEffect {
+			readFunctions[summary.Function] = true
+		}
+	}
 	if len(modules) == 0 {
 		return ir.Program{}, unsupported(token.Position{}, "VM requires a checked entry module")
 	}
@@ -85,11 +93,11 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 				kinds.enums[d] = kind
 				enumDeclarations = append(enumDeclarations, ownedEnum{module: module, decl: d})
 			case *ast.FunctionDecl:
-				// Source verification has already checked sandbox constraints on
-				// this capture. Admission still excludes declared effects and
-				// operations that would require runtime authorization.
+				// A checked inventory read requires both the static declaration
+				// and a separately supplied runtime grant for dispatch.
 				staticSandbox := len(d.Annotations) == 1 && d.Annotations[0].Kind == ast.AnnotSandbox && len(d.Annotations[0].Args) != 0
-				if len(d.TypeParams) != 0 || len(d.Effects) != 0 || (len(d.Annotations) != 0 && !staticSandbox) || d.IsAsync || d.Body == nil {
+				supportedEffects := len(d.Effects) == 0 || len(d.Effects) == 1 && effects.Parse(d.Effects) == hostops.InventoryLookupEffect && readFunctions[d]
+				if len(d.TypeParams) != 0 || !supportedEffects || (len(d.Annotations) != 0 && !staticSandbox) || d.IsAsync || d.Body == nil {
 					return ir.Program{}, unsupported(d.Pos(), "VM supports ordinary, non-generic functions with bodies")
 				}
 				targets[d] = len(declarations)
@@ -158,6 +166,7 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 	}
 	program.Enums = kinds.enumSchemas
 	program.Composites = kinds.composites
+	program.HostImports = kinds.hostImports
 	return program, nil
 }
 
@@ -208,6 +217,7 @@ type valueKinds struct {
 	records     map[*ast.TypeDecl]ir.Kind
 	enums       map[*ast.EnumDecl]ir.Kind
 	enumSchemas []ir.Enum
+	hostImports []ir.HostImport
 	results     map[[2]ir.Kind]ir.Kind
 	composites  ir.CompositeTypes
 	interned    map[ir.CompositeType]ir.Kind
@@ -830,6 +840,9 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 			return -1, unsupported(call.Pos(), "VM requires supported Result payload types")
 		}
 		return b.makeVariant(call, op, index, schema.VariantPayload(index))
+	}
+	if contract, ok := b.module.HostCalls[call]; ok {
+		return b.hostCall(call, op, contract)
 	}
 	var params []ir.Kind
 	if b.module.PrintlnCalls[call] {

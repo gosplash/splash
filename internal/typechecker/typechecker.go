@@ -8,6 +8,7 @@ import (
 	"gosplash.dev/splash/internal/ast"
 	"gosplash.dev/splash/internal/diagnostic"
 	"gosplash.dev/splash/internal/effects"
+	"gosplash.dev/splash/internal/hostops"
 	"gosplash.dev/splash/internal/lexer"
 	"gosplash.dev/splash/internal/parser"
 	"gosplash.dev/splash/internal/token"
@@ -23,6 +24,7 @@ type TypedFile struct {
 	// Call checking uses Types, where uninstantiated parameters are Unknown.
 	GenericSignatures  map[*ast.FunctionDecl]*types.FunctionType
 	FunctionReferences map[ast.Expr]*ast.FunctionDecl
+	HostCalls          map[*ast.CallExpr]hostops.Contract
 	EnumVariants       map[*ast.MemberExpr]EnumVariantRef
 	EnumConstructors   map[*ast.CallExpr]EnumVariantRef
 	ResultConstructors map[*ast.CallExpr]int
@@ -201,8 +203,13 @@ func (tc *TypeChecker) processUseDecl(u *ast.UseDecl) {
 	switch u.Path {
 	case "std/ai":
 		// Inject 'ai' as an AIAdapter instance and 'AIError' as a named type.
-		tc.globals.symbols["ai"] = binding{typ: types.Named("AIAdapter"), stdlibAI: true}
+		tc.globals.symbols["ai"] = binding{
+			typ: types.Named("AIAdapter"), stdlibAI: true,
+			ambiguous: tc.globals.symbols["ai"].inventory || tc.globals.symbols["ai"].ambiguous,
+		}
 		tc.globals.Set("AIError", types.Named("AIError"))
+	case hostops.InventoryModule:
+		tc.setImportedBinding(namespaceName(u, nil), binding{typ: types.Named("InventoryAdapter"), inventory: true})
 	default:
 		tc.loadUserModule(u)
 	}
@@ -324,7 +331,8 @@ func (tc *TypeChecker) injectModule(typed *TypedFile, u *ast.UseDecl) {
 // imports. Importing the same declaration through another alias is harmless.
 func (tc *TypeChecker) setImportedBinding(name string, next binding) {
 	previous := tc.globals.symbols[name]
-	next.ambiguous = previous.ambiguous || previous.imported != nil && previous.imported != next.imported
+	next.ambiguous = previous.ambiguous || previous.imported != nil && previous.imported != next.imported ||
+		previous.inventory && !next.inventory || previous.stdlibAI && next.inventory
 	tc.globals.symbols[name] = next
 }
 
@@ -828,6 +836,9 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 
 // checkCallExpr handles function calls, including constraint satisfaction for generic calls.
 func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type) types.Type {
+	if result, hostCall := tc.checkHostCall(e, env, typed, typeParamEnv); hostCall {
+		return result
+	}
 	// Model the compiler-provided adapter by binding identity. A user value
 	// with an AIAdapter type or the name ai carries no trusted effect contract.
 	if mem, ok := e.Callee.(*ast.MemberExpr); ok && mem.Member == "prompt" {

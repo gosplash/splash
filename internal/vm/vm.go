@@ -29,6 +29,10 @@ const (
 	AbsentOptional      ErrorCode = "SPLASH_RUNTIME_ABSENT_OPTIONAL"
 	ListIndexBounds     ErrorCode = "SPLASH_RUNTIME_LIST_INDEX_OUT_OF_BOUNDS"
 	EnumVariantMismatch ErrorCode = "SPLASH_RUNTIME_ENUM_VARIANT_MISMATCH"
+	HostOperationDenied ErrorCode = "SPLASH_VM_HOST_OPERATION_DENIED"
+	HostInvalidRequest  ErrorCode = "SPLASH_VM_HOST_INVALID_REQUEST"
+	HostUnavailable     ErrorCode = "SPLASH_VM_HOST_UNAVAILABLE"
+	HostInvalidResponse ErrorCode = "SPLASH_VM_HOST_INVALID_RESPONSE"
 )
 
 type Error struct {
@@ -97,8 +101,9 @@ type Runtime struct {
 func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, error) {
 	snapshot := bytecode.Program{
 		Entry: program.Entry, Records: ir.CloneRecords(program.Records), Enums: ir.CloneEnums(program.Enums),
-		Composites: slices.Clone(program.Composites),
-		Functions:  slices.Clone(program.Functions),
+		Composites:  slices.Clone(program.Composites),
+		Functions:   slices.Clone(program.Functions),
+		HostImports: slices.Clone(program.HostImports),
 	}
 	for index := range snapshot.Functions {
 		fn := &snapshot.Functions[index]
@@ -146,15 +151,24 @@ func (f *frame) pop() Value {
 }
 
 func (runtime *Runtime) RunMain() error {
+	return runtime.RunMainWithInventory(InventoryAccess{})
+}
+
+// RunMainWithInventory uses the given trusted binding and grant for this call.
+func (runtime *Runtime) RunMainWithInventory(inventory InventoryAccess) error {
 	entry := runtime.program.Entry
 	if entry < 0 || entry >= len(runtime.program.Functions) {
 		return &Error{Code: InvalidInvocation, Detail: "program has no main entry"}
 	}
-	_, err := runtime.Invoke(entry, nil)
+	_, err := runtime.invoke(entry, nil, inventory)
 	return err
 }
 
 func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
+	return runtime.invoke(functionID, args, InventoryAccess{})
+}
+
+func (runtime *Runtime) invoke(functionID int, args []Value, inventory InventoryAccess) (Value, error) {
 	if functionID < 0 || functionID >= len(runtime.program.Functions) {
 		return Value{}, &Error{Code: InvalidInvocation, Detail: "unknown function"}
 	}
@@ -340,6 +354,28 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 			if !current.pop().Bool {
 				current.pc = instruction.Index
 			}
+		case bytecode.HostCall:
+			host := runtime.program.HostImports[instruction.Index]
+			sku := current.pop().Int
+			if sku <= 0 {
+				return fail(HostInvalidRequest, "inventory.lookup requires a positive SKU")
+			}
+			if inventory.GrantedSKU != sku {
+				return fail(HostOperationDenied, "inventory.lookup requires a grant for the requested SKU")
+			}
+			if !host.IsInventoryLookup() || inventory.Lookup == nil {
+				return fail(HostUnavailable, "inventory.lookup adapter is unavailable")
+			}
+			quantity, found, err := inventory.Lookup(sku)
+			if err != nil {
+				return fail(HostUnavailable, "inventory.lookup adapter failed")
+			}
+			if quantity < 0 || !found && quantity != 0 {
+				return fail(HostInvalidResponse, "inventory.lookup adapter returned an invalid quantity")
+			}
+			current.stack = append(current.stack, Value{
+				Kind: host.Result, optionalKind: host.Result, Int: quantity, present: found,
+			})
 		case bytecode.Call:
 			if len(frames) >= runtime.maxFrames {
 				return fail(FrameLimit, "call frame exceeds budget")

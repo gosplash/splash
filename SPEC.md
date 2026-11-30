@@ -406,7 +406,7 @@ fn bad() -> String {
 }
 ```
 
-The checker also requires every known inferred effect to be covered by its function's declared capabilities. Inference starts from modeled operations and propagates along resolved calls to a fixed point, including recursive groups. A missing grant diagnostic identifies the modeled operation and one deterministic path to it. The frontend models calls to the imported `std/ai` adapter's `prompt` operation as `AI`. Provider execution is a separate runtime concern. Built-in `println` adds no capability in this vocabulary.
+The checker also requires every known inferred effect to be covered by its function's declared capabilities. Inference starts from modeled operations and propagates along resolved calls to a fixed point, including recursive groups. A missing grant diagnostic identifies the modeled operation and one deterministic path to it. The frontend models calls to the imported `std/ai` adapter's `prompt` operation as `AI`. Provider execution is a separate runtime concern. Built-in `inventory.lookup@1` contributes `DB.read`. Built-in `println` adds no capability in this vocabulary.
 
 Unresolved calls, unsupported source forms, and unmodeled adapter operations leave effect coverage incomplete for the affected function and its callers. Incomplete summaries retain known inferred effects. `splash effects` reports them separately from the unknown remainder, including on source that fails policy verification. Complete summaries may also list declared grants that neither the implementation nor resolved callee contracts require. Narrowing a declaration remains a contract change.
 
@@ -633,6 +633,10 @@ The compiler recognizes this source interface. Provider execution and backend er
 `ai.prompt<T>` has type `T` in source analysis. The proposed Go runtime propagates failures to the nearest `needs Agent` boundary as the agent entry point's error return. See [Section 11.8](#118-fn-main-and-the-agent-error-boundary).
 
 The `AI` effect is required in `needs` to call `ai.prompt`.
+
+### 9.2 `std/inventory`
+
+With `use std/inventory`, `inventory.lookup(sku)` takes an `Int` SKU, returns `Int?`, and requires `DB.read` in `needs`. An alias changes the namespace spelling. The version-1 VM operation accepts positive SKUs and returns the nonnegative stock quantity for a hit or `none` for a miss. Execution requires a trusted invocation grant for the exact SKU. Ordinary CLI runs have empty host grants. The Go backend rejects rendered lookup calls.
 
 ---
 

@@ -111,6 +111,12 @@ The VM also admits `Result<T, E>` with the same supported payload types. Direct 
 
 Within a function returning a supported `Result<U, E>`, `try value` evaluates a supported `Result<T, E>` once. An `Ok` projects its `T` and continues. An `Err` returns from the current function before evaluating later operands or statements. If the ordered Result types agree, the VM returns the existing handle with zero aggregate slots. When the success types differ, the VM constructs the target `Err` with the same checked error payload for two aggregate slots. Arithmetic faults and limit failures terminate the VM invocation. Go artifact production rejects checked `try` expressions it would render.
 
+### Read-only inventory lookup
+
+`use std/inventory` binds the built-in `inventory` namespace. It accepts `as` aliases. The checked `inventory.lookup(sku)` call uses contract `inventory.lookup@1`, takes one `Int`, returns `Int?`, and contributes the modeled `DB.read` effect. The calling functions declare `needs DB.read`. VM admission permits these read declarations when complete source evidence establishes a direct or transitive read. Go artifact production rejects rendered lookup calls.
+
+IR and bytecode carry an explicit typed import with the operation name and version. Both validate the import, index and operands. The VM accepts positive SKUs. A trusted in-process invocation can pair a read-only in-memory adapter with an exact positive SKU grant. The default invocation, including `splash run`, starts with no grants. `needs` and `@sandbox` are static policies. Invalid SKUs, missing or mismatched grants, and exhausted instruction budgets stop execution before the adapter is called. The adapter returns a nonnegative quantity for a hit, including zero stock, or `none` for a miss. Adapter errors and responses outside that contract terminate execution.
+
 ### Public VM execution
 
 VM-004 exposes the VM-003 subset through `splash run main.splash --backend vm`. An existing Splash binary analyzes the source and imports, applies the current safety checks, lowers to IR and bytecode, validates both representations, and runs `main` in-process. `splash build` continues to build through Go.
@@ -126,7 +132,7 @@ Zero grants none of the corresponding resource. Before constructing a record or 
 
 The allocation limit measures logical construction work. Use OS-level process isolation with memory, time, and filesystem limits for untrusted source. Program output goes to stdout. Failures exit nonzero and report on stderr. Source and safety failures retain their analysis diagnostics. Admission, IR and bytecode validation, and runtime failures report their existing error codes. A runtime failure can follow earlier successful output.
 
-For a later capability-aware runtime, an artifact-specific `VerifiedProgram` establishes what a program may request under the compiler's rules. It does not grant concrete host access. Instantiate each run with a host table containing only explicitly granted adapters, matched to verified imports and operation contracts. Resource identifiers, destination rules, credentials and request-specific approval belong to trusted adapter configuration. Avoid ambient filesystem, network, process or provider access.
+An artifact-specific `VerifiedProgram` establishes what a program may request under the compiler's rules. Concrete access comes from invocation-local host configuration matched to verified imports and operation contracts. Resource selection, destination rules, credentials and request-specific approvals belong to trusted host configuration. Avoid ambient filesystem, network, process or provider access.
 
 | Runtime concern | Design requirement for the later policy-bearing runtime |
 | --- | --- |
