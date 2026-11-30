@@ -55,6 +55,12 @@ Timing includes process launch, captured output, and exit. Staging, preparation,
 
 The VM repeats analysis, lowering, validation, and execution for each timed run. Separate build and launch phase timings are available for workflows that explicitly split those commands. In-process native throughput is outside this comparison. It uses one small workload, inherited OS caches, and a prebuilt Splash compiler, with tool-specific cold and warm cache behavior. [The authoring protocol](../../../docs/design/time-to-correct-software.md) defines a future matched Rust agent arm with its own outcome measures.
 
+### Larger matched inputs
+
+Add `--case-count 90` or `--case-count 900` to extend the checked-in oracle with distinct inputs sampled from the same task bounds. The generated expected cents use decimal half-up rounding. The report includes the sampling seed and digests for the base and expanded oracle. Record the Python version alongside the toolchain revisions when reproducing the inputs. Use `--workflow edit` for a sweep of incremental edit-to-result latency. The generator accepts up to 10,000 cases.
+
+Each additional case adds one call and three output fields to the generated probe in every lane. The sweep measures larger probes of the same invoice operation, including source analysis, execution and captured output.
+
 ## Apple M5 results
 
 The [raw comparison report](results/rust-comparison-apple-m5.json) contains all 348 timing records, method settings, compiler versions, source revisions, and the oracle SHA-256 digest. Every executable timing passed the nine-case oracle. The run used a 10-core Apple M5 with 32 GiB of memory under ordinary host load, without CPU isolation or OS cache flushing.
