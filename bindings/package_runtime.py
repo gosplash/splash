@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 from kotlin import conformance as jvm
 
@@ -57,6 +57,14 @@ def digests(files):
     return {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
 
 
+def read_member(archive, member):
+    with archive.open(member) as source:
+        data = source.read(member.file_size + 1)
+    if len(data) != member.file_size:
+        raise ValueError(f"archive member size mismatch: {member.filename}")
+    return data
+
+
 def extract_package(path, destination, target=MACOS):
     limits = FILE_LIMITS[target]
     with path.open("rb") as file:
@@ -71,7 +79,9 @@ def extract_package(path, destination, target=MACOS):
                     raise ValueError(f"archive member is not a regular file: {member.filename}")
                 if member.file_size > limits[member.filename]:
                     raise ValueError(f"file exceeds the size limit: {member.filename}")
-            manifest_bytes = archive.read(MANIFEST)
+                if member.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+                    raise ValueError(f"unsupported compression for archive member: {member.filename}")
+            manifest_bytes = read_member(archive, archive.getinfo(MANIFEST))
             manifest = json.loads(manifest_bytes)
             if not isinstance(manifest, dict) or manifest.get("format") != FORMAT or manifest.get("target") != target:
                 raise ValueError("unsupported package format or target")
@@ -89,7 +99,7 @@ def extract_package(path, destination, target=MACOS):
                 or not isinstance(minimum, str) or re.fullmatch(VERSION, minimum) is None
             ):
                 raise ValueError("invalid build metadata")
-            files = {member.filename: archive.read(member) for member in members if member.filename != MANIFEST}
+            files = {member.filename: read_member(archive, member) for member in members if member.filename != MANIFEST}
 
     expected = manifest.get("files")
     if not isinstance(expected, dict) or expected.keys() != files.keys():

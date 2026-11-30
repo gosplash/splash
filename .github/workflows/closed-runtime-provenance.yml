@@ -146,6 +146,9 @@ jobs:
     steps:
       - *check-dispatch
       - *checkout
+      - name: Trust the checked-out Linux workspace
+        shell: bash
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - *provision-jvm
       - *grade-archive
       - *upload-archive

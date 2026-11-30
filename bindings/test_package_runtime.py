@@ -4,7 +4,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 from package_runtime import extract_package
 
@@ -38,24 +38,34 @@ class RuntimePackageTests(unittest.TestCase):
             "files": {name: hashlib.sha256(data).hexdigest() for name, data in self.payloads.items()},
         }
 
-    def archive(self, extra=None, symlink=None, license_name="LICENSE"):
+    def archive(self, extra=None, symlink=None, license_name="LICENSE", compression=ZIP_DEFLATED):
         path = self.root / "runtime.zip"
         files = {**self.payloads, "manifest.json": json.dumps(self.manifest)}
         if extra:
             name, data = extra
             files[name] = data
-        with ZipFile(path, "w", ZIP_DEFLATED) as archive:
+        with ZipFile(path, "w") as archive:
             for name, data in files.items():
                 member = ZipInfo(license_name if name == "LICENSE" else name)
                 member.create_system = 3
                 member.external_attr = ((stat.S_IFLNK if name == symlink else stat.S_IFREG) | 0o644) << 16
-                archive.writestr(member, data)
+                archive.writestr(member, data, compress_type=compression)
         return path
 
     def test_extracts_the_exact_inventory(self):
         package = extract_package(self.archive(), self.root / "extracted")
         self.assertEqual({p.relative_to(package).as_posix(): p.read_bytes()
                           for p in package.rglob("*") if p.is_file() and p.name != "manifest.json"}, self.payloads)
+
+    def test_extracts_stored_package(self):
+        package = extract_package(self.archive(compression=ZIP_STORED), self.root / "extracted")
+        self.assertEqual((package / "LICENSE").read_bytes(), self.payloads["LICENSE"])
+
+    def test_rejects_unsupported_compression_before_extraction(self):
+        destination = self.root / "extracted"
+        with self.assertRaisesRegex(ValueError, "unsupported compression"):
+            extract_package(self.archive(compression=ZIP_BZIP2), destination)
+        self.assertFalse(destination.exists())
 
     def prepare_linux_package(self):
         self.payloads = {
