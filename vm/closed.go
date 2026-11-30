@@ -1,5 +1,6 @@
 // Package vm runs Splash artifacts in Go. It supports closed main execution
-// and the separately authorized stock lookup from a promoted Warehouse fixture.
+// and separately authorized stock lookup and order commitment from promoted
+// Warehouse artifacts.
 package vm
 
 import (
@@ -55,7 +56,7 @@ var (
 	// ErrNilContext indicates a nil invocation context.
 	ErrNilContext = errors.New("nil Splash invocation context")
 	// ErrInstanceBusy indicates another invocation is active on the same
-	// Instance or WarehouseReader.
+	// Instance, WarehouseReader or WarehouseCommitter.
 	ErrInstanceBusy = errors.New("Splash VM instance is busy")
 )
 
