@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"gosplash.dev/splash/internal/bytecode"
 	"gosplash.dev/splash/internal/compiler"
 	"gosplash.dev/splash/internal/vm"
 	"gosplash.dev/splash/internal/warehouse"
@@ -156,7 +157,7 @@ func TestPromotedFixtureOwnsPreparedPrograms(t *testing.T) {
 
 func TestPromotedFixtureReservationTargets(t *testing.T) {
 	artifacts := compilePromotedArtifacts(t)
-	load := func(revision string) *warehouse.PromotedFixture {
+	load := func(revision string) (*warehouse.PromotedFixture, [sha256.Size]byte) {
 		t.Helper()
 		files, pin := promotedTestEnvelope(t, artifacts, []byte("fixture transcript"), func(hosted, _ map[string]any) {
 			hosted["promotionRevision"] = revision
@@ -169,10 +170,10 @@ func TestPromotedFixtureReservationTargets(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return fixture
+		return fixture, sha256.Sum256(files["hostedReceipt"])
 	}
 	revision := strings.Repeat("c", 40)
-	fixture := load(revision)
+	fixture, receiptDigest := load(revision)
 	commit, err := fixture.NewCommitRuntime(io.Discard, limits)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +182,8 @@ func TestPromotedFixtureReservationTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := load(strings.Repeat("d", 40)).NewCommitRuntime(io.Discard, limits)
+	otherFixture, _ := load(strings.Repeat("d", 40))
+	other, err := otherFixture.NewCommitRuntime(io.Discard, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +208,8 @@ func TestPromotedFixtureReservationTargets(t *testing.T) {
 			t.Fatalf("different promoted target: calls = %d, error = %v", calls, err)
 		}
 	}
-	reloaded, err := load(revision).NewCommitRuntime(io.Discard, limits)
+	reloadedFixture, _ := load(revision)
+	reloaded, err := reloadedFixture.NewCommitRuntime(io.Discard, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,6 +219,40 @@ func TestPromotedFixtureReservationTargets(t *testing.T) {
 	quantities, receipt := stock.Snapshot()
 	if calls != 1 || receipt.ID != 1 || quantities[2307] != 6 || quantities[1412] != 6 {
 		t.Fatalf("matching promoted target: calls = %d, receipt = %+v, stock = %v", calls, receipt, quantities)
+	}
+
+	for _, test := range []struct {
+		role    string
+		runtime *vm.Runtime
+		lines   []vm.ReservationRequest
+	}{
+		{"commit", commit, lines},
+		{"shortage", shortage, []vm.ReservationRequest{{SKU: 2307, Quantity: 2}, {SKU: 1412, Quantity: 8}}},
+	} {
+		t.Run("exact measured "+test.role, func(t *testing.T) {
+			raw := artifacts[test.role]
+			program, err := bytecode.DecodeGovernedApplication(bytes.NewReader(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			measured, err := vm.NewPromotedReservationBatchRuntime(program, io.Discard, limits,
+				receiptDigest, test.role, sha256.Sum256(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			access, err := authorize(measured, test.lines, []int64{2307, 1412}, "measured-target")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dispatches := 0
+			access.Reserve = func(vm.ReservationBatchRequest) (vm.ReservationBatchResult, error) {
+				dispatches++
+				return vm.ReservationBatchResult{Outcome: vm.ReservationInsufficientStock}, nil
+			}
+			if err := test.runtime.RunMainWithHost(vm.HostAccess{ReservationBatch: access}); err != nil || dispatches != 1 {
+				t.Fatalf("measured target: dispatches = %d, error = %v", dispatches, err)
+			}
+		})
 	}
 }
 
