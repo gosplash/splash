@@ -13,6 +13,13 @@ func retainErasedTypeArguments(result, alternative types.Type) types.Type {
 			withErasure.ErasedTypeArguments = true
 			return &withErasure
 		}
+	case *types.ResultType:
+		if other, ok := alternative.(*types.ResultType); ok && other.ErasedTypeArguments &&
+			!resultType.ErasedTypeArguments && other.IsAssignableTo(resultType) {
+			withErasure := *resultType
+			withErasure.ErasedTypeArguments = true
+			return &withErasure
+		}
 	case *types.ListType:
 		if other, ok := alternative.(*types.ListType); ok {
 			element := retainErasedTypeArguments(resultType.Element, other.Element)

@@ -279,7 +279,7 @@ func Build(file *ast.File) *Graph {
 
 // BuildResolved builds nodes from the owning files and uses only the call
 // targets established by the type checker. Indirect calls produce no named edge.
-func BuildResolved(files []*ast.File, references map[ast.Expr]*ast.FunctionDecl, unresolved map[*ast.CallExpr]bool, matches map[*ast.MatchExpr]*ast.EnumDecl) *Graph {
+func BuildResolved(files []*ast.File, references map[ast.Expr]*ast.FunctionDecl, unresolved map[*ast.CallExpr]bool, matches map[*ast.MatchExpr]bool) *Graph {
 	return build(files, matches, func(call *ast.CallExpr, g *Graph) (string, bool) {
 		missing := unresolved[call]
 		g.hasUnresolved = g.hasUnresolved || missing
@@ -287,7 +287,7 @@ func BuildResolved(files []*ast.File, references map[ast.Expr]*ast.FunctionDecl,
 	})
 }
 
-func build(files []*ast.File, matches map[*ast.MatchExpr]*ast.EnumDecl, resolve func(*ast.CallExpr, *Graph) (string, bool)) *Graph {
+func build(files []*ast.File, matches map[*ast.MatchExpr]bool, resolve func(*ast.CallExpr, *Graph) (string, bool)) *Graph {
 	g := &Graph{
 		nodes:        make(map[string]*Node),
 		functionKeys: make(map[*ast.FunctionDecl]string),
@@ -347,7 +347,7 @@ func build(files []*ast.File, matches map[*ast.MatchExpr]*ast.EnumDecl, resolve 
 
 type callTargets struct {
 	resolve func(*ast.CallExpr) (string, bool)
-	matches map[*ast.MatchExpr]*ast.EnumDecl
+	matches map[*ast.MatchExpr]bool
 }
 
 // collectCalls walks a block statement and records all direct CallExpr targets.
@@ -429,7 +429,7 @@ func walkExprContext(expr ast.Expr, node *Node, targets callTargets, wholeStatem
 		walkExpr(e.Left, node, targets)
 		walkExpr(e.Right, node, targets)
 	case *ast.MatchExpr:
-		if targets.matches[e] == nil {
+		if !targets.matches[e] {
 			return
 		}
 		walkExpr(e.Subject, node, targets)

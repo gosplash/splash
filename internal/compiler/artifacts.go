@@ -12,6 +12,7 @@ import (
 	"gosplash.dev/splash/internal/compiler/internal/lowering"
 	"gosplash.dev/splash/internal/compiler/internal/toolschema"
 	"gosplash.dev/splash/internal/ir"
+	"gosplash.dev/splash/internal/types"
 	"gosplash.dev/splash/internal/vm"
 )
 
@@ -41,35 +42,39 @@ func (v *VerifiedProgram) emitGo(executable bool) (string, error) {
 		return "", ErrUnverifiedProgram
 	}
 	p := v.verified
-	var unsupportedEnumForms map[ast.Expr]bool
+	var unsupportedForms map[ast.Expr]string
 	for _, module := range p.modules {
-		if unsupportedEnumForms == nil && (len(module.EnumVariants) != 0 || len(module.EnumConstructors) != 0 || len(module.ExhaustiveMatches) != 0) {
-			unsupportedEnumForms = make(map[ast.Expr]bool)
+		if unsupportedForms == nil && (len(module.EnumVariants) != 0 || len(module.EnumConstructors) != 0 ||
+			len(module.ResultConstructors) != 0 || len(module.ExhaustiveMatches) != 0) {
+			unsupportedForms = make(map[ast.Expr]string)
 		}
 		for expr, variant := range module.EnumVariants {
 			if variant.Payload == nil {
-				unsupportedEnumForms[expr] = true
+				unsupportedForms[expr] = "unit enum constructors"
 			}
 		}
 		for expr := range module.EnumConstructors {
-			unsupportedEnumForms[expr] = true
+			unsupportedForms[expr] = "payload enum constructors"
 		}
-		for expr, declaration := range module.ExhaustiveMatches {
-			// The Go backend historically emitted an opaque stub for payload
-			// enum matches. Keep programs with dormant stubs buildable.
-			if !slices.ContainsFunc(declaration.Variants, func(variant ast.EnumVariant) bool { return variant.Payload != nil }) {
-				unsupportedEnumForms[expr] = true
+		for expr := range module.ResultConstructors {
+			unsupportedForms[expr] = "Result constructors"
+		}
+		for expr := range module.ExhaustiveMatches {
+			// Preserve dormant payload-enum and Result match stubs.
+			if enum, ok := module.Types[expr.Subject].(*types.EnumType); ok &&
+				!slices.ContainsFunc(enum.Declaration.Variants, func(variant ast.EnumVariant) bool { return variant.Payload != nil }) {
+				unsupportedForms[expr] = "match expressions"
 			}
 		}
 	}
 	source, err := codegen.NewGoBackend().Emit(p.merged, codegen.Options{
-		ApprovalCallers:      p.graph.Callers(p.graph.ApprovalFunctions()),
-		FunctionKey:          p.graph.FunctionKey,
-		FunctionReferences:   p.functionReferences,
-		UnsupportedEnumForms: unsupportedEnumForms,
-		PrintlnCalls:         p.printlnCalls,
-		LocalNames:           p.localNames,
-		Entry:                p.modules[len(p.modules)-1].File,
+		ApprovalCallers:    p.graph.Callers(p.graph.ApprovalFunctions()),
+		FunctionKey:        p.graph.FunctionKey,
+		FunctionReferences: p.functionReferences,
+		UnsupportedForms:   unsupportedForms,
+		PrintlnCalls:       p.printlnCalls,
+		LocalNames:         p.localNames,
+		Entry:              p.modules[len(p.modules)-1].File,
 	})
 	if err != nil {
 		return "", err

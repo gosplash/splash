@@ -20,12 +20,12 @@ type Options struct {
 	// approval-gated function. The backend widens their return signatures to (T, error).
 	ApprovalCallers map[string]bool
 	// FunctionKey and FunctionReferences are produced by analyzed compilation.
-	FunctionKey          func(*ast.FunctionDecl) string
-	FunctionReferences   map[ast.Expr]*ast.FunctionDecl
-	UnsupportedEnumForms map[ast.Expr]bool
-	PrintlnCalls         map[*ast.CallExpr]bool
-	LocalNames           map[string]bool
-	Entry                *ast.File
+	FunctionKey        func(*ast.FunctionDecl) string
+	FunctionReferences map[ast.Expr]*ast.FunctionDecl
+	UnsupportedForms   map[ast.Expr]string
+	PrintlnCalls       map[*ast.CallExpr]bool
+	LocalNames         map[string]bool
+	Entry              *ast.File
 }
 
 // Backend emits source text for the existing Go build path.
@@ -43,7 +43,7 @@ func (b *goBackend) Emit(f *ast.File, opts Options) (string, error) {
 	e.SetApprovalCallers(opts.ApprovalCallers)
 	e.declarationKey = opts.FunctionKey
 	e.functionReferences = opts.FunctionReferences
-	e.unsupportedEnumForms = opts.UnsupportedEnumForms
+	e.unsupportedForms = opts.UnsupportedForms
 	e.printlnCalls = opts.PrintlnCalls
 	if opts.FunctionKey != nil {
 		e.prepareFunctionNames(f, opts.Entry, opts.LocalNames)
@@ -57,20 +57,20 @@ func (b *goBackend) Emit(f *ast.File, opts Options) (string, error) {
 
 // Emitter accumulates Go source for a single Splash file.
 type Emitter struct {
-	body                 strings.Builder
-	imports              map[string]bool
-	indent               int
-	needsCoalesce        bool
-	needsApproval        bool
-	approvalHelperName   string
-	moduleNamespaces     map[string]bool
-	declarationKey       func(*ast.FunctionDecl) string
-	functionNames        map[*ast.FunctionDecl]string
-	functionReferences   map[ast.Expr]*ast.FunctionDecl
-	unsupportedEnumForms map[ast.Expr]bool
-	printlnCalls         map[*ast.CallExpr]bool
-	mainFunction         *ast.FunctionDecl
-	unsupported          error
+	body               strings.Builder
+	imports            map[string]bool
+	indent             int
+	needsCoalesce      bool
+	needsApproval      bool
+	approvalHelperName string
+	moduleNamespaces   map[string]bool
+	declarationKey     func(*ast.FunctionDecl) string
+	functionNames      map[*ast.FunctionDecl]string
+	functionReferences map[ast.Expr]*ast.FunctionDecl
+	unsupportedForms   map[ast.Expr]string
+	printlnCalls       map[*ast.CallExpr]bool
+	mainFunction       *ast.FunctionDecl
+	unsupported        error
 
 	// Phase 4b: approval cascade
 	approveFns     map[string]bool              // approval-gated function names (built in EmitFile pre-pass)

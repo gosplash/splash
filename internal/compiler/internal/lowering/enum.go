@@ -4,6 +4,7 @@ import (
 	"gosplash.dev/splash/internal/ast"
 	"gosplash.dev/splash/internal/ir"
 	"gosplash.dev/splash/internal/typechecker"
+	"gosplash.dev/splash/internal/types"
 )
 
 func enumFor(module *typechecker.TypedFile, declaration *ast.EnumDecl, kinds *valueKinds) (ir.Enum, error) {
@@ -12,7 +13,11 @@ func enumFor(module *typechecker.TypedFile, declaration *ast.EnumDecl, kinds *va
 		if variant.Payload == nil {
 			continue
 		}
-		kind := kinds.annotation(module, variant.Payload)
+		named, ok := variant.Payload.(*ast.NamedTypeExpr)
+		if !ok || len(named.TypeArgs) != 0 {
+			return ir.Enum{}, unsupported(variant.Pos, "VM enum payload requires a scalar or a plain nominal record")
+		}
+		kind := kinds.annotation(module, named)
 		if !ir.IsPrimitiveValue(kind) && (kind < ir.RecordBase || kind >= ir.EnumBase) {
 			return ir.Enum{}, unsupported(variant.Pos, "VM enum payload requires a scalar or a plain nominal record")
 		}
@@ -24,11 +29,58 @@ func enumFor(module *typechecker.TypedFile, declaration *ast.EnumDecl, kinds *va
 	return enum, nil
 }
 
-func (b *functionBuilder) matchEnum(expr *ast.MatchExpr, result ir.Kind) (int, error) {
-	declaration := b.module.ExhaustiveMatches[expr]
-	kind := b.kinds.enums[declaration]
-	if kind == 0 || result == 0 || result == ir.Void || len(expr.Arms) != len(declaration.Variants) {
-		return -1, unsupported(expr.Pos(), "VM requires a checked exhaustive enum match and a supported result type")
+func (kinds *valueKinds) result(result *types.ResultType) ir.Kind {
+	if result.ErasedTypeArguments {
+		return 0
+	}
+	var pair [2]ir.Kind
+	for i, payload := range []types.Type{result.Ok, result.Err} {
+		switch payload := payload.(type) {
+		case *types.PrimitiveType:
+			pair[i] = kinds.value(payload)
+			if !ir.IsPrimitiveValue(pair[i]) {
+				return 0
+			}
+		case *types.NamedType:
+			pair[i] = kinds.records[payload.Declaration]
+			if pair[i] == 0 || payload.ErasedTypeArguments {
+				return 0
+			}
+		default:
+			return 0
+		}
+	}
+	if kind := kinds.results[pair]; kind != 0 {
+		return kind
+	}
+	kind := ir.EnumKind(len(kinds.enumSchemas))
+	if kind != 0 {
+		if kinds.results == nil {
+			kinds.results = make(map[[2]ir.Kind]ir.Kind)
+		}
+		kinds.results[pair] = kind
+		kinds.enumSchemas = append(kinds.enumSchemas, ir.Enum{VariantCount: 2, Payloads: pair[:]})
+	}
+	return kind
+}
+
+func (b *functionBuilder) makeVariant(call *ast.CallExpr, op ir.Instruction, index int, payload ir.Kind) (int, error) {
+	if len(call.Args) != 1 || payload == 0 || b.kinds.value(b.module.Types[call.Args[0]]) != payload {
+		return -1, unsupported(call.Pos(), "VM requires the exact constructor payload type")
+	}
+	value, err := b.valueAs(call.Args[0], payload)
+	if err != nil {
+		return -1, err
+	}
+	op.Op, op.Index, op.Args = ir.MakeEnum, index, []int{value}
+	return b.emit(op), nil
+}
+
+func (b *functionBuilder) matchVariants(expr *ast.MatchExpr, result ir.Kind) (int, error) {
+	expected := b.module.ExhaustiveMatches[expr]
+	kind := b.kinds.value(b.module.Types[expr.Subject])
+	if expected == 0 || !ir.IsEnumKind(kind) || result == 0 || result == ir.Void || len(expr.Arms) != expected {
+		return -1, unsupported(expr.Pos(), "VM requires a checked exhaustive variant match and a supported result type")
 	}
 	subject, err := b.valueAs(expr.Subject, kind)
 	if err != nil {
@@ -41,20 +93,19 @@ func (b *functionBuilder) matchEnum(expr *ast.MatchExpr, result ir.Kind) (int, e
 	b.emit(ir.Instruction{Op: ir.Store, Type: ir.Void, Index: subjectSlot, Args: []int{subject}, Source: source})
 	join := b.addBlock()
 	for index, arm := range expr.Arms {
-		pattern, ok := b.module.EnumPatterns[arm.Pattern]
-		variant := pattern.Variant
-		if !ok || variant.Declaration != declaration {
-			return -1, unsupported(arm.Pos, "VM requires a checked variant pattern of the subject enum")
+		pattern, ok := b.module.MatchPatterns[arm.Pattern]
+		if !ok {
+			return -1, unsupported(arm.Pos, "VM requires a checked variant pattern of the subject")
 		}
 		next := -1
 		if index+1 < len(expr.Arms) {
 			loaded := b.emit(ir.Instruction{Op: ir.Load, Type: kind, Index: subjectSlot, Source: arm.Pos})
 			var test int
-			if variant.Payload == nil {
-				tag := b.emit(ir.Instruction{Op: ir.EnumConst, Type: kind, Index: variant.Index, Source: arm.Pos})
+			if pattern.Payload == nil {
+				tag := b.emit(ir.Instruction{Op: ir.EnumConst, Type: kind, Index: pattern.Index, Source: arm.Pos})
 				test = b.emit(ir.Instruction{Op: ir.EnumEqual, Type: ir.Bool, Args: []int{loaded, tag}, Source: arm.Pos})
 			} else {
-				test = b.emit(ir.Instruction{Op: ir.EnumIs, Type: ir.Bool, Index: variant.Index, Args: []int{loaded}, Source: arm.Pos})
+				test = b.emit(ir.Instruction{Op: ir.EnumIs, Type: ir.Bool, Index: pattern.Index, Args: []int{loaded}, Source: arm.Pos})
 			}
 			selected := b.addBlock()
 			next = b.addBlock()
@@ -64,12 +115,12 @@ func (b *functionBuilder) matchEnum(expr *ast.MatchExpr, result ir.Kind) (int, e
 		// The final arm covers the sole remaining ordinal. All compiled enum
 		// constructors and host values have already established valid ordinals.
 		if pattern.Binding != nil {
-			payload := b.kinds.value(variant.Payload)
+			payload := b.kinds.value(pattern.Payload)
 			if payload == 0 {
 				return -1, unsupported(arm.Pos, "VM requires a supported matched payload type")
 			}
 			loaded := b.emit(ir.Instruction{Op: ir.Load, Type: kind, Index: subjectSlot, Source: arm.Pos})
-			value := b.emit(ir.Instruction{Op: ir.EnumPayload, Type: payload, Index: variant.Index, Args: []int{loaded}, Source: arm.Pos})
+			value := b.emit(ir.Instruction{Op: ir.EnumPayload, Type: payload, Index: pattern.Index, Args: []int{loaded}, Source: arm.Pos})
 			slot := len(b.fn.Locals)
 			b.fn.Locals = append(b.fn.Locals, payload)
 			b.slots[typechecker.LocalBinding{Match: pattern.Binding}] = slot
