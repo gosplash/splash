@@ -17,9 +17,10 @@ type EnumVariantRef struct {
 	Payload     types.Type
 }
 
-// EnumPattern records the resolved variant and optional lexical binding.
-type EnumPattern struct {
-	Variant EnumVariantRef
+// MatchPattern records a variant of the checked subject and its lexical binding.
+type MatchPattern struct {
+	Index   int
+	Payload types.Type
 	Binding *ast.Ident
 }
 
@@ -78,15 +79,16 @@ func (tc *TypeChecker) checkEnumDecl(decl *ast.EnumDecl, typed *TypedFile) {
 
 func supportsEnumPayload(syntax ast.TypeExpr, payload types.Type) bool {
 	named, ok := syntax.(*ast.NamedTypeExpr)
-	if !ok || len(named.TypeArgs) != 0 {
-		return false
-	}
+	return ok && len(named.TypeArgs) == 0 && supportsVariantPayload(payload)
+}
+
+func supportsVariantPayload(payload types.Type) bool {
 	switch payload {
 	case types.Int, types.Bool, types.String:
 		return true
 	}
 	record, ok := payload.(*types.NamedType)
-	return ok && record.Declaration != nil && len(record.Declaration.TypeParams) == 0
+	return ok && record.Declaration != nil && !record.ErasedTypeArguments && len(record.Declaration.TypeParams) == 0
 }
 
 func (tc *TypeChecker) checkEnumVariant(expr *ast.MemberExpr, enum *types.EnumType, typed *TypedFile, context exprContext) types.Type {
@@ -138,9 +140,7 @@ func (tc *TypeChecker) checkEnumConstructor(call *ast.CallExpr, member *ast.Memb
 	}
 }
 
-// checkEnumPattern resolves explicit variants before treating a pattern as
-// legacy. A qualified call with the wrong variant or arity is still an error.
-func (tc *TypeChecker) checkEnumPattern(expr ast.Expr, enum *types.EnumType, env *Env, typed *TypedFile, typeParams map[string]types.Type) (EnumPattern, bool) {
+func patternMember(expr ast.Expr) (*ast.MemberExpr, *ast.CallExpr, bool) {
 	member, _ := expr.(*ast.MemberExpr)
 	call, called := expr.(*ast.CallExpr)
 	nested := false
@@ -156,77 +156,106 @@ func (tc *TypeChecker) checkEnumPattern(expr ast.Expr, enum *types.EnumType, env
 		}
 		member, _ = callee.(*ast.MemberExpr)
 	}
+	return member, call, nested
+}
+
+// checkEnumPattern resolves explicit variants before treating a pattern as
+// legacy. A qualified call with the wrong variant or arity is still an error.
+func (tc *TypeChecker) checkEnumPattern(expr ast.Expr, enum *types.EnumType, env *Env, typed *TypedFile, typeParams map[string]types.Type) (*MatchPattern, bool) {
+	member, call, nested := patternMember(expr)
 	if member == nil {
 		if _, binding := expr.(*ast.Ident); binding || enum.Payloads != nil {
-			return EnumPattern{}, true
+			return nil, true
 		}
 		tc.checkExpr(expr, env, typed, typeParams)
-		return EnumPattern{}, false
+		return nil, false
 	}
 
 	tc.checkExprInContext(member, env, typed, typeParams, patternExpr)
 	variant, resolved := typed.EnumVariants[member]
 	if !resolved {
-		return EnumPattern{}, enum.Payloads != nil
+		return nil, enum.Payloads != nil
 	}
 	if variant.Declaration != enum.Declaration {
 		tc.enumErrorf(expr.Pos(), "match pattern belongs to a different enum")
-		return EnumPattern{}, false
+		return nil, false
 	}
-	if !called {
+	if call == nil {
 		if variant.Payload != nil {
 			tc.enumErrorf(expr.Pos(), "enum variant %q has a payload and its pattern requires one binding", member.Member)
-			return EnumPattern{}, false
+			return nil, false
 		}
-		return EnumPattern{Variant: variant}, false
+		return &MatchPattern{Index: variant.Index}, false
 	}
 	if variant.Payload == nil {
 		tc.enumErrorf(expr.Pos(), "unit enum variant %q is a value and cannot be called", member.Member)
-		return EnumPattern{}, false
+		return nil, false
 	}
 	if nested {
 		tc.enumErrorf(expr.Pos(), "enum variant %q pattern cannot contain nested calls", member.Member)
-		return EnumPattern{}, false
+		return nil, false
 	}
 	if len(call.Args) != 1 || len(call.TypeArgs) != 0 {
 		tc.enumErrorf(expr.Pos(), "enum variant %q pattern requires exactly one payload argument and no type arguments", member.Member)
-		return EnumPattern{}, false
+		return nil, false
 	}
 	bound, binding := call.Args[0].(*ast.Ident)
 	if !binding || !supportsEnumPayload(enum.Declaration.Variants[variant.Index].Payload, variant.Payload) {
-		return EnumPattern{}, true
+		return nil, true
 	}
 	if bound.Name == "_" {
 		bound = nil
 	}
-	return EnumPattern{Variant: variant, Binding: bound}, false
+	return &MatchPattern{Index: variant.Index, Payload: variant.Payload, Binding: bound}, false
 }
 
 func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFile, typeParams map[string]types.Type) types.Type {
 	facts, diagnostics := *tc.currentFacts, len(tc.diags)
 	subject := tc.checkExprInContext(expr.Subject, env, typed, typeParams, namespaceExpr)
-	enum, isEnum := subject.(*types.EnumType)
-	if !isEnum {
+	var names []string
+	var subjectName string
+	var checkPattern func(ast.Expr) (*MatchPattern, bool)
+	var matchErrorf func(token.Position, string, ...any)
+	var legacy bool
+	switch subject := subject.(type) {
+	case *types.EnumType:
+		names = make([]string, len(subject.Declaration.Variants))
+		legacy = len(names) == 0
+		for index, variant := range subject.Declaration.Variants {
+			names[index] = variant.Name
+			if variant.Payload != nil && !supportsEnumPayload(variant.Payload, subject.Payloads[index]) {
+				legacy = true
+			}
+		}
+		if enumNamespace(expr.Subject, subject, env, typed) != nil {
+			tc.enumErrorf(expr.Subject.Pos(), "enum type %s is not a value", subject.TypeName())
+		}
+		subjectName = subject.TypeName()
+		matchErrorf = tc.enumErrorf
+		checkPattern = func(pattern ast.Expr) (*MatchPattern, bool) {
+			return tc.checkEnumPattern(pattern, subject, env, typed, typeParams)
+		}
+	case *types.ResultType:
+		if !supportsResult(subject) {
+			return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
+		}
+		names = resultVariantNames[:]
+		subjectName = "Result"
+		matchErrorf = tc.resultErrorf
+		checkPattern = func(pattern ast.Expr) (*MatchPattern, bool) {
+			return tc.checkResultPattern(pattern, subject, env)
+		}
+	default:
 		return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
 	}
-	legacy := len(enum.Declaration.Variants) == 0
-	for index, payload := range enum.Payloads {
-		if payload != nil && !supportsEnumPayload(enum.Declaration.Variants[index].Payload, payload) {
-			legacy = true
-			break
-		}
-	}
-	if enumNamespace(expr.Subject, subject, env, typed) != nil {
-		tc.enumErrorf(expr.Subject.Pos(), "enum type %s is not a value", enum.TypeName())
-	}
 	subjectFacts, patternDiagnostics := *tc.currentFacts, len(tc.diags)
-	patterns := make([]EnumPattern, len(expr.Arms))
+	patterns := make([]*MatchPattern, len(expr.Arms))
 	hasCheckedArm := false
 	for index, arm := range expr.Arms {
-		pattern, opaque := tc.checkEnumPattern(arm.Pattern, enum, env, typed, typeParams)
+		pattern, opaque := checkPattern(arm.Pattern)
 		patterns[index] = pattern
 		legacy = legacy || opaque
-		hasCheckedArm = hasCheckedArm || pattern.Variant.Declaration != nil
+		hasCheckedArm = hasCheckedArm || pattern != nil
 	}
 	if legacy {
 		if !hasCheckedArm {
@@ -234,40 +263,41 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		}
 		// Legacy lowering never evaluates the probed pattern expressions.
 		*tc.currentFacts = subjectFacts
-		tc.retainEnumDiagnostics(patternDiagnostics)
+		tc.retainVariantDiagnostics(patternDiagnostics)
 	}
-	if typed.EnumMatches == nil {
-		typed.EnumMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
+	if typed.CheckedMatches == nil {
+		typed.CheckedMatches = make(map[*ast.MatchExpr]bool)
 	}
-	typed.EnumMatches[expr] = enum.Declaration
-	seen := make([]bool, len(enum.Declaration.Variants))
+	typed.CheckedMatches[expr] = true
+	seen := make([]bool, len(names))
 	var result types.Type
 	// Variant-only matches contribute every arm to source verification.
 	// With legacy patterns, probe only the explicit variant arms for errors.
 	for index, arm := range expr.Arms {
 		pattern := patterns[index]
-		variant := pattern.Variant
-		if legacy && variant.Declaration == nil {
+		if legacy && pattern == nil {
 			continue
 		}
 		armEnv := env
-		if pattern.Binding != nil {
+		if pattern != nil && pattern.Binding != nil {
 			armEnv = NewEnv(env)
-			armEnv.symbols[pattern.Binding.Name] = binding{typ: variant.Payload, local: LocalBinding{Match: pattern.Binding}}
+			armEnv.symbols[pattern.Binding.Name] = binding{typ: pattern.Payload, local: LocalBinding{Match: pattern.Binding}}
 		}
 		body := tc.checkExpr(arm.Body, armEnv, typed, typeParams)
 		switch {
-		case variant.Declaration == nil:
-			tc.enumErrorf(arm.Pos, "match pattern must name a unit enum variant")
-		case seen[variant.Index]:
-			tc.enumErrorf(arm.Pos, "duplicate match pattern for %q", variant.Declaration.Variants[variant.Index].Name)
+		case pattern == nil:
+			if _, isEnum := subject.(*types.EnumType); isEnum {
+				tc.enumErrorf(arm.Pos, "match pattern must name a unit enum variant")
+			}
+		case seen[pattern.Index]:
+			matchErrorf(arm.Pos, "duplicate match pattern for %q", names[pattern.Index])
 		default:
-			seen[variant.Index] = true
+			seen[pattern.Index] = true
 			if !legacy {
-				if typed.EnumPatterns == nil {
-					typed.EnumPatterns = make(map[ast.Expr]EnumPattern)
+				if typed.MatchPatterns == nil {
+					typed.MatchPatterns = make(map[ast.Expr]MatchPattern)
 				}
-				typed.EnumPatterns[arm.Pattern] = pattern
+				typed.MatchPatterns[arm.Pattern] = *pattern
 			}
 		}
 		if legacy {
@@ -276,11 +306,11 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		if !resolvedMatchResult(body) {
 			tc.markEffectGap(arm.Body.Pos(), "unresolved match arm result")
 		} else if body == types.Void {
-			tc.enumErrorf(arm.Body.Pos(), "match arms must produce a value")
+			matchErrorf(arm.Body.Pos(), "match arms must produce a value")
 		} else if result == nil {
 			result = body
 		} else if !body.IsAssignableTo(result) || !result.IsAssignableTo(body) {
-			tc.enumErrorf(arm.Body.Pos(), "cannot use %s as match arm result of type %s", body.TypeName(), result.TypeName())
+			matchErrorf(arm.Body.Pos(), "cannot use %s as match arm result of type %s", body.TypeName(), result.TypeName())
 		} else {
 			result = retainErasedTypeArguments(result, body)
 		}
@@ -291,7 +321,7 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 	}
 	for index, covered := range seen {
 		if !covered {
-			tc.enumErrorf(expr.Pos(), "nonexhaustive match, missing %s.%s", enum.TypeName(), enum.Declaration.Variants[index].Name)
+			matchErrorf(expr.Pos(), "nonexhaustive match, missing %s.%s", subjectName, names[index])
 			return types.Unknown
 		}
 	}
@@ -300,26 +330,26 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 	}
 	if len(tc.diags) == diagnostics && len(tc.currentFacts.Gaps) == len(facts.Gaps) {
 		if typed.ExhaustiveMatches == nil {
-			typed.ExhaustiveMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
+			typed.ExhaustiveMatches = make(map[*ast.MatchExpr]int)
 		}
-		typed.ExhaustiveMatches[expr] = enum.Declaration
+		typed.ExhaustiveMatches[expr] = len(names)
 	}
 	return result
 }
 
-// Keep the caller's selected facts and any specific enum diagnostics from
+// Keep the caller's selected facts and specific checked variant diagnostics from
 // the probe. The remaining legacy expression leaves coverage incomplete.
 func (tc *TypeChecker) markOpaqueMatch(pos token.Position, facts effects.FunctionFacts, diagnostics int) types.Type {
 	*tc.currentFacts = facts
-	tc.retainEnumDiagnostics(diagnostics)
+	tc.retainVariantDiagnostics(diagnostics)
 	tc.markEffectGap(pos, "unsupported expression")
 	return types.Unknown
 }
 
-func (tc *TypeChecker) retainEnumDiagnostics(diagnostics int) {
+func (tc *TypeChecker) retainVariantDiagnostics(diagnostics int) {
 	keep := tc.diags[:diagnostics]
 	for _, diag := range tc.diags[diagnostics:] {
-		if diag.Code == diagnostic.InvalidEnumExpression {
+		if diag.Code == diagnostic.InvalidEnumExpression || diag.Code == diagnostic.InvalidResultExpression {
 			keep = append(keep, diag)
 		}
 	}

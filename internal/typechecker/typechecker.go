@@ -25,11 +25,12 @@ type TypedFile struct {
 	FunctionReferences map[ast.Expr]*ast.FunctionDecl
 	EnumVariants       map[*ast.MemberExpr]EnumVariantRef
 	EnumConstructors   map[*ast.CallExpr]EnumVariantRef
-	EnumPatterns       map[ast.Expr]EnumPattern
-	// EnumMatches identifies analyzed arms even when the match has no typed result.
-	EnumMatches map[*ast.MatchExpr]*ast.EnumDecl
-	// ExhaustiveMatches identifies fully checked matches for artifact lowering.
-	ExhaustiveMatches map[*ast.MatchExpr]*ast.EnumDecl
+	ResultConstructors map[*ast.CallExpr]int
+	MatchPatterns      map[ast.Expr]MatchPattern
+	// CheckedMatches identifies analyzed arms even when the match has no typed result.
+	CheckedMatches map[*ast.MatchExpr]bool
+	// ExhaustiveMatches counts the variants of a fully checked match.
+	ExhaustiveMatches map[*ast.MatchExpr]int
 	LocalReferences   map[*ast.Ident]LocalBinding
 	PrintlnCalls      map[*ast.CallExpr]bool
 	UnresolvedCalls   map[*ast.CallExpr]bool
@@ -542,20 +543,29 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 			valType = contextualizeLiteral(typed, s.Value, valType, declType)
 			if declType == types.Unknown {
 				tc.errorf(s.Type.Pos(), "unknown type %q", s.Type.String())
-			} else if !valType.IsAssignableTo(declType) {
+			} else if !isAssignable(valType, declType) {
 				tc.typeMismatch(s.Pos(), declType, valType, "cannot assign %s to %s")
 			}
-			env.symbols[s.Name] = binding{typ: declType, local: LocalBinding{Let: s}}
+			localType := retainErasedTypeArguments(declType, valType)
+			env.symbols[s.Name] = binding{typ: localType, local: LocalBinding{Let: s}}
 		} else {
 			env.symbols[s.Name] = binding{typ: valType, local: LocalBinding{Let: s}}
 		}
 	case *ast.ReturnStmt:
-		if s.Value != nil {
-			valType := tc.checkExpr(s.Value, env, typed, typeParamEnv)
-			valType = contextualizeLiteral(typed, s.Value, valType, returnType)
-			if returnType != types.Void && returnType != types.Unknown && valType != types.Unknown && !valType.IsAssignableTo(returnType) {
-				tc.typeMismatch(s.Pos(), returnType, valType, "cannot return %s from function returning %s")
+		result, isResult := returnType.(*types.ResultType)
+		if s.Value == nil {
+			if isResult && supportsResult(result) {
+				tc.resultErrorf(s.Pos(), "must return %s with a value", result.TypeName())
 			}
+			return
+		}
+		if isResult && tc.checkResultReturn(s.Value, result, env, typed, typeParamEnv) {
+			return
+		}
+		valType := tc.checkExpr(s.Value, env, typed, typeParamEnv)
+		valType = contextualizeLiteral(typed, s.Value, valType, returnType)
+		if returnType != types.Void && returnType != types.Unknown && valType != types.Unknown && !isAssignable(valType, returnType) {
+			tc.typeMismatch(s.Pos(), returnType, valType, "cannot return %s from function returning %s")
 		}
 	case *ast.ExprStmt:
 		tc.checkExpr(s.Expr, env, typed, typeParamEnv)
@@ -872,8 +882,12 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 			argTypes[i] = contextualizeLiteral(typed, e.Args[i], argTypes[i], param)
 			record, isRecord := param.(*types.NamedType)
 			_, isEnum := param.(*types.EnumType)
-			if (isEnum || isRecord && record.Declaration != nil) && argTypes[i] != types.Unknown &&
-				!argTypes[i].IsAssignableTo(param) && !acceptsGoNilEnum(e.Args[i], param) {
+			if argTypes[i] == types.Unknown {
+				continue
+			}
+			result, isResult := param.(*types.ResultType)
+			if (isEnum || isRecord && record.Declaration != nil || isResult && supportsResult(result)) &&
+				!isAssignable(argTypes[i], param) && !acceptsGoNilEnum(e.Args[i], param) {
 				tc.errorf(e.Args[i].Pos(), "cannot pass %s as argument %d of type %s", argTypes[i].TypeName(), i+1, param.TypeName())
 			}
 		}
@@ -957,10 +971,12 @@ func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]
 			return &types.ListType{Element: tc.resolveTypeExpr(e.TypeArgs[0], typeParams, reportAmbiguity)}
 		}
 		if e.Name == "Result" && len(e.TypeArgs) == 2 {
-			return &types.ResultType{
+			result := &types.ResultType{
 				Ok:  tc.resolveTypeExpr(e.TypeArgs[0], typeParams, reportAmbiguity),
 				Err: tc.resolveTypeExpr(e.TypeArgs[1], typeParams, reportAmbiguity),
 			}
+			result.ErasedTypeArguments = !types.RetainsTypeArguments(e, result)
+			return result
 		}
 		if t := tc.resolveTypeName(e.Name, e.Pos(), reportAmbiguity); t != nil {
 			if record, ok := t.(*types.NamedType); ok && record.Declaration != nil && len(e.TypeArgs) != 0 {

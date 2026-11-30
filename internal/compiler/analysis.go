@@ -84,7 +84,7 @@ func Analyze(path string) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
 	program.printlnCalls = make(map[*ast.CallExpr]bool)
 	program.localNames = make(map[string]bool)
 	unresolved := make(map[*ast.CallExpr]bool)
-	var matches map[*ast.MatchExpr]*ast.EnumDecl
+	var matches map[*ast.MatchExpr]bool
 	var effectFacts []effects.FunctionFacts
 	for _, module := range program.modules {
 		files = append(files, module.File)
@@ -92,11 +92,11 @@ func Analyze(path string) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
 		maps.Copy(program.printlnCalls, module.PrintlnCalls)
 		maps.Copy(program.localNames, module.LocalNames)
 		maps.Copy(unresolved, module.UnresolvedCalls)
-		if len(module.EnumMatches) != 0 {
+		if len(module.CheckedMatches) != 0 {
 			if matches == nil {
-				matches = make(map[*ast.MatchExpr]*ast.EnumDecl)
+				matches = make(map[*ast.MatchExpr]bool)
 			}
-			maps.Copy(matches, module.EnumMatches)
+			maps.Copy(matches, module.CheckedMatches)
 		}
 		effectFacts = append(effectFacts, module.EffectFacts...)
 	}

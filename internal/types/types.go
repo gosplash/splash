@@ -184,6 +184,8 @@ func (o *OptionalType) Classification() Classification {
 type ResultType struct {
 	Ok  Type
 	Err Type
+	// ErasedTypeArguments records unresolved applications within the declared pair.
+	ErasedTypeArguments bool
 }
 
 func (r *ResultType) TypeName() string {

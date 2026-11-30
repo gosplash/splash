@@ -4,7 +4,7 @@ import "slices"
 
 const EnumBase Kind = 1 << 29
 
-// Enum describes a nominal enum with declaration-order ordinals. A nil
+// Enum describes a sum type with fixed variant ordinals. A nil
 // Payloads slice denotes an enum with only unit variants. In a nonnil slice,
 // zero in a variant slot denotes a unit variant.
 type Enum struct {

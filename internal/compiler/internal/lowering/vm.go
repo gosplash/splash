@@ -115,7 +115,7 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 		if err != nil {
 			return ir.Program{}, err
 		}
-		program.Enums = append(program.Enums, enum)
+		kinds.enumSchemas = append(kinds.enumSchemas, enum)
 	}
 
 	for id, owned := range declarations {
@@ -156,6 +156,7 @@ func LowerVM(modules []*typechecker.TypedFile) (ir.Program, error) {
 			builder.terminate(ir.Terminator{Op: ir.Return, Value: -1, Source: fn.Pos()})
 		}
 	}
+	program.Enums = kinds.enumSchemas
 	program.Composites = kinds.composites
 	return program, nil
 }
@@ -167,6 +168,9 @@ func recordFor(module *typechecker.TypedFile, decl *ast.TypeDecl, kinds *valueKi
 	var record ir.Record
 	seen := make(map[string]bool, len(decl.Fields))
 	for _, field := range decl.Fields {
+		if _, result := module.Types[field.Type].(*types.ResultType); result {
+			return ir.Record{}, unsupported(field.Pos(), "VM does not support Result record fields")
+		}
 		kind := kinds.annotation(module, field.Type)
 		fieldKind := ir.IsPrimitiveValue(kind) || kind >= ir.RecordBase
 		if !fieldKind || field.Default != nil || len(field.Annotations) != 0 {
@@ -201,13 +205,21 @@ func signatureFor(module *typechecker.TypedFile, fn *ast.FunctionDecl, kinds *va
 }
 
 type valueKinds struct {
-	records    map[*ast.TypeDecl]ir.Kind
-	enums      map[*ast.EnumDecl]ir.Kind
-	composites ir.CompositeTypes
-	interned   map[ir.CompositeType]ir.Kind
+	records     map[*ast.TypeDecl]ir.Kind
+	enums       map[*ast.EnumDecl]ir.Kind
+	enumSchemas []ir.Enum
+	results     map[[2]ir.Kind]ir.Kind
+	composites  ir.CompositeTypes
+	interned    map[ir.CompositeType]ir.Kind
 }
 
 func (kinds *valueKinds) annotation(module *typechecker.TypedFile, expr ast.TypeExpr) ir.Kind {
+	if result, ok := module.Types[expr].(*types.ResultType); ok {
+		if !types.RetainsTypeArguments(expr, result) {
+			return 0
+		}
+		return kinds.result(result)
+	}
 	// The checked type establishes identity. The syntax rules out erased type
 	// arguments except for list nesting, where the checker preserves them.
 	for payload := expr; ; {
@@ -256,6 +268,8 @@ func (kinds *valueKinds) value(typ types.Type) ir.Kind {
 		return kinds.records[typ.Declaration]
 	case *types.EnumType:
 		return kinds.enums[typ.Declaration]
+	case *types.ResultType:
+		return kinds.result(typ)
 	default:
 		return 0
 	}
@@ -498,7 +512,7 @@ func (b *functionBuilder) expression(expr ast.Expr) (int, error) {
 	case *ast.NullCoalesceExpr:
 		return b.coalesce(expr, op.Type)
 	case *ast.MatchExpr:
-		return b.matchEnum(expr, op.Type)
+		return b.matchVariants(expr, op.Type)
 	case *ast.MemberExpr:
 		if expr.Optional {
 			return -1, unsupported(expr.Pos(), "VM does not support optional member access")
@@ -801,17 +815,17 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 		return -1, unsupported(call.Pos(), "VM does not support explicit type arguments")
 	}
 	if variant, ok := b.module.EnumConstructors[call]; ok {
-		payload := b.kinds.value(variant.Payload)
-		if op.Type == 0 || op.Type != b.kinds.enums[variant.Declaration] || len(call.Args) != 1 ||
-			payload == 0 || b.kinds.value(b.module.Types[call.Args[0]]) != payload {
-			return -1, unsupported(call.Pos(), "VM requires the exact enum constructor payload")
+		if op.Type == 0 || op.Type != b.kinds.enums[variant.Declaration] {
+			return -1, unsupported(call.Pos(), "VM requires the exact enum constructor type")
 		}
-		value, err := b.valueAs(call.Args[0], payload)
-		if err != nil {
-			return -1, err
+		return b.makeVariant(call, op, variant.Index, b.kinds.value(variant.Payload))
+	}
+	if index, ok := b.module.ResultConstructors[call]; ok {
+		schema, found := ir.EnumFor(b.kinds.enumSchemas, op.Type)
+		if !found || !schema.HasVariant(index) {
+			return -1, unsupported(call.Pos(), "VM requires supported Result payload types")
 		}
-		op.Op, op.Index, op.Args = ir.MakeEnum, variant.Index, []int{value}
-		return b.emit(op), nil
+		return b.makeVariant(call, op, index, schema.VariantPayload(index))
 	}
 	var params []ir.Kind
 	if b.module.PrintlnCalls[call] {
