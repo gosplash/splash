@@ -86,3 +86,16 @@ A missing attestation or a mismatch in the archive bytes or any identity pin mus
 | Kotlin/JVM | Add `kotlin/SplashVM.jar` and the Kotlin standard library to the Java 25 classpath. Use `--enable-native-access=ALL-UNNAMED --illegal-native-access=deny` for classpath consumers. Pass the path of `lib/libsplash_vm.dylib` on macOS or `lib/libsplash_vm.so` on Linux to `SplashVM.open`. |
 
 See the [C, Swift, and Kotlin consumer commands](../docs/design/splash-ir-and-vm.md#closed-c-abi-v1) for examples. The [iOS Simulator](swift/README.md) has separate source conformance instructions.
+
+## Run the Android arm64 native probe
+
+Use an Android arm64 emulator with API 24 or later and ADB `shell_v2` support, the Android NDK LLVM host binaries, a local Go toolchain matching `go.mod`, and a prebuilt host Splash CLI. Boot the emulator and use `adb devices` to select its explicit serial. Set `NDK_BIN` to the NDK's `toolchains/llvm/prebuilt/<host>/bin` directory and `ADB` to the platform-tools `adb` executable.
+
+```sh
+python3 -B bindings/android/conformance.py /absolute/path/to/splash \
+  --ndk-bin "$NDK_BIN" --adb "$ADB" --serial emulator-5554
+```
+
+The probe builds the closed C ABI shared library and two native executables for Android arm64 with API 24 as the build floor. It checks the ELF interpreter and dependency, then exercises ownership, active cancellation, exact resource limits, Warehouse and invoice behavior, and rejection of the governed profile. The host grades bytecode output with the public oracles. ADB stages the executables and bytecode in a fresh directory on the selected emulator and removes it after replay. Runtime commands execute with an empty `PATH`. This probe covers native shell execution. Android application packaging, JNI bindings, and physical-device testing are separate conformance targets.
+
+[Android NDK tools](https://developer.android.com/ndk/guides/other_build_systems) · [ADB shell protocol](https://android.googlesource.com/platform/packages/modules/adb/+/c362e05a76d7238f684234fe4ad6768c0c461b8d/SERVICES.TXT)
