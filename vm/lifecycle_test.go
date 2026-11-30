@@ -66,12 +66,13 @@ func TestClosedCancellationKeepsInstanceReusable(t *testing.T) {
 
 type gatedContext struct {
 	context.Context
-	entered  chan struct{}
-	released <-chan struct{}
+	entered     chan struct{}
+	enteredOnce sync.Once
+	released    <-chan struct{}
 }
 
 func (ctx *gatedContext) Done() <-chan struct{} {
-	close(ctx.entered)
+	ctx.enteredOnce.Do(func() { close(ctx.entered) })
 	<-ctx.released
 	return ctx.Context.Done()
 }
