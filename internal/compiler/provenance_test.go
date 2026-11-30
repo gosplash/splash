@@ -52,10 +52,14 @@ fn main() { println("original") }
 
 func TestGoSourceProvenanceRequiresVerifiedInput(t *testing.T) {
 	for _, handle := range []*compiler.VerifiedProgram{nil, {}} {
-		artifact, evidence, err := handle.EmitGoWithProvenance(sha256.Sum256([]byte("compiler")))
-		if !errors.Is(err, compiler.ErrUnverifiedProgram) || artifact != (compiler.GoSourceArtifact{}) ||
-			evidence != (compiler.VerificationProvenance{}) {
-			t.Fatalf("unverified input produced evidence: %+v, %+v (%v)", artifact, evidence, err)
+		for _, emit := range []func([sha256.Size]byte) (compiler.GoSourceArtifact, compiler.VerificationProvenance, error){
+			handle.EmitGoWithProvenance, handle.EmitExecutableGoWithProvenance,
+		} {
+			artifact, evidence, err := emit(sha256.Sum256([]byte("compiler")))
+			if !errors.Is(err, compiler.ErrUnverifiedProgram) || artifact != (compiler.GoSourceArtifact{}) ||
+				evidence != (compiler.VerificationProvenance{}) {
+				t.Fatalf("unverified input produced evidence: %+v, %+v (%v)", artifact, evidence, err)
+			}
 		}
 	}
 }

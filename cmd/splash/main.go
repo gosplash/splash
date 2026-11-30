@@ -74,13 +74,13 @@ func main() {
 			os.Exit(1)
 		}
 	case "emit":
-		path, jsonMode, err := parseJSONFileArgs(cmd, os.Args[2:])
+		path, jsonMode, executable, err := parseEmitArgs(os.Args[2:])
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		if jsonMode {
-			err = runEmitJSON(path, os.Stdout)
+			err = runEmitJSON(path, executable, os.Stdout)
 		} else {
 			err = runEmit(path)
 		}
