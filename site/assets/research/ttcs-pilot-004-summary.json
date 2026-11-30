@@ -1,0 +1,91 @@
+{
+  "client": "codex-cli 0.170.0",
+  "compiler_revision": "08f20c72e4687db9267759c91c8a037b7a7eef5c",
+  "compiler_sha256": "c8bfcb8fc46138570753a7d32cefdd1d784dfb9d9125ea70f3829182c4eb334f",
+  "conditions": {
+    "hybrid": {
+      "accepted_snapshots": 4,
+      "accepted_submissions": 4,
+      "file_reads": 22,
+      "infrastructure_failures": 0,
+      "median_seconds_to_first_accepted_snapshot": 14.3774715,
+      "median_seconds_to_submission": 21.210153499999997,
+      "paired_median_seconds_vs_source": -0.8419154999999998,
+      "range_seconds_to_first_accepted_snapshot": [
+        12.662097,
+        14.977416
+      ],
+      "reported_cached_input_tokens": 329984,
+      "reported_input_tokens": 437038,
+      "reported_output_tokens": 1846,
+      "reported_uncached_input_tokens": 107054,
+      "semantic_pulls": 0,
+      "sessions": 4
+    },
+    "pull": {
+      "accepted_snapshots": 4,
+      "accepted_submissions": 4,
+      "file_reads": 28,
+      "infrastructure_failures": 0,
+      "median_seconds_to_first_accepted_snapshot": 13.952003999999999,
+      "median_seconds_to_submission": 23.363961,
+      "paired_median_seconds_vs_source": -1.1600659999999987,
+      "range_seconds_to_first_accepted_snapshot": [
+        13.344573,
+        14.549269
+      ],
+      "reported_cached_input_tokens": 332544,
+      "reported_input_tokens": 438449,
+      "reported_output_tokens": 2272,
+      "reported_uncached_input_tokens": 105905,
+      "semantic_pulls": 4,
+      "sessions": 4
+    },
+    "push": {
+      "accepted_snapshots": 4,
+      "accepted_submissions": 4,
+      "file_reads": 25,
+      "infrastructure_failures": 0,
+      "median_seconds_to_first_accepted_snapshot": 14.0352265,
+      "median_seconds_to_submission": 23.6650705,
+      "paired_median_seconds_vs_source": -1.887325999999999,
+      "range_seconds_to_first_accepted_snapshot": [
+        11.974682,
+        15.151771
+      ],
+      "reported_cached_input_tokens": 341376,
+      "reported_input_tokens": 433648,
+      "reported_output_tokens": 2012,
+      "reported_uncached_input_tokens": 92272,
+      "semantic_pulls": 0,
+      "sessions": 4
+    },
+    "source": {
+      "accepted_snapshots": 4,
+      "accepted_submissions": 4,
+      "file_reads": 28,
+      "infrastructure_failures": 0,
+      "median_seconds_to_first_accepted_snapshot": 15.106987,
+      "median_seconds_to_submission": 22.93667,
+      "paired_median_seconds_vs_source": 0.0,
+      "range_seconds_to_first_accepted_snapshot": [
+        13.369318,
+        16.79798
+      ],
+      "reported_cached_input_tokens": 313728,
+      "reported_input_tokens": 427748,
+      "reported_output_tokens": 2114,
+      "reported_uncached_input_tokens": 114020,
+      "semantic_pulls": 0,
+      "sessions": 4
+    }
+  },
+  "deadline_seconds": 120,
+  "design": "Four variants paired across source only, pull, push, and hybrid",
+  "maximum_checkpoint_delay_ms": 10.985,
+  "model_requested": "gpt-6.2-sol",
+  "pilot": "TTCS Pilot 004",
+  "reasoning_effort": "medium",
+  "replayed_captures": 64,
+  "sessions": 16
+}

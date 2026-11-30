@@ -9,7 +9,7 @@ permalink: /research/
 
 Splash investigates how programming languages, compilers, and verification systems affect the economics of autonomous software engineering. **Time to Correct Software (TTCS)** measures elapsed authoring time to the first observed snapshot accepted by an independent grader. We track completion, context use, and regressions alongside elapsed time. [TTCS research protocol][protocol]
 
-[Hypotheses](#hypotheses) · [Execution benchmarks](#rust-and-go-execution-benchmarks) · [Compiler scaling](#compiler-scaling) · [Semantic verification](#high-performance-semantic-verification) · [Warehouse control](#warehouse-composition-control) · [Authoring pilot](#ttcs-pilot-001) · [Cross-module study](#proposed-cross-module-experiment)
+[Hypotheses](#hypotheses) · [Execution benchmarks](#rust-and-go-execution-benchmarks) · [Compiler scaling](#compiler-scaling) · [Semantic verification](#high-performance-semantic-verification) · [Warehouse control](#warehouse-composition-control) · [Pilot 001](#ttcs-pilot-001) · [Pilot 004](#ttcs-pilot-004) · [Cross-module study](#proposed-cross-module-experiment)
 
 [SHA-256 checksums for site downloads]({{ '/assets/research/SHA256SUMS.txt' | relative_url }})
 
@@ -229,6 +229,29 @@ mv benchmarks/ttcs/invoice fixture
 docker build --platform linux/arm64 -t splash-ttcs-invoice:e15ec6d .
 python3 -B pilot.py
 ```
+
+## TTCS Pilot 004
+
+This exploratory pilot compared four ways to deliver the same compiler-derived starter context. The source arm used conventional source access. Pull made the context available on request. Push included it in the initial prompt. Hybrid offered both. All four arms had the same source tools and public verification commands.
+
+Sixteen hosted sessions used Codex CLI 0.170.0 and requested `gpt-6.2-sol` at medium reasoning effort. Each of four variants ran once in every arm. Two variants concerned caller changes in the VM and two concerned policy diagnosis with native execution. The backend stayed fixed within each variant. The run used a balanced launch order, a 120-second deadline, and [Splash revision `08f20c7`](https://github.com/gosplash/splash/tree/08f20c72e4687db9267759c91c8a037b7a7eef5c).
+
+The protected grader checked functionality and applicable authority constraints after authoring. It replayed 64 immutable captures. All 16 submissions passed, and each arm produced four independently accepted snapshots. The elapsed time starts at process launch and ends at the first observed accepted snapshot. Grading took place afterward.
+
+<div class="research-table" role="region" aria-label="Pilot 004 authoring results" tabindex="0" markdown="1">
+
+| Context delivery | Accepted | Median time to first acceptance | Observed range | Input tokens | Uncached input tokens | File reads |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Source | 4/4 | 15.11 s | 13.37–16.80 s | 427,748 | 114,020 | 28 |
+| Pull | 4/4 | 13.95 s | 13.34–14.55 s | 438,449 | 105,905 | 28 |
+| Push | 4/4 | 14.04 s | 11.97–15.15 s | 433,648 | 92,272 | 25 |
+| Hybrid | 4/4 | 14.38 s | 12.66–14.98 s | 437,038 | 107,054 | 22 |
+
+</div>
+
+Each context arm had higher total reported input and lower uncached input than the source arm. Input counts include repeated prompt context and tool metadata. The pull arm made four context requests. The hybrid arm received its starter packet in the prompt and made zero context requests. These observations describe one run per variant and arm. The sample is too small to establish a productivity advantage or infer the effect of retrieval when hybrid agents use it.
+
+The [aggregate results]({{ '/assets/research/ttcs-pilot-004-summary.json' | relative_url }}) include paired timing summaries, cached input and output tokens, and the compiler executable digest. The task text, sealed cases, and session transcripts remain private. For a replication, pin the model and compiler, use fresh paired variants, verify byte-identical push and pull delivery, and grade immutable captures with an independently controlled oracle. A larger study can test whether the observed reduction in file reads persists when tasks require more cross-module discovery. [TTCS research protocol][protocol]
 
 ## Proposed cross-module experiment
 
