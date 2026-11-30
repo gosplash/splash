@@ -98,6 +98,8 @@ def publish_release(prepared, output):
 
     libc = ctypes.CDLL(None, use_errno=True)
     source_path, output_path = os.fsencode(prepared), os.fsencode(output)
+    if b"\0" in source_path or b"\0" in output_path:
+        raise ValueError("embedded null byte")
     try:
         if sys.platform == "linux":
             at_fdcwd, rename_noreplace = -100, 1

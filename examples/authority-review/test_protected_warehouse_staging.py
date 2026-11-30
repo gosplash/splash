@@ -58,6 +58,21 @@ class WarehousePublicationTests(unittest.TestCase):
             self.assertEqual((second / "receipt.json").read_bytes(), b"complete")
 
 
+    def test_publish_rejects_a_path_with_embedded_null(self):
+        from protected_warehouse_staging import publish_release
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prepared = root / "prepared"
+            prepared.mkdir()
+
+            with self.assertRaises(ValueError):
+                publish_release(prepared, root / "output\0suffix")
+
+            self.assertTrue(prepared.is_dir())
+            self.assertFalse((root / "output").exists())
+
+
 class WarehouseStagingTests(GovernedIntegrationFixture):
     @classmethod
     def setUpClass(cls):
