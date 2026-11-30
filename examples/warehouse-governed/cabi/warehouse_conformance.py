@@ -83,8 +83,8 @@ def build_clients(root, *, c_only):
         'module SplashWarehouseABI { header "splash_warehouse.h" export * }\n', encoding="ascii",
     )
     swift_client = root / "warehouse-swift"
-    cmdbuild(["swiftc", "-warnings-as-errors", "-I", includes, REPO / "bindings/swift/testdata/WarehouseGoverned.swift",
-              library, "-o", swift_client], cwd=root)
+    swift_source = PACKAGE.parent / "receivers/swift/testdata/WarehouseGoverned.swift"
+    cmdbuild(["swiftc", "-warnings-as-errors", "-I", includes, swift_source, library, "-o", swift_client], cwd=root)
     return c_client, swift_client
 
 

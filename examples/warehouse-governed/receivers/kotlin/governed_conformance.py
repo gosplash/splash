@@ -12,12 +12,14 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from conformance import (
-    NATIVE_ACCESS, PACKAGE, REPO, TARGETS, absolute_path, build_warehouse_binding, compiler_options, verify_toolchains,
-)
+PACKAGE = Path(__file__).resolve().parent
+REPO = PACKAGE.parents[3]
+WAREHOUSE_C_ABI = PACKAGE.parents[1] / "cabi"
+sys.path[:0] = [str(REPO / "bindings/kotlin"), str(WAREHOUSE_C_ABI)]
 
-WAREHOUSE_C_ABI = REPO / "examples/warehouse-governed/cabi"
-sys.path.insert(0, str(WAREHOUSE_C_ABI))
+from conformance import (
+    NATIVE_ACCESS, TARGETS, absolute_path, compiler_options, verify_toolchains,
+)
 from warehouse_conformance import (
     NO_PATH, executable, issued_order, reservation_store, stage_promotion, verify_durable_host,
 )
@@ -96,7 +98,11 @@ def build_receiver(root, java_home, kotlinc, target):
                       encoding="ascii")
     subprocess.run([*cc, *target.shared_flags, source, "-o", wrong_version], cwd=root, check=True, timeout=60)
     kotlin = compiler_options(java_home, kotlinc)
-    build_warehouse_binding(binding, kotlin, env)
+    subprocess.run(
+        [*kotlin, "-module-name", "SplashWarehouse", PACKAGE / "SplashWarehouse.kt",
+         PACKAGE / "WarehouseNativeCalls.kt", "-d", binding],
+        cwd=root, env=env, check=True, timeout=120,
+    )
     client = root / "consumer.jar"
     subprocess.run([*kotlin, f"-Xfriend-paths={binding}", "-classpath", binding, "-include-runtime",
                     PACKAGE / "testdata/WarehouseConsumer.kt", "-d", client], cwd=root, env=env, check=True, timeout=120)

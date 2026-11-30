@@ -55,41 +55,4 @@ The grader reconstructs the expected outputs on the host and checks the reported
 
 A development-signed probe built with the iPhoneOS 27.2 SDK passed on a physical iPhone 17 running iOS 27.2.1. All 11 Warehouse orders passed, along with the exact limit, pre-cancellation and governed-profile rejection cases. Both nine-case invoice fixtures passed, and the known rounding defect was rejected. The probe ran without foreground activation, and the dedicated app was removed after grading.
 
-## Governed Warehouse on macOS arm64
-
-The opt-in [Warehouse C interface](../../examples/warehouse-governed/cabi/splash_warehouse.h) runs one synchronous profile-3 commit with a trusted store callback. It accepts the [supervisor's exact protected promotion input](../../examples/warehouse-durable-reservation/README.md#stage-and-run-a-hosted-typed-promotion), an independent raw receipt digest, and separate order, grant, and issuance values. The store validates the issued request against its own state and records the decision and stock update together.
-
-Build the example's static archive and import its header through a Clang module.
-
-```sh
-build_dir=$(mktemp -d)
-CGO_ENABLED=1 go build -trimpath -tags=splash_warehouse_c_abi \
-  -buildmode=c-archive -o "$build_dir/libsplash.a" ./examples/warehouse-governed/cabi
-cp examples/warehouse-governed/cabi/splash_warehouse.h "$build_dir/"
-printf '%s\n' 'module SplashWarehouseABI { header "splash_warehouse.h" export * }' \
-  > "$build_dir/module.modulemap"
-```
-
-Import `SplashWarehouseABI` from Swift and supply a C-compatible synchronous callback. The [Swift conformance host](testdata/WarehouseGoverned.swift) calls the reference SQLite adapter and passes its checked reply back to the committer. The callback's request and reply storage are borrowed for the call. The C function stores disposition and receipt in the caller-owned result even when it reports a VM fault. Reconcile an unknown outcome through the independently controlled store. The synchronous callback owns its own timeout policy.
-
-Run the C and Swift conformance with the local Go toolchain, Python, Xcode and the Swift compiler.
-
-```sh
-python3 -B examples/warehouse-governed/cabi/warehouse_conformance.py
-```
-
-The direct C client checks admission, handoff, limits, and malformed results with a simulated store. The Swift client uses actual SQLite in separate processes to verify one durable commit under competing invocations, replay denial after restart, a rejected order, a lost reply, and a VM output fault after commit. The fixture uses profile-3 bytecode and real locally protected build evidence with simulated GitHub metadata. See the [desktop Kotlin/JVM replay](../README.md#governed-warehouse-on-kotlinjvm) for the same governed ABI. Android and iOS Simulator source replays also exercise the reference adapter. Physical and independently administered hosted replay have separate evidence.
-
-## Governed Warehouse on iOS Simulator
-
-Use a macOS arm64 host with Xcode, Go, Python and an already booted arm64 iOS simulator. Select its UUID with `xcrun simctl list devices booted`.
-
-```sh
-python3 -B bindings/swift/ios_governed_conformance.py --device "$simulator_uuid"
-```
-
-The Swift 6 probe links the Warehouse C ABI and SQLite into the iOS app. The host stages the exact profile-3 envelope, separate receipt pin, grant, issuance and independently provisioned databases in the private app container after installation. Every launch gets a fresh run ID. The host grades the report and durable state separately, including a successful commit, replay denial after restart, a wrong pin before dispatch, insufficient stock, a lost reply after commit and receipt retention after an output fault.
-
-This probe uses the reference SQLite schema and simulated GitHub promotion metadata. Its in-process adapter is a conformance fixture. The script removes its temporary app after grading.
-
-For reproduction of the Warehouse XCFramework experiment, use the [pinned packaging instructions](../../examples/README.md#warehouse-package-experiment).
+See the [governed Swift example](../../examples/warehouse-governed/README.md#governed-warehouse-on-macos-arm64). For reproduction of its XCFramework experiment, use the [pinned packaging instructions](../../examples/README.md#warehouse-package-experiment).

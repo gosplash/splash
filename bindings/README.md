@@ -87,32 +87,7 @@ A missing attestation or a mismatch in the archive bytes or any identity pin mus
 
 See the [C, Swift, and Kotlin consumer commands](../docs/design/splash-ir-and-vm.md#closed-c-abi-v1) for examples. The [iOS Simulator](swift/README.md) has separate source conformance instructions.
 
-## Governed Warehouse on Kotlin/JVM
-
-The opt-in `dev.gosplash.warehouse.WarehouseVM` binding uses the [governed Warehouse C ABI v1](../examples/warehouse-governed/cabi/splash_warehouse.h) through JDK 25's Foreign Function and Memory API. Build the example's shared library and compile the two Kotlin binding files with Eclipse Temurin 25.0.5.1+2 and Kotlin/JVM 2.4.21.
-
-```sh
-build_dir=$(mktemp -d)
-suffix=dylib # Use so on Linux
-CGO_ENABLED=1 go build -trimpath -tags=splash_warehouse_c_abi \
-  -buildmode=c-shared -o "$build_dir/libsplash_warehouse.$suffix" ./examples/warehouse-governed/cabi
-JAVA_HOME="$java_home" "$kotlinc" -jdk-home "$java_home" -jvm-target 25 \
-  bindings/kotlin/SplashWarehouse.kt bindings/kotlin/WarehouseNativeCalls.kt \
-  -d "$build_dir/SplashWarehouse.jar"
-```
-
-Open the trusted library with `WarehouseVM.open(path)` on an ARM64 host. The native library stays loaded for the JVM process lifetime. The call to `commit` uses the [supervisor's protected envelope](../examples/warehouse-durable-reservation/README.md#stage-and-run-a-hosted-typed-promotion), its separate raw-receipt SHA-256 in lowercase hex, and independently provided order, grant, and issuance. Supply a synchronous `WarehouseStore` that verifies the issued request, owns the transaction, and reports the durable outcome with the binding digest. Request and result values are detached from native storage. An exception in the callback returns a failure to the runtime. Inspect the durable outcome even on a VM fault, and reconcile unknown results in the store using the original issuer and issuance ID.
-
-Use `--enable-native-access=ALL-UNNAMED --illegal-native-access=deny` for classpath consumers. Run the conformance on macOS or Linux arm64.
-
-```sh
-python3 -B bindings/kotlin/governed_conformance.py \
-  --java-home "$java_home" --kotlinc "$kotlinc"
-```
-
-The conformance checks sizes, alignments, and field offsets against the C header. It exercises version rejection, pre-dispatch denial, overlapping JVM callbacks, and real SQLite commits across separate processes. A controlled Kotlin exception discards a reply after commit and exercises reconciliation. The host also verifies a business rejection and a VM fault with a known receipt. The promotion fixture uses real local build evidence with simulated GitHub metadata. Governed simulator and emulator probes also use the reference adapter. [JDK 25 Foreign Function and Memory API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/package-summary.html)
-
-For reproduction of the Warehouse desktop package experiment, use the [pinned packaging instructions](../examples/README.md#warehouse-package-experiment).
+[Warehouse native receivers](../examples/warehouse-governed/README.md#native-conformance) document the governed example. For reproduction of its desktop package experiment, use the [pinned packaging instructions](../examples/README.md#warehouse-package-experiment).
 
 ## Run the Android arm64 native probe
 
@@ -139,21 +114,6 @@ python3 -B bindings/android/apk_conformance.py /absolute/path/to/splash \
 ```
 
 The debug APK compiles against the AAR classes and packages the archive's exact ARM64 libraries. The command verifies the APK signature and 16 KiB ZIP alignment before installing it as Android user 0 under a randomly generated package name. It reads back the exact bytecode staged in the app's private directory, grades nonce-bound results with the Warehouse, invoice and lifecycle oracles, and removes the temporary app after replay. Physical Android testing remains a separate gate. [Android instrumentation CLI](https://developer.android.com/studio/test/command-line) · [Zipalign](https://developer.android.com/tools/zipalign)
-
-## Governed Warehouse on Android arm64
-
-Run the instrumentation probe with the same NDK, SDK and JDK as the closed APK probe. Supply one or more already booted ARM64 emulator serials.
-
-```sh
-python3 -B bindings/android/governed_conformance.py \
-  --adb "$ADB" --ndk-bin "$NDK_BIN" --android-jar "$ANDROID_JAR" \
-  --build-tools "$BUILD_TOOLS" --java-home "$java_home" \
-  --serial "$api24_serial" --serial "$api36_serial"
-```
-
-The signed debug APK calls the Warehouse C ABI through JNI and uses Android's SQLite API inside the app. The host stages a separately pinned profile-3 envelope, invocation inputs and seeded ledgers in private app storage after installation. Each launch returns a nonce-bound disposition. The host checks the returned disposition and the retrieved SQLite state for wrong-pin denial, commit, restart replay denial, insufficient stock, lost-reply reconciliation and receipt retention after a VM fault. Both targets in one run use the same captured fixture and signed APK.
-
-The fixture uses simulated GitHub promotion metadata. The harness removes its temporary package after grading.
 
 ## Build and consume the closed Android library
 
