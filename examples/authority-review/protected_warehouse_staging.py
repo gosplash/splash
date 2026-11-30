@@ -19,6 +19,7 @@ from protected_review import COMMIT_ID, REPOSITORY, ReviewFailure, canonical_jso
 
 
 PROMOTION_ID_PREFIX = "splash-governed-warehouse-promotion-v1:sha256:"
+LOCAL_RECEIPT = "promotion-receipt.json"
 MAX_GRADER_BYTES = 64 * 1024 * 1024
 SELECTIONS = {
     "read": {"entry": "read.splash", "tool": {"path": "read.splash", "module": "governed_read", "name": "stock"}},
@@ -179,6 +180,6 @@ def stage_warehouse_promotion(bundles, candidate, oracle, output, *, check_fresh
         release.mkdir()
         for role, raw in artifacts.items():
             (release / records[role]["artifact"]["name"]).write_bytes(raw)
-        (release / "promotion-receipt.json").write_bytes(canonical_json(receipt))
+        (release / LOCAL_RECEIPT).write_bytes(canonical_json(receipt))
         publish_release(release, output)
         return receipt
