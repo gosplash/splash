@@ -17,6 +17,9 @@ TEST_IDS = (
 )
 
 
+CHECKED_ROOT_KINDS = {"declaration_changed", "call_dependency", "type_dependency", "function_reference"}
+
+
 def index_tests(report):
     tests = report["tests"]
     if tuple(test["testId"] for test in tests) != TEST_IDS:
@@ -81,7 +84,7 @@ def verified_root(capture):
     return {**declaration, "kind": "function"}
 
 
-def compare_capture(compiler, base_repo, candidate_repo, base_test, candidate_test, base, candidate, limit):
+def compare_capture(compiler, base_repo, candidate_repo, base_test, candidate_test, base, candidate, limit, root_evidence):
     evidence = {
         "entry": candidate["entry"], "selector": candidate["root"]["selector"],
         "baseIdentity": base["identity"], "candidateIdentity": candidate["identity"],
@@ -103,12 +106,10 @@ def compare_capture(compiler, base_repo, candidate_repo, base_test, candidate_te
             after = stage_capture(directory / "candidate", candidate_repo, candidate_test, candidate)
         except (KeyError, OSError, RuntimeError, ValueError):
             return {**evidence, "status": "reconstruction_failed"}, [], ["unsupported_source_staging"]
-        rc, comparison = compiler_report(
-            compiler, directory, [
-                "impact", str(before), str(after), "--json", "--limit", str(limit),
-                "--root", after_root["path"], after_root["module"], after_root["name"],
-            ],
-        )
+        arguments = ["impact", str(before), str(after), "--json", "--limit", str(limit)]
+        if root_evidence == "exact":
+            arguments.extend(["--root", after_root["path"], after_root["module"], after_root["name"]])
+        rc, comparison = compiler_report(compiler, directory, arguments)
     evidence["impactElapsedNs"] = time.perf_counter_ns() - start
     if rc != 0 or comparison is None or not isinstance(comparison.get("result"), dict):
         return {**evidence, "status": "impact_unavailable"}, [], ["impact_unavailable"]
@@ -134,24 +135,30 @@ def compare_capture(compiler, base_repo, candidate_repo, base_test, candidate_te
         return evidence, [], gaps + ["unsupported_impact_result"]
     if coverage.get("complete") is not all(view["complete"] for view in capture_views):
         return evidence, [], gaps + ["impact_root_evidence_mismatch"]
-    exact = result.get("root")
-    if not isinstance(exact, dict) or exact.get("declaration") != after_root:
-        return evidence, [], gaps + ["impact_root_evidence_mismatch"]
-    evidence["exactRoot"] = exact
-    witnesses = set()
-    widened = False
-    for side, capture in (("base", base), ("candidate", candidate)):
-        match, scoped = exact.get(side), coverage.get(side)
-        if not isinstance(match, dict) or match.get("status") != "matched":
-            return evidence, [], gaps + ["impact_root_unavailable"]
-        if not isinstance(scoped, dict) or match.get("location") != capture["root"].get("location"):
-            return evidence, [], gaps + ["impact_root_evidence_mismatch"]
+    if root_evidence == "projection":
         try:
-            kinds, widening = exact_root_reasons(match, scoped, side)
+            witnesses, widened = projected_root_reasons(result.get("affected"), after_root)
         except ValueError:
+            return evidence, [], gaps + ["impact_root_witness_unavailable"]
+    else:
+        exact = result.get("root")
+        if not isinstance(exact, dict) or exact.get("declaration") != after_root:
             return evidence, [], gaps + ["impact_root_evidence_mismatch"]
-        witnesses.update((side, kind) for kind in kinds)
-        widened = widened or widening
+        evidence["exactRoot"] = exact
+        witnesses = set()
+        widened = False
+        for side, capture in (("base", base), ("candidate", candidate)):
+            match = exact.get(side)
+            if not isinstance(match, dict) or match.get("status") != "matched":
+                return evidence, [], gaps + ["impact_root_unavailable"]
+            if match.get("location") != capture["root"].get("location"):
+                return evidence, [], gaps + ["impact_root_evidence_mismatch"]
+            try:
+                kinds, widening = exact_root_reasons(match, coverage[side], side)
+            except ValueError:
+                return evidence, [], gaps + ["impact_root_evidence_mismatch"]
+            witnesses.update((side, kind) for kind in kinds)
+            widened = widened or widening
     reasons = []
     if witnesses:
         sides = [side for side in ("base", "candidate") if any(capture == side for capture, _ in witnesses)]
@@ -163,8 +170,30 @@ def compare_capture(compiler, base_repo, candidate_repo, base_test, candidate_te
     return evidence, reasons, gaps
 
 
+def projected_root_reasons(affected, root):
+    if not isinstance(affected, list):
+        raise ValueError("invalid affected projection")
+    matches = [row for row in affected if isinstance(row, dict) and row.get("declaration") == root]
+    if not matches:
+        return set(), False
+    if len(matches) != 1 or not isinstance(matches[0].get("reasons"), list) or not matches[0]["reasons"]:
+        raise ValueError("invalid projected root evidence")
+    witnesses = set()
+    widened = False
+    for reason in matches[0]["reasons"]:
+        if (
+            not isinstance(reason, dict) or reason.get("capture") not in ("base", "candidate")
+            or not isinstance(reason.get("kind"), str)
+        ):
+            raise ValueError("invalid projected root reason")
+        if reason["kind"] in CHECKED_ROOT_KINDS:
+            witnesses.add((reason["capture"], reason["kind"]))
+        else:
+            widened = True
+    return witnesses, widened
+
+
 def exact_root_reasons(match, coverage, side):
-    checked_kinds = {"declaration_changed", "call_dependency", "type_dependency", "function_reference"}
     known, widening = match.get("knownReasons"), match.get("wideningReasons")
     complete = match.get("complete")
     if not isinstance(known, list) or not isinstance(widening, list) or type(complete) is not bool:
@@ -175,7 +204,7 @@ def exact_root_reasons(match, coverage, side):
         for reason in reasons:
             if (
                 not isinstance(reason, dict) or reason.get("capture") != side
-                or not isinstance(reason.get("kind"), str) or (reason["kind"] in checked_kinds) != checked
+                or not isinstance(reason.get("kind"), str) or (reason["kind"] in CHECKED_ROOT_KINDS) != checked
             ):
                 raise ValueError("invalid exact root reason")
     membership = "affected" if known else "widened" if widening else "not_affected" if complete else "indeterminate"
@@ -184,7 +213,46 @@ def exact_root_reasons(match, coverage, side):
     return {reason["kind"] for reason in known}, bool(widening)
 
 
-def proposal_for_lane(base_repo, candidate_repo, compiler, left, right, limit):
+def require_exact_root_capability(compiler, directory):
+    """Prove the compiler can report a root that is outside the projection."""
+    paths = []
+    for side, value in (("base", 1), ("candidate", 2)):
+        entry = directory / side / "probe.splash"
+        entry.parent.mkdir(parents=True)
+        entry.write_text(f"module shadow_probe\nfn a() -> Int {{ return {value} }}\nfn main() {{ println(a()) }}\n")
+        paths.append(str(entry))
+    rc, report = compiler_report(compiler, directory, [
+        "impact", *paths, "--json", "--limit", "1", "--root", "probe.splash", "shadow_probe", "main",
+    ])
+    try:
+        if rc != 0 or report is None:
+            raise ValueError("impact did not return a report")
+        result = report["result"]
+        root = result["root"]
+        expected = {"path": "probe.splash", "module": "shadow_probe", "name": "main", "kind": "function"}
+        if (
+            root["declaration"] != expected or result["projection"]["truncated"] is not True
+            or len(result["affected"]) != 1 or result["affected"][0]["declaration"]["name"] != "a"
+        ):
+            raise ValueError("root was not independently projected")
+        identities = []
+        for side in ("base", "candidate"):
+            identity = canonical_identity(report[side])
+            match = root[side]
+            if (
+                identity is None or report[side]["verdict"] != "verified"
+                or match["status"] != "matched" or match["complete"] is not True
+                or exact_root_reasons(match, result["coverage"][side], side) != ({"call_dependency"}, False)
+            ):
+                raise ValueError("root evidence was unavailable")
+            identities.append(identity)
+        if any(identities[0][key] == identities[1][key] for key in ("sourceId", "analysisId")):
+            raise ValueError("edited captures had matching identities")
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError) as error:
+        raise ValueError("--compiler-commit did not supply exact impact root evidence") from error
+
+
+def proposal_for_lane(base_repo, candidate_repo, compiler, left, right, limit, root_evidence):
     test_id = left["testId"]
     result = {"testId": test_id, "reasons": [], "gaps": [], "captures": []}
     reasons, gaps = result["reasons"], result["gaps"]
@@ -224,7 +292,7 @@ def proposal_for_lane(base_repo, candidate_repo, compiler, left, right, limit):
         gaps.append("capture_set_mismatch")
     for key in sorted(old_captures.keys() & new_captures.keys()):
         evidence, known, missing = compare_capture(
-            compiler, base_repo, candidate_repo, left, right, old_captures[key], new_captures[key], limit,
+            compiler, base_repo, candidate_repo, left, right, old_captures[key], new_captures[key], limit, root_evidence,
         )
         result["captures"].append(evidence)
         reasons.extend(known)
@@ -233,10 +301,12 @@ def proposal_for_lane(base_repo, candidate_repo, compiler, left, right, limit):
     return result
 
 
-def propose(base_repo, candidate_repo, compiler, changed_paths, *, baseline=None, limit=100):
+def propose(base_repo, candidate_repo, compiler, changed_paths, *, baseline=None, limit=100, root_evidence="exact"):
     """Compare trusted baseline and staged public inputs before running the suite."""
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("impact limit must be between 1 and 100")
+    if root_evidence not in ("exact", "projection"):
+        raise ValueError("unsupported root evidence mode")
     base_repo, candidate_repo, compiler = base_repo.resolve(), candidate_repo.resolve(), compiler.resolve()
     start = time.perf_counter_ns()
     if baseline is None:
@@ -253,7 +323,7 @@ def propose(base_repo, candidate_repo, compiler, changed_paths, *, baseline=None
     candidate_digest = attributed["inspectionCompiler"]["digest"]
     baseline_digest = baseline["inspectionCompiler"]["digest"]
     for test_id in TEST_IDS:
-        report = proposal_for_lane(base_repo, candidate_repo, compiler, old[test_id], new[test_id], limit)
+        report = proposal_for_lane(base_repo, candidate_repo, compiler, old[test_id], new[test_id], limit, root_evidence)
         if baseline_digest != candidate_digest or candidate_digest != compiler_digest:
             report["gaps"] = sorted(set(report["gaps"]) | {"compiler_measurement_mismatch"})
             if candidate_digest == compiler_digest and new[test_id]["compilerRole"] == "lane_compiler":
@@ -266,7 +336,7 @@ def propose(base_repo, candidate_repo, compiler, changed_paths, *, baseline=None
     if outside:
         causes.add("changed_paths_outside_attribution")
     return {
-        "schemaVersion": 1, "mode": "shadow",
+        "schemaVersion": 1, "mode": "shadow", "rootEvidence": root_evidence,
         "compilerDigest": compiler_digest, "changedPaths": changed_paths, "outsideAttributedPaths": outside,
         "rawSelected": [test["testId"] for test in cases if test["reasons"]],
         "effectiveSuite": list(TEST_IDS), "requiresFullSuite": True,

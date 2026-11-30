@@ -17,7 +17,7 @@ from public_test_attribution import (
     INVOICE, INVOICE_CASES, INVOICE_GRADER, INVOICE_REFERENCE, ROOT,
     WAREHOUSE_HOST, WAREHOUSE_VM, build_report, digest,
 )
-from public_test_shadow import TEST_IDS, index_tests, local_path, propose
+from public_test_shadow import TEST_IDS, index_tests, local_path, propose, require_exact_root_capability
 
 FIXTURES = Path(__file__).with_name("public_shadow_fixtures.json")
 HARNESS_FILES = ("public_test_attribution.py", "public_test_shadow.py", "public_shadow_experiment.py")
@@ -348,6 +348,7 @@ def measurements(proposals, outcomes):
 
 def run_experiment(revision, output, limit, *, compiler_revision=None):
     initial = time.perf_counter_ns()
+    root_evidence = "projection" if compiler_revision is None else "exact"
     fixture_bytes = FIXTURES.read_bytes()
     run_evidence = harness_evidence(fixture_bytes)
     fixtures = read_fixtures(fixture_bytes)
@@ -383,6 +384,8 @@ def run_experiment(revision, output, limit, *, compiler_revision=None):
         if compiled["exitCode"] != 0 or compiled["fault"] is not None:
             raise ValueError("pinned compiler build failed: " + stderr)
         compiler_digest = digest(compiler.read_bytes())
+        if root_evidence == "exact":
+            require_exact_root_capability(compiler, work / "exact-root-capability")
         baseline = build_report(base, compiler)
         recipes = index_tests(baseline)
         setup_elapsed = time.perf_counter_ns() - initial
@@ -395,7 +398,10 @@ def run_experiment(revision, output, limit, *, compiler_revision=None):
             apply_fixture(directory, fixture)
             snapshot = snapshot_digest(directory)
             fixture_setup = time.perf_counter_ns() - start
-            proposal = propose(base, directory, compiler, fixture["inputHashes"], baseline=baseline, limit=limit)
+            proposal = propose(
+                base, directory, compiler, fixture["inputHashes"],
+                baseline=baseline, limit=limit, root_evidence=root_evidence,
+            )
             if proposal["compilerDigest"] != compiler_digest or snapshot_digest(directory) != snapshot:
                 raise ValueError(f"{name}: compiler or candidate changed during attribution")
             proposals[name] = {"proposal": proposal, "snapshotDigest": snapshot, "setupElapsedNs": fixture_setup}
@@ -404,7 +410,7 @@ def run_experiment(revision, output, limit, *, compiler_revision=None):
         proposal_path = output / "proposals.json"
         save_json(proposal_path, {
             "schemaVersion": 1, "baselineCommit": revision, "compilerCommit": compiler_revision,
-            "compilerDigest": compiler_digest,
+            "compilerDigest": compiler_digest, "rootEvidence": root_evidence,
             "baselineSetupElapsedNs": setup_elapsed, "toolchain": toolchain, "fixtures": proposals,
             "impactLimit": limit, **run_evidence,
             "attribution": "trusted public suite; staged source only",
@@ -463,7 +469,7 @@ def run_experiment(revision, output, limit, *, compiler_revision=None):
         raise ValueError("proposal ledger changed during replay")
     report = {
         "schemaVersion": 1, "baselineCommit": revision, "compilerCommit": compiler_revision,
-        "compilerDigest": compiler_digest,
+        "compilerDigest": compiler_digest, "rootEvidence": root_evidence,
         "protocol": {
             "testIds": list(TEST_IDS), "proposalFile": "proposals.json", "proposalDigest": proposal_digest,
             "fullSuiteRequired": True, "observedToolchain": toolchain, "publicArchivePaths": list(ARCHIVE_PATHS),
@@ -479,7 +485,7 @@ def run_experiment(revision, output, limit, *, compiler_revision=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True, help="exact pinned public baseline commit")
-    parser.add_argument("--compiler-commit", help="exact compiler source commit, defaults to the baseline")
+    parser.add_argument("--compiler-commit", help="exact root-capable compiler source commit, omit for projection replay")
     parser.add_argument("--output", type=Path, required=True, help="new evidence directory outside the checkout")
     parser.add_argument("--limit", type=int, default=100, help="impact rows per capture")
     args = parser.parse_args(argv)

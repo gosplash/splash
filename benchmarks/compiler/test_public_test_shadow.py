@@ -74,10 +74,13 @@ class PublicTestShadowTest(unittest.TestCase):
     def test_scope_only_widening_is_not_a_checked_dependency(self):
         source = self.candidate / INVOICE_REFERENCE
         source.write_bytes(source.read_bytes() + b"\n// Comment after the declarations\n")
-        report = self.proposal([INVOICE_REFERENCE])
-        self.assertEqual(report["rawSelected"], [])
-        self.assertIn("impact_coverage_incomplete", report["fallback"]["causes"])
-        self.assertEqual(report["effectiveSuite"], TEST_IDS)
+        for mode in ("exact", "projection"):
+            with self.subTest(root_evidence=mode):
+                report = self.proposal([INVOICE_REFERENCE], root_evidence=mode)
+                self.assertEqual(report["rawSelected"], [])
+                self.assertIn("impact_coverage_incomplete", report["fallback"]["causes"])
+                self.assertIn("impact_root_only_coverage_widening", report["fallback"]["causes"])
+                self.assertEqual(report["effectiveSuite"], TEST_IDS)
 
     def test_actual_warehouse_analysis_failure_matches_the_rejected_capture(self):
         entry = "examples/warehouse-vm2/main.splash"
@@ -122,6 +125,33 @@ class PublicTestShadowTest(unittest.TestCase):
             root = test["captures"][0]["exactRoot"]
             self.assertTrue(root["base"]["complete"])
             self.assertTrue(root["candidate"]["complete"])
+
+    def test_projection_mode_preserves_the_captured_legacy_cutoff(self):
+        self.edit(INVOICE_REFERENCE, "+ 50", "+ 49")
+        full = self.proposal([INVOICE_REFERENCE], root_evidence="projection")
+        self.assertEqual(full["rootEvidence"], "projection")
+        self.assertEqual(full["rawSelected"], INVOICE_IDS)
+        self.assertEqual(full["tests"][0]["reasons"][0]["captures"], ["base", "candidate"])
+        self.assertNotIn("exactRoot", full["tests"][0]["captures"][0])
+
+        limited = self.proposal([INVOICE_REFERENCE], limit=1, root_evidence="projection")
+        self.assertEqual(limited["rootEvidence"], "projection")
+        self.assertEqual(limited["rawSelected"], [])
+        self.assertEqual(limited["effectiveSuite"], TEST_IDS)
+        self.assertIn("impact_projection_truncated", limited["fallback"]["causes"])
+
+    def test_exact_capability_requires_a_genuine_root_beyond_the_prefix(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            shadow.require_exact_root_capability(self.compiler, directory / "exact")
+            compiler_report = shadow.compiler_report
+
+            def projection_only(compiler, directory, arguments):
+                return compiler_report(compiler, directory, arguments[:6])
+
+            with mock.patch.object(shadow, "compiler_report", side_effect=projection_only):
+                with self.assertRaisesRegex(ValueError, "did not supply exact impact root evidence"):
+                    shadow.require_exact_root_capability(self.compiler, directory / "projection")
 
     def test_exact_root_must_echo_the_checked_owner(self):
         self.edit(INVOICE_REFERENCE, "+ 50", "+ 49")
