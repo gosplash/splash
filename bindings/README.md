@@ -1,6 +1,6 @@
 # Closed runtime packages
 
-Both packages include the v1 C header, a native shared library, and the Kotlin/JVM binding JAR. The macOS arm64 package also includes a static archive, the Swift 6 wrapper source, and its Clang module map. The packages run closed v1 `.spb` applications without a Go toolchain at runtime.
+The macOS and Linux packages include the v1 C header, a native shared library, and the Kotlin/JVM binding JAR. The macOS arm64 package also includes a static archive, the Swift 6 wrapper source, and its Clang module map. The packages run closed v1 `.spb` applications without a Go toolchain at runtime.
 
 ## Build and grade a local macOS arm64 archive
 
@@ -143,3 +143,30 @@ if (result.exitCode() == 0) {
 ```
 
 Use `ClosedVm.Limits.defaults()` with the `run(byte[], Limits, boolean)` overload to set resource limits or pre-cancel the invocation. Output and diagnostic bytes use the VM's representation. Establish publisher provenance for an AAR and provenance for each bytecode artifact before using them as trusted application inputs. [Android library packaging](https://developer.android.com/studio/projects/android-library)
+
+## Download and authenticate the Android AAR
+
+The same manually dispatched [Closed runtime provenance workflow](../.github/workflows/closed-runtime-provenance.yml) also builds an ARM64 AAR on GitHub-hosted Ubuntu x64 with Go 1.26.3, checksum-pinned NDK r30, and Temurin 25.0.5.1+2. The build checks the package inventory, JNI dependency, API 24 notes, and ELF load alignment. A separate job downloads the build's artifact by ID and checks its raw digest before signing it. [Android NDK releases](https://developer.android.com/ndk/downloads) · [Temurin archive checksum](https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz.sha256.txt)
+
+Select a successful run and the attempt that built the archive. Use the independently approved source and workflow SHA with GitHub CLI v2.102.0 or later, as for the desktop ZIPs.
+
+```sh
+approved_sha=FULL_APPROVED_COMMIT_SHA
+run_id=SUCCESSFUL_RUN_ID
+attempt=BUILD_ATTEMPT_NUMBER
+download_dir=$(mktemp -d)
+aar="$download_dir/splash-android-arm64.aar"
+
+gh run download "$run_id" --repo gosplash/splash \
+  --name "splash-closed-runtime-android-arm64-$attempt" --dir "$download_dir" &&
+gh attestation verify "$aar" \
+  --repo gosplash/splash \
+  --signer-workflow gosplash/splash/.github/workflows/closed-runtime-provenance.yml@refs/heads/master \
+  --signer-digest "$approved_sha" \
+  --source-ref refs/heads/master \
+  --source-digest "$approved_sha" \
+  --predicate-type https://slsa.dev/provenance/v1 \
+  --deny-self-hosted-runners
+```
+
+Authenticate the raw AAR before opening it or supplying it to Gradle. The attestation establishes the producer and exact package digest. For compatibility evidence on a particular Android configuration, use the signed APK probe with `--aar "$aar"` and an explicit ARM64 target.
