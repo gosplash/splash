@@ -68,6 +68,15 @@ type containmentEdge struct {
 	caller, target AuthorityFunctionID
 }
 
+func scopeContainsRestrictedModule(scope authorityModuleScope, policies map[AuthorityModuleID]safety.ContainmentPolicy) bool {
+	for module := range scope {
+		if _, restricted := policies[module]; restricted {
+			return true
+		}
+	}
+	return false
+}
+
 func (view sourceAuthorityGraph) containedIncomingEdges(root AuthorityFunctionID, paths callgraph.PathTree, policies map[AuthorityModuleID]safety.ContainmentPolicy, scope authorityModuleScope) map[containmentEdge]string {
 	var edges map[containmentEdge]string
 	rootSelected := scope.includesFunction(root)

@@ -122,6 +122,7 @@ func TestAuthorityPreserveRejectsAmbiguousContracts(t *testing.T) {
 		modulePrefix + `"modules":[]}`,
 		modulePrefix + `"modules":[{"module":"warehouse"}]}`,
 		modulePrefix + `"modules":[{"path":"../main.splash","module":"warehouse"}]}`,
+		modulePrefix + `"modules":[{"path":"main` + "\xff" + `.splash","module":"warehouse"}]}`,
 		modulePrefix + `"modules":[{"path":"main.splash","path":"main.splash","module":"warehouse"}]}`,
 		modulePrefix + `"modules":[{"path":"main.splash","module":"warehouse"},{"path":"main.splash","module":"warehouse"}]}`,
 	} {

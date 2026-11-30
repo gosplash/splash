@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -52,6 +53,9 @@ type AuthorityPreservationModule struct {
 
 // ParseAuthorityPreservationContract accepts one unambiguous closure or module contract.
 func ParseAuthorityPreservationContract(data []byte) (*AuthorityPreservationContract, error) {
+	if !utf8.Valid(data) {
+		return nil, errors.New("preservation contract must be UTF-8")
+	}
 	var version int
 	var scope string
 	var modules []json.RawMessage

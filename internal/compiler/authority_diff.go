@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"gosplash.dev/splash/internal/ast"
+	"gosplash.dev/splash/internal/callgraph"
 	"gosplash.dev/splash/internal/effects"
 	"gosplash.dev/splash/internal/typechecker"
 	"gosplash.dev/splash/internal/types"
@@ -181,6 +182,8 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool, scope authorit
 	}
 	containment := compareModuleContainment(beforePolicies, afterPolicies, scope)
 	scopedContainment := scope != nil && (len(beforePolicies) != 0 || len(afterPolicies) != 0)
+	beforeRestrictedInScope := scopeContainsRestrictedModule(scope, beforePolicies)
+	afterRestrictedInScope := scopeContainsRestrictedModule(scope, afterPolicies)
 	oldGraph, newGraph := base.verified.authorityGraph(before), head.verified.authorityGraph(after)
 	inferred := &InferredEffectsComparison{Status: ComparisonUnchanged, Complete: true, Changes: []InferredEffectChange{}}
 	// Verification requires source coverage for agent roots and their resolved
@@ -225,13 +228,25 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool, scope authorit
 		// Compare one root at a time and materialize witnesses only for changes.
 		oldPaths, newPaths := oldGraph.paths(id, nil), newGraph.paths(id, nil)
 		if scopedContainment {
-			if len(oldPaths) == 0 && len(beforePolicies) != 0 {
-				oldPaths = oldGraph.rootPaths(id, nil)
+			// No relevant crossing can exist unless the root or a
+			// restricted destination belongs to the selected scope.
+			rootSelected := scope.includesFunction(id)
+			var beforeContainment, afterContainment callgraph.PathTree
+			if beforeRestrictedInScope || (rootSelected && len(beforePolicies) != 0) {
+				if len(oldPaths) == 0 {
+					oldPaths = oldGraph.rootPaths(id, nil)
+				}
+				beforeContainment = oldPaths
 			}
-			if len(newPaths) == 0 && len(afterPolicies) != 0 {
-				newPaths = newGraph.rootPaths(id, nil)
+			if afterRestrictedInScope || (rootSelected && len(afterPolicies) != 0) {
+				if len(newPaths) == 0 {
+					newPaths = newGraph.rootPaths(id, nil)
+				}
+				afterContainment = newPaths
 			}
-			containment.addIncoming(id, oldGraph, newGraph, oldPaths, newPaths, beforePolicies, afterPolicies, scope)
+			if len(beforeContainment) != 0 || len(afterContainment) != 0 {
+				containment.addIncoming(id, oldGraph, newGraph, beforeContainment, afterContainment, beforePolicies, afterPolicies, scope)
+			}
 		}
 		reachable.addRoot(oldGraph, newGraph, id, oldPaths, newPaths, scope)
 		if len(oldGraph.operations) != 0 || len(newGraph.operations) != 0 {

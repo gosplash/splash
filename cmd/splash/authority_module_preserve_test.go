@@ -233,14 +233,18 @@ fn quote() -> Int { return 1 }
 		writeSplashFile(t, dir, "supplier.splash", "module outside\nuse inventory as stock\nfn forward() -> Int { return stock.quote() }")
 		return writeSplashFile(t, dir, "main.splash", "module warehouse\nuse supplier as supplier\nagent fn entry() -> Int { return "+body+" }")
 	}
-	scope := []compiler.AuthorityModuleID{{Path: "inventory.splash", Module: "inventory"}}
-	report, raw := runModulePreservation(t, binary, capture("1"), capture("supplier.forward()"), "review_required", scope,
-		"moduleContainment")
-	if len(report.Comparison.ModuleContainment.Changes) != 1 ||
-		report.Comparison.ModuleContainment.Changes[0].Module != scope[0] ||
-		!bytes.Contains(raw, []byte(`"kind":"incoming_added"`)) ||
-		!bytes.Contains(raw, []byte(`"caller":{"path":"supplier.splash","module":"outside","name":"forward"}`)) {
-		t.Fatalf("lost incoming containment evidence: %s", raw)
+	target := compiler.AuthorityModuleID{Path: "inventory.splash", Module: "inventory"}
+	root := compiler.AuthorityModuleID{Path: "main.splash", Module: "warehouse"}
+	base, head := capture("1"), capture("supplier.forward()")
+	for _, selected := range []compiler.AuthorityModuleID{target, root} {
+		report, raw := runModulePreservation(t, binary, base, head, "review_required", []compiler.AuthorityModuleID{selected},
+			"moduleContainment")
+		if len(report.Comparison.ModuleContainment.Changes) != 1 ||
+			report.Comparison.ModuleContainment.Changes[0].Module != target ||
+			!bytes.Contains(raw, []byte(`"kind":"incoming_added"`)) ||
+			!bytes.Contains(raw, []byte(`"caller":{"path":"supplier.splash","module":"outside","name":"forward"}`)) {
+			t.Fatalf("lost incoming containment evidence for %s: %s", selected.Module, raw)
+		}
 	}
 }
 

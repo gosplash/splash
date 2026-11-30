@@ -520,7 +520,7 @@ Pass a version 2 contract to the same command to protect selected modules in the
 }
 ```
 
-Each selector pairs a captured path relative to the entry directory with the declared module name. Import aliases have no effect on the identity. Both captures must contain each selected identity exactly once. The report retains the module list and resolution evidence in contract order. A deleted module, renamed module or module removed from the entry's imports yields `indeterminate` with `scope_unavailable`, retaining known comparison rows. Name-only, duplicate and malformed selectors are invalid contracts.
+Each selector pairs a captured path relative to the entry directory with the declared module name. Import aliases have no effect on the identity. Both captures must contain each selected identity exactly once. Once verification and analysis identity checks pass, the report retains the module list and resolution evidence in contract order. A deleted module, renamed module or module removed from the entry's imports yields `indeterminate` with `scope_unavailable`, retaining known comparison rows. Name-only, duplicate and malformed selectors are invalid contracts.
 
 The compiler verifies both complete entry closures before comparing them. It applies the module scope according to the selected property.
 
