@@ -86,3 +86,24 @@ class HostedWarehouseCLITests(unittest.TestCase):
         self.policy["promotionRevision"] = "e" * 40
         self.config.write_bytes(canonical_json(self.policy))
         reject("invalid_hosted_warehouse_configuration")
+
+    def test_typed_order_bootstrap_requires_explicit_mode_and_matching_policy(self):
+        from protected_hosted_warehouse_cli import main
+
+        self.policy["schemaVersion"] = 2
+        self.policy["roles"] = {"commit": self.policy["roles"]["commit"]}
+        self.selection = {"commit": self.selection["commit"]}
+        self.config.write_bytes(canonical_json(self.policy))
+        self.selectors.write_bytes(canonical_json(self.selection))
+        calls = []
+
+        with redirect_stderr(StringIO()) as error:
+            code = main(self.args, promote=lambda *_: self.fail("typed order used the legacy bootstrap"))
+        self.assertEqual(code, 1)
+        self.assertIn("invalid_hosted_warehouse_policy", error.getvalue())
+        self.assertEqual(main(self.args + ["--typed-order"], promote=lambda *args: calls.append(args)), 0)
+        self.assertEqual(len(calls), 1)
+        policy, selectors, _, _ = calls[0]
+        self.assertEqual(policy["schemaVersion"], 2)
+        self.assertEqual(policy["roles"], self.policy["roles"])
+        self.assertEqual(selectors, self.selection)

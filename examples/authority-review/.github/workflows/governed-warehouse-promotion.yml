@@ -8,12 +8,12 @@ on:
         required: true
         type: string
       read_run_id:
-        description: Protected read integration run ID
-        required: true
+        description: Protected read integration run ID (three-role policy)
+        required: false
         type: string
       read_artifact_id:
-        description: Protected read integration artifact ID
-        required: true
+        description: Protected read integration artifact ID (three-role policy)
+        required: false
         type: string
       commit_run_id:
         description: Protected commit integration run ID
@@ -24,12 +24,12 @@ on:
         required: true
         type: string
       shortage_run_id:
-        description: Protected shortage integration run ID
-        required: true
+        description: Protected shortage integration run ID (three-role policy)
+        required: false
         type: string
       shortage_artifact_id:
-        description: Protected shortage integration artifact ID
-        required: true
+        description: Protected shortage integration artifact ID (three-role policy)
+        required: false
         type: string
 
 permissions:
@@ -48,6 +48,7 @@ jobs:
           persist-credentials: false
 
       - name: Authenticate, grade and stage the Warehouse artifacts
+        id: stage
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.REVIEW_EVIDENCE_TOKEN || github.token }}
@@ -79,7 +80,8 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/splash-warehouse-promotion.XXXXXX")"
           git show "$GITHUB_SHA:warehouse-promotion.json" > "$work/policy.json"
           git show "$GITHUB_SHA:warehouse-oracle.txt" > "$work/oracle.txt"
-          python3 -B - "$work/selectors.json" <<'PY'
+          policy_version="$(jq -er '.schemaVersion | select(. == 1 or . == 2)' "$work/policy.json")"
+          python3 -B - "$work/selectors.json" "$policy_version" <<'PY'
           import json
           import os
           from pathlib import Path
@@ -92,8 +94,15 @@ jobs:
                   raise SystemExit("invalid run or artifact ID")
               return int(value)
 
+          selected_roles = ("read", "commit", "shortage") if sys.argv[2] == "1" else ("commit",)
+          if sys.argv[2] == "2" and any(
+              os.environ[f"{role}_{suffix}"]
+              for role in ("READ", "SHORTAGE")
+              for suffix in ("RUN_ID", "ARTIFACT_ID")
+          ):
+              raise SystemExit("typed order promotion accepts only commit selectors")
           roles = {}
-          for role in ("read", "commit", "shortage"):
+          for role in selected_roles:
               prefix = role.upper()
               roles[role] = {"runId": selector(prefix + "_RUN_ID"), "artifactId": selector(prefix + "_ARTIFACT_ID")}
           Path(sys.argv[1]).write_text(json.dumps(roles), encoding="ascii")
@@ -107,17 +116,25 @@ jobs:
             --max-filesize 67108864 --url "$grader_url" --output "$work/grader"
           [[ "sha256:$(sha256sum "$work/grader" | cut -d ' ' -f 1)" == "$grader_digest" ]] || exit 1
           docker pull --platform linux/amd64 "$image"
+          set --
+          artifact_name=splash-promoted-warehouse
+          if [[ "$policy_version" == 2 ]]; then
+            set -- --typed-order
+            artifact_name=splash-promoted-warehouse-typed-order
+          fi
           python3 -B protected_hosted_warehouse_cli.py \
+            "$@" \
             --config "$work/policy.json" --selectors "$work/selectors.json" \
             --transcript "$work/oracle.txt" --grader "$work/grader" \
             --promotion-repository "$GITHUB_REPOSITORY" --promotion-repository-id "$GITHUB_REPOSITORY_ID" \
             --promotion-branch "$PROMOTION_BRANCH" --promotion-revision "$GITHUB_SHA" \
             --candidate "$CANDIDATE_SHA" --output "$RUNNER_TEMP/splash-promoted-warehouse"
           check_promotion
+          printf 'artifact_name=%s\n' "$artifact_name" >> "$GITHUB_OUTPUT"
 
       - name: Store the staged Warehouse artifacts and receipts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: splash-promoted-warehouse
+          name: ${{ steps.stage.outputs.artifact_name }}
           path: ${{ runner.temp }}/splash-promoted-warehouse/
           if-no-files-found: error
