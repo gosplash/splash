@@ -12,7 +12,10 @@ TOOL = {"path": "read.splash", "module": "governed_read", "name": "stock"}
 class GovernedIntegrationFixture(GovernedBuildFixture):
     def setUp(self):
         super().setUp()
-        self.reviewer = self.root / "reviewer"
+        self.provision_reviewer("reviewer")
+
+    def provision_reviewer(self, name):
+        self.reviewer = self.root / name
         self.reviewer.mkdir()
         self.review_git("init", "-q")
         (self.reviewer / "integration.json").write_bytes(canonical_json({
@@ -36,12 +39,12 @@ class GovernedIntegrationFixture(GovernedBuildFixture):
         self.review_git("commit", "--allow-empty", "-qm", "protected inputs")
         return self.review_git("rev-parse", "HEAD")
 
-    def integrate(self, candidate, revision, *, tip=None, output=None):
+    def integrate(self, candidate, revision, *, tip=None, output=None, review_repository=REVIEW_REPOSITORY):
         self.git("update-ref", "refs/splash/integration", tip or candidate)
         return subprocess.run([
             "python3", "-B", HERE / "protected_governed_integration.py",
             "--review-objects", self.reviewer / ".git", "--review-revision", revision,
-            "--review-repository", REVIEW_REPOSITORY, "--objects", self.repository / ".git",
+            "--review-repository", review_repository, "--objects", self.repository / ".git",
             "--candidate", candidate, "--verifier", self.verifier, "--output", output or self.output,
         ], capture_output=True, check=False)
 
