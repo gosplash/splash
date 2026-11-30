@@ -127,15 +127,24 @@ def compare_capture(compiler, base_repo, candidate_repo, base_test, candidate_te
     if projection.get("truncated") is not False:
         gaps.append("impact_projection_truncated")
     reasons = []
+    checked_kinds = {"declaration_changed", "call_dependency", "type_dependency", "function_reference"}
     for row in affected:
-        if row["declaration"] == after_root:
-            captures = {reason.get("capture") for reason in row["reasons"]}
-            sides = [side for side in ("base", "candidate") if side in captures]
-            if sides:
-                reasons.append({"kind": "checked_root_affected", "root": after_root, "captures": sides})
-            else:
-                gaps.append("impact_root_witness_unavailable")
-            break
+        if row["declaration"] != after_root:
+            continue
+        witnesses = {
+            (reason["capture"], reason["kind"]) for reason in row["reasons"]
+            if reason.get("capture") in ("base", "candidate") and reason.get("kind") in checked_kinds
+        }
+        if witnesses:
+            sides = [side for side in ("base", "candidate") if any(capture == side for capture, _ in witnesses)]
+            reasons.append({"kind": "checked_root_affected", "root": after_root, "captures": sides,
+                            "witnesses": [{"capture": capture, "kind": kind}
+                                          for capture, kind in sorted(witnesses)]})
+        elif row["reasons"]:
+            gaps.append("impact_root_only_coverage_widening")
+        else:
+            gaps.append("impact_root_witness_unavailable")
+        break
     return evidence, reasons, gaps
 
 

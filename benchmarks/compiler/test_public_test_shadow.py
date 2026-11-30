@@ -1,11 +1,16 @@
 """Acceptance tests for the public shadow proposal and scoring."""
 
 from copy import deepcopy
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import public_shadow_experiment as experiment
 
 from public_test_attribution import INVOICE_GRADER, INVOICE_REFERENCE, ROOT, build_report
 from public_shadow_experiment import NATIVE_MONITOR, SURVIVOR_PROBE, classify, expected_matches, measurements, replay_lane
@@ -60,6 +65,31 @@ class PublicTestShadowTest(unittest.TestCase):
                 "path": "probe.splash", "module": "invoice_probe", "name": "main", "kind": "function",
             })
             self.assertEqual(reason["captures"], ["base", "candidate"])
+            self.assertEqual(reason["witnesses"], [
+                {"capture": "base", "kind": "call_dependency"},
+                {"capture": "candidate", "kind": "call_dependency"},
+            ])
+
+    def test_scope_only_widening_is_not_a_checked_dependency(self):
+        source = self.candidate / INVOICE_REFERENCE
+        source.write_bytes(source.read_bytes() + b"\n// Comment after the declarations\n")
+        report = self.proposal([INVOICE_REFERENCE])
+        self.assertEqual(report["rawSelected"], [])
+        self.assertIn("impact_coverage_incomplete", report["fallback"]["causes"])
+        self.assertEqual(report["effectiveSuite"], TEST_IDS)
+
+    def test_actual_warehouse_analysis_failure_matches_the_rejected_capture(self):
+        entry = "examples/warehouse-vm2/main.splash"
+        (self.candidate / entry).write_text('module warehouse\nfn main() { let units: Int = "invalid" }\n')
+        proposal = self.proposal([entry])
+        recipe = next(test for test in self.baseline["tests"] if test["testId"] == WAREHOUSE)
+        with tempfile.TemporaryDirectory() as logs:
+            result, diagnostic = replay_lane(
+                recipe, self.candidate, {"python3": sys.executable, "{splash}": str(self.compiler)},
+                os.environ, Path(logs), "type-error", proposal["tests"][2]["captures"],
+            )
+        self.assertIn("source analysis: type errors", diagnostic)
+        self.assertEqual(result["classification"], "source_rejected")
 
     def test_unattributed_file_has_no_raw_proposal_and_preserves_fallback(self):
         outside = "benchmarks/ttcs/invoice/oracle/testdata/go/invoice.go"
@@ -150,6 +180,48 @@ class ShadowScoringTest(unittest.TestCase):
             NATIVE_MONITOR: {"behavioral_failure": 1}, SURVIVOR_PROBE: {"behavioral_failure": 1},
         })
 
+    def test_failed_baseline_has_no_candidate_recall(self):
+        baseline = {
+            "fixture": "baseline", "survivedFixedSuite": False, "monitors": [], "probes": [],
+            "tests": [{"testId": WAREHOUSE, "classification": "behavioral_failure", "oracleStarted": True}],
+        }
+        proposal = {"rawSelected": [], "fallback": {"required": True, "causes": ["open_world_dependencies"]}}
+        score = measurements({"baseline": {"proposal": proposal}}, [baseline])
+        self.assertEqual(score["primaryOutcomeCounts"], {"behavioral_failure": 1})
+        self.assertEqual(score["failureRecall"], {
+            "numerator": 0, "denominator": 0, "value": None, "availability": "baseline_failed",
+            "escapedFailures": [],
+        })
+
+    @unittest.skipIf(os.name == "nt", "requires a symlink without administrator privileges")
+    def test_cyclic_output_locator_has_a_controlled_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "loop"
+            output.symlink_to(output.name)
+            command = [sys.executable, "-B", experiment.__file__, "--baseline", "0" * 40, "--output", str(output)]
+            replay = subprocess.run(command, capture_output=True, check=False, timeout=30)
+        self.assertEqual(replay.returncode, 2, replay.stderr)
+        self.assertIn(b"could not resolve output path", replay.stderr)
+        self.assertNotIn(b"Traceback", replay.stderr)
+
+    def test_harness_identity_is_bound_to_captured_bytes_and_detects_drift(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            manifest = root / "manifest.json"
+            manifest.write_bytes(b'{"fixtures":[]}')
+            for name in experiment.HARNESS_FILES:
+                (root / name).write_bytes(name.encode())
+            with mock.patch.object(experiment, "FIXTURES", manifest):
+                captured = manifest.read_bytes()
+                identities = experiment.harness_evidence(captured)
+                self.assertEqual(experiment.harness_evidence(manifest.read_bytes()), identities)
+                manifest.write_bytes(b'{"fixtures":[{}]}')
+                self.assertEqual(experiment.harness_evidence(captured), identities)
+                self.assertNotEqual(experiment.harness_evidence(manifest.read_bytes()), identities)
+                manifest.write_bytes(captured)
+                (root / experiment.HARNESS_FILES[0]).write_bytes(b"changed")
+                self.assertNotEqual(experiment.harness_evidence(captured), identities)
+
     def test_zero_behavioral_failures_make_recall_unavailable(self):
         result = measurements({}, [])
         self.assertIsNone(result["failureRecall"]["value"])
@@ -165,6 +237,21 @@ class ShadowScoringTest(unittest.TestCase):
         self.assertEqual(outcome["steps"][0]["fault"], "spawn_error")
         self.assertFalse(outcome["oracleStarted"])
         self.assertEqual(outcome["classification"], "infrastructure_ungraded")
+
+    def test_governed_boundary_matches_the_named_capture(self):
+        step = {"phase": "oracle", "fault": None, "exitCode": 1}
+        captures = [
+            {"entry": "commit.splash", "candidateVerification": {
+                "status": "rejected", "diagnosticCodes": ["POLICY_VIOLATION"],
+            }},
+            {"entry": "read.splash", "candidateVerification": {
+                "status": "verified", "diagnosticCodes": [],
+            }},
+        ]
+        self.assertEqual(classify(GOVERNED, step, "commit.splash verification: safety errors (rejected)", captures),
+                         "source_policy_rejected")
+        self.assertEqual(classify(GOVERNED, step, "read.splash verification: unrelated failure", captures),
+                         "unclassified_oracle_failure")
 
     def test_source_indeterminate_requires_evidence_at_the_failure_boundary(self):
         step = {"phase": "oracle", "fault": None, "exitCode": 2}

@@ -20,6 +20,7 @@ from public_test_attribution import (
 from public_test_shadow import TEST_IDS, index_tests, local_path, propose
 
 FIXTURES = Path(__file__).with_name("public_shadow_fixtures.json")
+HARNESS_FILES = ("public_test_attribution.py", "public_test_shadow.py", "public_shadow_experiment.py")
 NATIVE_REFERENCE = f"{INVOICE}/oracle/testdata/go/invoice.go"
 NATIVE_MONITOR = "monitor.invoice.native-go"
 SURVIVOR_PROBE = "probe.invoice.survivor"
@@ -66,8 +67,15 @@ def stage_baseline(root, revision, target):
             raise ValueError("could not stage the fixed public baseline archive")
 
 
-def read_fixtures():
-    manifest = json.loads(FIXTURES.read_bytes())
+def harness_evidence(fixture_bytes):
+    return {
+        "fixtureManifestDigest": digest(fixture_bytes),
+        "harnessDigests": {name: digest(FIXTURES.with_name(name).read_bytes()) for name in HARNESS_FILES},
+    }
+
+
+def read_fixtures(fixture_bytes):
+    manifest = json.loads(fixture_bytes)
     fixtures = manifest["fixtures"]
     names = [fixture["fixture"] for fixture in fixtures]
     if (
@@ -136,21 +144,35 @@ def run_command(argv, cwd, env, output, label, *, phase):
     }, stderr.decode("utf-8", errors="replace")
 
 
+def source_boundary_verdicts(test_id, diagnostics, captures):
+    if test_id == TEST_IDS[3]:
+        entry = re.search(r"(?m)^([^/\s]+\.splash) (?:analysis|verification):", diagnostics)
+        if entry is None:
+            return []
+        return [row["candidateVerification"] for row in captures if row.get("entry") == entry[1]]
+
+    boundary = re.search(
+        r"(?m)^(?:(?:Warehouse VM 2\.0 oracle: VM exit [0-9]+:|grading failed: [^\n]+ run failed:) )?"
+        r"(?:source analysis:|source verification indeterminate|safety errors \(rejected\)|safety verification indeterminate)",
+        diagnostics,
+    )
+    invoice_check = test_id.startswith("invoice.") and re.search(r"(?m)^grading failed: [^\n]+ check failed:", diagnostics)
+    return [row["candidateVerification"] for row in captures] if boundary or invoice_check else []
+
+
 def classify(test_id, step, diagnostics, captures):
     if step["fault"] is not None or step["phase"] != "oracle":
         return "infrastructure_ungraded"
     if step["exitCode"] == 0:
         return "passed"
-    verification = [row["candidateVerification"] for row in captures]
-    boundary_failure = re.search(r"verification|indeterminate|(?:check|run) failed", diagnostics, re.IGNORECASE)
-    if boundary_failure and any(verdict["status"] == "indeterminate" for verdict in verification):
+    verification = source_boundary_verdicts(test_id, diagnostics, captures)
+    if any(verdict["status"] == "indeterminate" for verdict in verification):
         return "source_indeterminate"
-    if boundary_failure:
-        rejected = [verdict for verdict in verification if verdict["status"] == "rejected"]
-        if any("POLICY_VIOLATION" in verdict["diagnosticCodes"] for verdict in rejected):
-            return "source_policy_rejected"
-        if rejected:
-            return "source_rejected"
+    rejected = [verdict for verdict in verification if verdict["status"] == "rejected"]
+    if any("POLICY_VIOLATION" in verdict["diagnosticCodes"] for verdict in rejected):
+        return "source_policy_rejected"
+    if rejected:
+        return "source_rejected"
     if step["exitCode"] != 1:
         return "infrastructure_ungraded"
     # The Invoice CLI separates output mismatch (1) from compile/run/setup errors (2).
@@ -231,6 +253,12 @@ def measurements(proposals, outcomes):
     rejections = []
     indeterminate = []
     survivors = []
+    baseline_failed = any(
+        result["fixture"] == "baseline" and any(
+            test["classification"] != "passed" for test in result["tests"] + result["monitors"]
+        )
+        for result in outcomes
+    )
     for result in outcomes:
         proposal = proposals[result["fixture"]]["proposal"]
         raw += len(proposal["rawSelected"])
@@ -251,7 +279,7 @@ def measurements(proposals, outcomes):
             counts[category] = counts.get(category, 0) + 1
             observed = {"fixture": result["fixture"], "testId": test["testId"],
                         "rawSelected": test["testId"] in proposal["rawSelected"]}
-            if category == "behavioral_failure":
+            if category == "behavioral_failure" and result["fixture"] != "baseline":
                 behavioral += 1
                 if observed["rawSelected"]:
                     selected += 1
@@ -268,10 +296,12 @@ def measurements(proposals, outcomes):
     availability = "available" if behavioral else "no_classified_behavioral_failures"
     if unclassified or infrastructure:
         availability = "partial_classification"
+    if baseline_failed:
+        availability = "baseline_failed"
     return {
         "failureRecall": {
             "numerator": selected, "denominator": behavioral,
-            "value": selected / behavioral if behavioral else None, "escapedFailures": escaped,
+            "value": selected / behavioral if behavioral and not baseline_failed else None, "escapedFailures": escaped,
             "availability": availability,
         },
         "rawSelection": {"numerator": raw, "denominator": eligible, "fraction": raw / eligible if eligible else None},
@@ -289,13 +319,18 @@ def measurements(proposals, outcomes):
 
 def run_experiment(revision, output, limit):
     initial = time.perf_counter_ns()
-    fixtures = read_fixtures()
-    environment = {**os.environ, "GOTOOLCHAIN": "local", "GOWORK": "off"}
+    fixture_bytes = FIXTURES.read_bytes()
+    run_evidence = harness_evidence(fixture_bytes)
+    fixtures = read_fixtures(fixture_bytes)
+    go_overrides = {"GOENV": "off", "GOFLAGS": "", "GOEXPERIMENT": "", "GOTOOLCHAIN": "local", "GOWORK": "off"}
+    environment = {**os.environ, **go_overrides}
     go = shutil.which("go", path=environment.get("PATH"))
     if go is None:
         raise ValueError("a local Go toolchain is required")
     tools = {"go": str(Path(go).resolve()), "python3": sys.executable}
+    environment["PATH"] = os.pathsep.join((str(Path(tools["go"]).parent), environment.get("PATH", "")))
     toolchain = {
+        "goEnvironmentOverrides": go_overrides,
         "goVersion": subprocess.check_output([tools["go"], "version"], env=environment, text=True).strip(),
         "goExecutableDigest": digest(Path(tools["go"]).read_bytes()),
         "pythonVersion": sys.version.split()[0],
@@ -330,10 +365,13 @@ def run_experiment(revision, output, limit):
             if proposal["compilerDigest"] != compiler_digest or snapshot_digest(directory) != snapshot:
                 raise ValueError(f"{name}: compiler or candidate changed during attribution")
             proposals[name] = {"proposal": proposal, "snapshotDigest": snapshot, "setupElapsedNs": fixture_setup}
+        if harness_evidence(FIXTURES.read_bytes()) != run_evidence:
+            raise ValueError("public experiment inputs changed during proposal")
         proposal_path = output / "proposals.json"
         save_json(proposal_path, {
             "schemaVersion": 1, "baselineCommit": revision, "compilerDigest": compiler_digest,
             "baselineSetupElapsedNs": setup_elapsed, "toolchain": toolchain, "fixtures": proposals,
+            "impactLimit": limit, **run_evidence,
             "attribution": "trusted public suite; staged source only",
             "trustedCommands": [{"testId": test_id, "commands": recipes[test_id]["commands"]} for test_id in TEST_IDS],
         })
@@ -384,6 +422,8 @@ def run_experiment(revision, output, limit):
             })
             if name == "baseline" and mismatches:
                 break
+    if harness_evidence(FIXTURES.read_bytes()) != run_evidence:
+        raise ValueError("public experiment inputs changed during replay")
     if digest(proposal_path.read_bytes()) != proposal_digest:
         raise ValueError("proposal ledger changed during replay")
     report = {
@@ -391,10 +431,7 @@ def run_experiment(revision, output, limit):
         "protocol": {
             "testIds": list(TEST_IDS), "proposalFile": "proposals.json", "proposalDigest": proposal_digest,
             "fullSuiteRequired": True, "observedToolchain": toolchain, "publicArchivePaths": list(ARCHIVE_PATHS),
-            "fixtureManifestDigest": digest(FIXTURES.read_bytes()),
-            "harnessDigests": {filename: digest(FIXTURES.with_name(filename).read_bytes()) for filename in (
-                "public_test_attribution.py", "public_test_shadow.py", "public_shadow_experiment.py",
-            )},
+            "impactLimit": limit, **run_evidence,
         },
         "measurements": measurements(proposals, outcomes), "outcomes": outcomes,
         "totalElapsedNs": time.perf_counter_ns() - initial,
@@ -411,7 +448,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 1 <= args.limit <= 100:
         parser.error("--limit must be between 1 and 100")
-    output = args.output.resolve()
+    try:
+        output = args.output.resolve()
+    except (OSError, RuntimeError, ValueError) as error:
+        parser.exit(2, f"public shadow experiment: could not resolve output path: {error}\n")
     if output.is_relative_to(ROOT):
         parser.error("--output must be outside the checkout")
     try:
