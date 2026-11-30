@@ -242,12 +242,20 @@ func (c *impactCapture) collectTypeAndReferenceEdges(owner *typechecker.TypedFil
 		if decl == nil {
 			continue
 		}
-		complete := decl.collectTypeEdges(checked, ids)
-		if syntax, isType := node.(ast.TypeExpr); isType {
-			complete = complete && checked != types.Unknown && types.RetainsTypeArguments(syntax, checked)
+		syntax, explicit := node.(ast.TypeExpr)
+		complete := decl.collectTypeEdges(checked, ids, explicit)
+		if explicit {
+			complete = complete && types.RetainsTypeArguments(syntax, checked)
 		}
 		if !complete {
 			recordMissing(decl, node)
+		}
+		if call, ok := node.(*ast.CallExpr); ok {
+			for _, argument := range call.TypeArgs {
+				if owner.Types[argument] == nil {
+					recordMissing(decl, argument)
+				}
+			}
 		}
 	}
 	for node, reference := range owner.EnumVariants {
@@ -268,28 +276,34 @@ func (c *impactCapture) collectTypeAndReferenceEdges(owner *typechecker.TypedFil
 	}
 }
 
-func (d *impactDeclaration) collectTypeEdges(checked types.Type, ids map[ast.Decl]ImpactDeclarationID) bool {
+func (d *impactDeclaration) collectTypeEdges(checked types.Type, ids map[ast.Decl]ImpactDeclarationID, explicit bool) bool {
 	switch t := checked.(type) {
+	case nil:
+		return !explicit
+	case *types.PrimitiveType:
+		// Inference can leave holes for none and empty list literals.
+		// An unknown leaf in an explicit type may hide a source dependency.
+		return !explicit || t != types.Unknown
 	case *types.NamedType:
 		d.addDependency(ids[t.Declaration], "type_dependency")
 		complete := !t.ErasedTypeArguments
 		for _, arg := range t.TypeArgs {
-			complete = d.collectTypeEdges(arg, ids) && complete
+			complete = d.collectTypeEdges(arg, ids, explicit) && complete
 		}
 		return complete
 	case *types.EnumType:
 		d.addDependency(ids[t.Declaration], "type_dependency")
 	case *types.ListType:
-		return d.collectTypeEdges(t.Element, ids)
+		return d.collectTypeEdges(t.Element, ids, explicit)
 	case *types.OptionalType:
-		return d.collectTypeEdges(t.Inner, ids)
+		return d.collectTypeEdges(t.Inner, ids, explicit)
 	case *types.ResultType:
-		ok := d.collectTypeEdges(t.Ok, ids)
-		return d.collectTypeEdges(t.Err, ids) && ok
+		ok := d.collectTypeEdges(t.Ok, ids, explicit)
+		return d.collectTypeEdges(t.Err, ids, explicit) && ok
 	case *types.FunctionType:
-		complete := d.collectTypeEdges(t.Return, ids)
+		complete := d.collectTypeEdges(t.Return, ids, explicit)
 		for _, arg := range t.Params {
-			complete = d.collectTypeEdges(arg, ids) && complete
+			complete = d.collectTypeEdges(arg, ids, explicit) && complete
 		}
 		return complete
 	}

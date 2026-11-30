@@ -871,7 +871,12 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 					tc.checkExpr(arg, env, typed, typeParamEnv)
 				}
 				if len(e.TypeArgs) == 1 {
-					return tc.resolveTypeExpr(e.TypeArgs[0], typeParamEnv, true)
+					argument := e.TypeArgs[0]
+					resolved := tc.resolveTypeExpr(argument, typeParamEnv, true)
+					if typed.File.SourcePath != "" {
+						typed.Types[argument] = resolved
+					}
+					return resolved
 				}
 				return types.Unknown
 			}
