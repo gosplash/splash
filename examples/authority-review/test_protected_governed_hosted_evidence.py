@@ -92,6 +92,29 @@ class GovernedHostedEvidenceTests(GovernedIntegrationFixture):
         with self.assertRaisesRegex(ReviewFailure, "candidate_advanced"):
             check_governed_freshness(policy, evidence, provider=provider)
 
+    def test_exact_branch_qualified_workflow_is_accepted(self):
+        from protected_governed_hosted_evidence import collect_governed_evidence
+
+        policy, provider = self.hosted_fixture()
+        provider.run["path"] = WORKFLOW + "@main"
+        evidence = collect_governed_evidence(policy, self.baseline, 51, 61, provider=provider)
+        self.assertEqual(evidence.bundle.artifact_bytes, (self.output / "application.spb").read_bytes())
+        provider.run["path"] = WORKFLOW + "@another-branch"
+        with self.assertRaisesRegex(ReviewFailure, "run_metadata_mismatch"):
+            collect_governed_evidence(policy, self.baseline, 51, 61, provider=provider)
+
+    def test_freshness_binds_the_original_candidate_ref(self):
+        from protected_governed_hosted_evidence import collect_governed_evidence, check_governed_freshness
+
+        policy, provider = self.hosted_fixture()
+        evidence = collect_governed_evidence(policy, self.baseline, 51, 61, provider=provider)
+        provider.responses["repos/example/warehouse/branches/alternate"] = {
+            "name": "alternate", "commit": {"sha": self.baseline},
+        }
+        alternate = dict(policy, candidateRef="refs/heads/alternate")
+        with self.assertRaisesRegex(ReviewFailure, "governed_origin_policy_mismatch"):
+            check_governed_freshness(alternate, evidence, provider=provider)
+
     def test_an_unrelated_workflow_or_artifact_is_refused_before_download(self):
         from protected_governed_hosted_evidence import collect_governed_evidence
 

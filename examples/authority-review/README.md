@@ -128,7 +128,7 @@ The verifier captures only the required bounded regular files and the optional r
 
 ### Authenticate governed integration evidence
 
-The protected caller can use `protected_governed_hosted_evidence.collect_governed_evidence` with a trusted expected reviewer repository, revision, workflow ID, candidate repository/ref, and candidate commit. It checks the current refs, validates the exact governed workflow and artifact, bounds and checks the archive, and passes it to the independent local verifier. The returned record holds the verified bytes and their GitHub origin. Call `check_governed_freshness` after grading when publishing a hosted result.
+The protected caller can use `protected_governed_hosted_evidence.collect_governed_evidence` with a trusted expected reviewer repository, revision, workflow ID, candidate repository/ref, and candidate commit. It checks the current refs, validates the exact governed workflow and artifact, bounds and checks the archive, and passes it to the independent local verifier. The returned record holds the verified bytes, their GitHub origin and the original trusted origin policy identity. Call `check_governed_freshness` after grading when publishing a hosted result.
 
 ### Grade and stage the verified Warehouse artifacts locally
 
