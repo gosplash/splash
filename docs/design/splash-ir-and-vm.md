@@ -127,6 +127,18 @@ The simulated adapter owns a single SKU. Its transaction checks available stock,
 
 An invalid response after dispatch is a result-contract error. Adapter errors and invalid responses provide no usable commitment evidence to the VM, so the error and audit event mark the reservation outcome as unknown. The in-memory transaction snapshot lets the trusted test harness check the actual stock change and receipt independently.
 
+### Atomic inventory reservation
+
+`inventory.reserve_batch(skus, quantities)` is the VM-only `inventory.reserve_batch@1` contract. It takes two `List<Int>` operands, produces `Int?`, and contributes modeled `DB.write`. Both lists must have the same length of 1 through 32. Each position supplies a positive SKU and positive quantity. The VM checks the list types, ownership, and lengths before reading elements. The exact request retains order and repeated lines.
+
+Source analysis checks the declared operand types and directly supplied list literals. It retains legacy list inference for inputs passed through local variables. VM lowering checks each constructed list element, so a heterogeneous list inferred through a local fails backend admission before execution.
+
+The trusted invocation grant identifies a canonical set of positive SKUs. Approval binds the identical set, the exact ordered request, the operation version, the authenticated principal and invocation, and an expiry evaluated against the trusted clock. The VM checks every line against the grant before it admits a dispatch. Each issued approval is consumed at most once, including when the adapter rejects the batch. Copies share that admission state.
+
+The simulated adapter combines quantities for each repeated SKU using checked addition. It checks the aggregated stock requirements and receipt ID availability under one lock before changing inventory. One commit updates all requested SKUs and records one positive receipt bound to the exact ordered request. Insufficient stock, quantity overflow, or exhausted receipt IDs return `none` with distinct audit outcomes and leave all stock and the prior receipt unchanged. Unexpected adapter errors or invalid results after dispatch mark the outcome as unknown. The transaction snapshot, dispatch observations, and redacted audit events supply independent evidence.
+
+A cross-process binding will also need cancellation, durable request identity, and disposition lookup for uncertain outcomes. The in-memory adapter exposes its last committed request and receipt through the same locked snapshot as stock.
+
 ### Role-bound inventory tool
 
 A trusted internal Go host can bind one verified `tool fn` to one role using its capture-relative file path, module, and declaration name. The tool has the checked signature `Int -> Int?` and a complete direct or transitive `DB.read` effect for the inventory lookup. Source verification applies sandbox, containment, and tool-return classification rules before binding. An explicit module `expose` list limits tool eligibility. An unexposed tool can remain internal to the verified program.

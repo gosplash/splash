@@ -19,6 +19,8 @@ func hostSourceType(kind hostops.Kind) types.Type {
 		return types.Int
 	case hostops.OptionalInt:
 		return &types.OptionalType{Inner: types.Int}
+	case hostops.IntList:
+		return &types.ListType{Element: types.Int}
 	default:
 		return types.Unknown
 	}
@@ -55,7 +57,7 @@ func (tc *TypeChecker) checkHostCall(call *ast.CallExpr, env *Env, typed *TypedF
 	if member.Optional || len(call.TypeArgs) != 0 || len(call.Args) != len(parameters) {
 		arity := "one Int argument"
 		if len(parameters) == 2 {
-			arity = "two Int arguments"
+			arity = "two " + string(parameters[0]) + " arguments"
 		}
 		tc.hostErrorf(call.Pos(), "%s requires %s and a static member with no type arguments", descriptor.Name, arity)
 		return types.Unknown, true
@@ -63,8 +65,23 @@ func (tc *TypeChecker) checkHostCall(call *ast.CallExpr, env *Env, typed *TypedF
 	parameterTypes := make([]types.Type, len(parameters))
 	for index, parameter := range parameters {
 		parameterTypes[index] = hostSourceType(parameter)
-		if arguments[index] != parameterTypes[index] {
-			tc.hostErrorf(call.Args[index].Pos(), "%s requires %s, got %s", descriptor.Name, parameterTypes[index].TypeName(), arguments[index].TypeName())
+		arg := call.Args[index]
+		actual := contextualizeLiteral(typed, arg, arguments[index], parameterTypes[index])
+		matches := actual == parameterTypes[index]
+		if parameter == hostops.IntList {
+			list, ok := actual.(*types.ListType)
+			matches = ok && list.Element == types.Int
+			if literal, ok := arg.(*ast.ListLiteral); matches && ok {
+				for _, element := range literal.Elements {
+					if elementType := typed.Types[element]; elementType != types.Int {
+						tc.hostErrorf(element.Pos(), "%s requires Int list elements, got %s", descriptor.Name, elementType.TypeName())
+						return types.Unknown, true
+					}
+				}
+			}
+		}
+		if !matches {
+			tc.hostErrorf(arg.Pos(), "%s requires %s, got %s", descriptor.Name, parameterTypes[index].TypeName(), actual.TypeName())
 			return types.Unknown, true
 		}
 	}

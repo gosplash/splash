@@ -2,6 +2,7 @@ package ir
 
 import (
 	"fmt"
+	"slices"
 
 	"gosplash.dev/splash/internal/hostops"
 )
@@ -40,6 +41,8 @@ func hostKind(kind hostops.Kind) Kind {
 		return Int
 	case hostops.OptionalInt:
 		return IntOptional
+	case hostops.IntList:
+		return ListKind(Int)
 	default:
 		return 0
 	}
@@ -47,16 +50,17 @@ func hostKind(kind hostops.Kind) Kind {
 
 // ValidateHostImports checks schemas independently of host configuration.
 func ValidateHostImports(imports []HostImport) error {
-	if len(imports) > 2 {
+	if len(imports) > 3 {
 		return fmt.Errorf("duplicate or unsupported host imports")
 	}
 	lookup := HostImportFor(hostops.InventoryLookup())
 	reserve := HostImportFor(hostops.InventoryReserve())
+	batch := HostImportFor(hostops.InventoryReserveBatch())
 	for index, imp := range imports {
-		if imp != lookup && imp != reserve {
+		if imp != lookup && imp != reserve && imp != batch {
 			return fmt.Errorf("invalid host import contract or signature")
 		}
-		if index > 0 && imp == imports[0] {
+		if slices.Contains(imports[:index], imp) {
 			return fmt.Errorf("duplicate host import")
 		}
 	}

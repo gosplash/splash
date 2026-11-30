@@ -21,6 +21,7 @@ type Capability string
 const (
 	Int         Kind       = "Int"
 	OptionalInt Kind       = "Int?"
+	IntList     Kind       = "List<Int>"
 	ReadStock   Capability = "DB.read"
 	WriteStock  Capability = "DB.write"
 )
@@ -33,9 +34,10 @@ type Descriptor struct {
 }
 
 const (
-	InventoryModule = "std/inventory"
-	LookupMember    = "lookup"
-	ReserveMember   = "reserve"
+	InventoryModule    = "std/inventory"
+	LookupMember       = "lookup"
+	ReserveMember      = "reserve"
+	ReserveBatchMember = "reserve_batch"
 )
 
 func InventoryLookup() Descriptor {
@@ -52,6 +54,13 @@ func InventoryReserve() Descriptor {
 	}
 }
 
+func InventoryReserveBatch() Descriptor {
+	return Descriptor{
+		Contract: Contract{Name: "inventory.reserve_batch", Version: 1},
+		Params:   [2]Kind{IntList, IntList}, Result: OptionalInt, Capability: WriteStock,
+	}
+}
+
 // InventoryMember resolves a member of the checked inventory namespace.
 func InventoryMember(member string) (Descriptor, bool) {
 	switch member {
@@ -59,6 +68,8 @@ func InventoryMember(member string) (Descriptor, bool) {
 		return InventoryLookup(), true
 	case ReserveMember:
 		return InventoryReserve(), true
+	case ReserveBatchMember:
+		return InventoryReserveBatch(), true
 	default:
 		return Descriptor{}, false
 	}

@@ -11,8 +11,9 @@ import (
 
 // HostAccess holds trusted bindings and grants for one invocation.
 type HostAccess struct {
-	Inventory   InventoryAccess
-	Reservation InventoryReservationAccess
+	Inventory        InventoryAccess
+	Reservation      InventoryReservationAccess
+	ReservationBatch InventoryReservationBatchAccess
 }
 
 // InvocationIdentity is the principal and invocation authenticated by the host.
@@ -43,8 +44,12 @@ type ReservationApproval struct {
 
 type reservationApprovalState struct {
 	authorization ReservationAuthorization
-	mu            sync.Mutex
-	consumed      bool
+	use           reservationApprovalUse
+}
+
+type reservationApprovalUse struct {
+	mu       sync.Mutex
+	consumed bool
 }
 
 // NewReservationApproval issues approval using a snapshot of the host's decision.
@@ -80,6 +85,8 @@ const (
 	ReservationApproved          ReservationOutcome = "approved"
 	ReservationCommitted         ReservationOutcome = "committed"
 	ReservationInsufficientStock ReservationOutcome = "insufficient_stock"
+	ReservationQuantityOverflow  ReservationOutcome = "quantity_overflow"
+	ReservationReceiptExhausted  ReservationOutcome = "receipt_exhausted"
 	ReservationBudgetExhausted   ReservationOutcome = "budget_exhausted"
 	ReservationInvalidRequest    ReservationOutcome = "invalid_request"
 	ReservationUnavailable       ReservationOutcome = "unavailable"
@@ -94,20 +101,20 @@ type ReservationAudit struct {
 	OutcomeUnknown bool
 }
 
-func (access InventoryReservationAccess) audit(operation hostops.Contract, outcome ReservationOutcome, unknown bool) {
-	if access.Audit != nil {
-		access.Audit(ReservationAudit{Operation: operation, Outcome: outcome, OutcomeUnknown: unknown})
+func auditReservation(emit func(ReservationAudit), operation hostops.Contract, outcome ReservationOutcome, unknown bool) {
+	if emit != nil {
+		emit(ReservationAudit{Operation: operation, Outcome: outcome, OutcomeUnknown: unknown})
 	}
 }
 
-func (state *reservationApprovalState) consume(clock func() time.Time) bool {
+func (state *reservationApprovalUse) consume(clock func() time.Time, expiry time.Time) bool {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if state.consumed {
 		return false
 	}
 	now := clock()
-	if now.IsZero() || !now.Before(state.authorization.ExpiresAt) {
+	if now.IsZero() || !now.Before(expiry) {
 		return false
 	}
 	state.consumed = true
@@ -116,7 +123,7 @@ func (state *reservationApprovalState) consume(clock func() time.Time) bool {
 
 func (access InventoryReservationAccess) dispatch(operation hostops.Contract, request ReservationRequest) (int64, *Error) {
 	fail := func(code ErrorCode, detail string, outcome ReservationOutcome, unknown bool) (int64, *Error) {
-		access.audit(operation, outcome, unknown)
+		auditReservation(access.Audit, operation, outcome, unknown)
 		return 0, &Error{Code: code, Detail: detail, HostOutcomeUnknown: unknown}
 	}
 	if request.SKU <= 0 || request.Quantity <= 0 {
@@ -136,11 +143,11 @@ func (access InventoryReservationAccess) dispatch(operation hostops.Contract, re
 	if access.Reserve == nil {
 		return fail(HostUnavailable, "inventory.reserve adapter is unavailable", ReservationUnavailable, false)
 	}
-	if !state.consume(access.Clock) {
+	if !state.use.consume(access.Clock, authorization.ExpiresAt) {
 		return fail(HostOperationDenied, denied, ReservationDenied, false)
 	}
 
-	access.audit(operation, ReservationApproved, false)
+	auditReservation(access.Audit, operation, ReservationApproved, false)
 	receipt, committed, err := access.Reserve(request)
 	if err != nil {
 		return fail(HostUnavailable, "inventory.reserve adapter failed and the reservation outcome is unknown", ReservationAdapterError, true)
@@ -149,13 +156,13 @@ func (access InventoryReservationAccess) dispatch(operation hostops.Contract, re
 		if receipt.ID <= 0 || receipt.Request != request {
 			return fail(HostInvalidResponse, "inventory.reserve returned an invalid receipt and the reservation outcome is unknown", ReservationInvalidResponse, true)
 		}
-		access.audit(operation, ReservationCommitted, false)
+		auditReservation(access.Audit, operation, ReservationCommitted, false)
 		return receipt.ID, nil
 	}
 	if receipt != (ReservationReceipt{}) {
 		return fail(HostInvalidResponse, "inventory.reserve returned a receipt with a rejection and the reservation outcome is unknown", ReservationInvalidResponse, true)
 	}
-	access.audit(operation, ReservationInsufficientStock, false)
+	auditReservation(access.Audit, operation, ReservationInsufficientStock, false)
 	return 0, nil
 }
 

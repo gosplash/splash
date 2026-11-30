@@ -259,8 +259,11 @@ func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, 
 		if dispatched == runtime.maxInstructions {
 			if instruction.Op == bytecode.HostCall {
 				operation := runtime.program.HostImports[instruction.Index].Contract
-				if operation == hostops.InventoryReserve().Contract {
-					access.Reservation.audit(operation, ReservationBudgetExhausted, false)
+				switch operation {
+				case hostops.InventoryReserve().Contract:
+					auditReservation(access.Reservation.Audit, operation, ReservationBudgetExhausted, false)
+				case hostops.InventoryReserveBatch().Contract:
+					auditReservation(access.ReservationBatch.Audit, operation, ReservationBudgetExhausted, false)
 				}
 			}
 			return fail(InstructionLimit, "instruction budget exhausted")
@@ -387,38 +390,50 @@ func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, 
 			}
 		case bytecode.HostCall:
 			host := runtime.program.HostImports[instruction.Index]
-			if host.Contract == hostops.InventoryReserve().Contract {
+			var result int64
+			var present bool
+			var fault *Error
+			switch host.Contract {
+			case hostops.InventoryReserve().Contract:
 				quantity, sku := current.pop().Int, current.pop().Int
-				id, fault := access.Reservation.dispatch(host.Contract, ReservationRequest{SKU: sku, Quantity: quantity})
-				if fault != nil {
-					fault.Source, fault.InstructionCount, fault.FrameDepth = instruction.Source, dispatched, len(frames)
-					return Value{}, fault
+				result, fault = access.Reservation.dispatch(host.Contract, ReservationRequest{SKU: sku, Quantity: quantity})
+				present = result > 0
+			case hostops.InventoryReserveBatch().Contract:
+				quantities, skus := current.pop(), current.pop()
+				request, ok := runtime.reservationBatchRequest(skus, quantities)
+				if !ok {
+					auditReservation(access.ReservationBatch.Audit, host.Contract, ReservationInvalidRequest, false)
+					return fail(HostInvalidRequest, "inventory.reserve_batch requires equal Int lists of 1 to 32 positive SKU and quantity pairs")
 				}
-				current.stack = append(current.stack, Value{
-					Kind: host.Result, optionalKind: host.Result, Int: id, present: id > 0,
-				})
-				continue
+				result, fault = access.ReservationBatch.dispatch(host.Contract, request)
+				present = result > 0
+			default:
+				inventory := access.Inventory
+				sku := current.pop().Int
+				if sku <= 0 {
+					return fail(HostInvalidRequest, "inventory.lookup requires a positive SKU")
+				}
+				if inventory.GrantedSKU != sku {
+					return fail(HostOperationDenied, "inventory.lookup requires a grant for the requested SKU")
+				}
+				if !host.IsInventoryLookup() || inventory.Lookup == nil {
+					return fail(HostUnavailable, "inventory.lookup adapter is unavailable")
+				}
+				quantity, found, err := inventory.Lookup(sku)
+				if err != nil {
+					return fail(HostUnavailable, "inventory.lookup adapter failed")
+				}
+				if quantity < 0 || !found && quantity != 0 {
+					return fail(HostInvalidResponse, "inventory.lookup adapter returned an invalid quantity")
+				}
+				result, present = quantity, found
 			}
-			inventory := access.Inventory
-			sku := current.pop().Int
-			if sku <= 0 {
-				return fail(HostInvalidRequest, "inventory.lookup requires a positive SKU")
-			}
-			if inventory.GrantedSKU != sku {
-				return fail(HostOperationDenied, "inventory.lookup requires a grant for the requested SKU")
-			}
-			if !host.IsInventoryLookup() || inventory.Lookup == nil {
-				return fail(HostUnavailable, "inventory.lookup adapter is unavailable")
-			}
-			quantity, found, err := inventory.Lookup(sku)
-			if err != nil {
-				return fail(HostUnavailable, "inventory.lookup adapter failed")
-			}
-			if quantity < 0 || !found && quantity != 0 {
-				return fail(HostInvalidResponse, "inventory.lookup adapter returned an invalid quantity")
+			if fault != nil {
+				fault.Source, fault.InstructionCount, fault.FrameDepth = instruction.Source, dispatched, len(frames)
+				return Value{}, fault
 			}
 			current.stack = append(current.stack, Value{
-				Kind: host.Result, optionalKind: host.Result, Int: quantity, present: found,
+				Kind: host.Result, optionalKind: host.Result, Int: result, present: present,
 			})
 		case bytecode.Call:
 			if len(frames) >= runtime.maxFrames {
