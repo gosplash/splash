@@ -173,7 +173,7 @@ func (runtime *Runtime) RunMainContext(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return runtime.runMain(ctx, HostAccess{})
+	return runtime.runMain(ctx, HostAccess{}, nil)
 }
 
 // RunMainWithInventory uses the given trusted binding and grant for this call.
@@ -183,15 +183,15 @@ func (runtime *Runtime) RunMainWithInventory(inventory InventoryAccess) error {
 
 // RunMainWithHost uses only the trusted bindings and grants provided for this call.
 func (runtime *Runtime) RunMainWithHost(host HostAccess) error {
-	return runtime.runMain(nil, host)
+	return runtime.runMain(nil, host, nil)
 }
 
-func (runtime *Runtime) runMain(ctx context.Context, host HostAccess) error {
+func (runtime *Runtime) runMain(ctx context.Context, host HostAccess, batch *ReservationBatchDisposition) error {
 	entry := runtime.program.Entry
 	if entry < 0 || entry >= len(runtime.program.Functions) {
 		return &Error{Code: InvalidInvocation, Detail: "program has no main entry"}
 	}
-	_, err := runtime.invoke(entry, nil, host, ctx)
+	_, err := runtime.invoke(entry, nil, host, ctx, batch)
 	return err
 }
 
@@ -199,10 +199,10 @@ func (runtime *Runtime) Invoke(functionID int, args []Value) (Value, error) {
 	if len(runtime.program.ToolExports) != 0 {
 		return Value{}, &Error{Code: InvalidInvocation, Detail: "tool artifacts require invocation by owned export"}
 	}
-	return runtime.invoke(functionID, args, HostAccess{}, nil)
+	return runtime.invoke(functionID, args, HostAccess{}, nil, nil)
 }
 
-func (runtime *Runtime) invoke(functionID int, args []Value, access HostAccess, ctx context.Context) (Value, error) {
+func (runtime *Runtime) invoke(functionID int, args []Value, access HostAccess, ctx context.Context, batch *ReservationBatchDisposition) (Value, error) {
 	if functionID < 0 || functionID >= len(runtime.program.Functions) {
 		return Value{}, &Error{Code: InvalidInvocation, Detail: "unknown function"}
 	}
@@ -210,7 +210,7 @@ func (runtime *Runtime) invoke(functionID int, args []Value, access HostAccess, 
 	if err := runtime.checkArguments(fn, args); err != nil {
 		return Value{}, err
 	}
-	return runtime.run(functionID, fn, args, access, ctx)
+	return runtime.run(functionID, fn, args, access, ctx, batch)
 }
 
 func (runtime *Runtime) checkArguments(fn *bytecode.Function, args []Value) error {
@@ -259,7 +259,7 @@ func (runtime *Runtime) checkArguments(fn *bytecode.Function, args []Value) erro
 	return nil
 }
 
-func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value, access HostAccess, ctx context.Context) (_ Value, runErr error) {
+func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value, access HostAccess, ctx context.Context, batch *ReservationBatchDisposition) (_ Value, runErr error) {
 	var done <-chan struct{}
 	if ctx != nil {
 		done = ctx.Done()
@@ -466,7 +466,11 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 					auditReservation(access.ReservationBatch.Audit, host.Contract, ReservationInvalidRequest, false)
 					return fail(HostInvalidRequest, "inventory.reserve_batch requires equal Int lists of 1 to 32 positive SKU and quantity pairs")
 				}
-				result, fault = access.ReservationBatch.dispatch(host.Contract, request)
+				var cancelErr error
+				result, fault, cancelErr = access.ReservationBatch.dispatch(ctx, host.Contract, request, batch)
+				if cancelErr != nil {
+					return Value{}, cancelErr
+				}
 				present = result > 0
 			default:
 				inventory := access.Inventory

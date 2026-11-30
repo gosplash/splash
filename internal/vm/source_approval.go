@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -101,15 +102,30 @@ type approvalUse struct {
 }
 
 func (state *approvalUse) consume(clock func() time.Time, expiry time.Time) bool {
+	consumed, _ := state.consumeContext(nil, clock, expiry)
+	return consumed
+}
+
+func (state *approvalUse) consumeContext(ctx context.Context, clock func() time.Time, expiry time.Time) (bool, error) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+	}
 	if state.consumed {
-		return false
+		return false, nil
 	}
 	now := clock()
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+	}
 	if now.IsZero() || !now.Before(expiry) {
-		return false
+		return false, nil
 	}
 	state.consumed = true
-	return true
+	return true, nil
 }

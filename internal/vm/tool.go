@@ -54,7 +54,7 @@ func (runtime *Runtime) invokeInventoryTool(ctx context.Context, declaration ir.
 	if inventory.GrantedSKU != sku {
 		return ToolResult{}, &Error{Code: HostOperationDenied, Source: fn.Source, Detail: "inventory tool requires a grant for the requested SKU"}
 	}
-	value, err := runtime.run(functionID, fn, checkedArgument[:], HostAccess{Inventory: inventory}, ctx)
+	value, err := runtime.run(functionID, fn, checkedArgument[:], HostAccess{Inventory: inventory}, ctx, nil)
 	if err != nil {
 		return ToolResult{}, err
 	}

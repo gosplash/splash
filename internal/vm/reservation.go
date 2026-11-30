@@ -90,6 +90,8 @@ const (
 	ReservationAdapterError      ReservationOutcome = "adapter_error"
 )
 
+const ReservationCanceledBeforeDispatch ReservationOutcome = "canceled_before_dispatch"
+
 // ReservationAudit reports a versioned operation and redacted outcome.
 type ReservationAudit struct {
 	Operation      hostops.Contract
