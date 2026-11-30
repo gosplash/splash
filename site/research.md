@@ -189,6 +189,8 @@ This controlled architectural demo informs a future concurrent TTCS experiment. 
 
 A separate synthetic GitHub fixture exercised the public preservation workflow with a digest-pinned verifier and signed review decisions. [Hosted preservation evidence][hosted-preservation-evidence]
 
+The authority delivery paper connects this composition control to the hosted build and promotion checks. [Authority-preserving software delivery]({{ '/research/authority-preserving-delivery/' | relative_url }})
+
 ## TTCS Pilot 001
 
 Six fresh Codex sessions repaired the same invoice-rounding bug in parallel. Each arm had three sessions using `gpt-6.2-sol` at medium reasoning effort, a short language reference, and the same restricted workspace tools. Splash used its Go-backed native build.
