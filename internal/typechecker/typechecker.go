@@ -546,21 +546,26 @@ func (tc *TypeChecker) checkStmt(stmt ast.Stmt, env *Env, typed *TypedFile, type
 			} else if !isAssignable(valType, declType) {
 				tc.typeMismatch(s.Pos(), declType, valType, "cannot assign %s to %s")
 			}
-			env.symbols[s.Name] = binding{typ: declType, local: LocalBinding{Let: s}}
+			localType := retainErasedTypeArguments(declType, valType)
+			env.symbols[s.Name] = binding{typ: localType, local: LocalBinding{Let: s}}
 		} else {
 			env.symbols[s.Name] = binding{typ: valType, local: LocalBinding{Let: s}}
 		}
 	case *ast.ReturnStmt:
-		if s.Value != nil {
-			result, isResult := returnType.(*types.ResultType)
-			if isResult && tc.checkResultReturn(s.Value, result, env, typed, typeParamEnv) {
-				return
+		result, isResult := returnType.(*types.ResultType)
+		if s.Value == nil {
+			if isResult && supportsResult(result) {
+				tc.resultErrorf(s.Pos(), "must return %s with a value", result.TypeName())
 			}
-			valType := tc.checkExpr(s.Value, env, typed, typeParamEnv)
-			valType = contextualizeLiteral(typed, s.Value, valType, returnType)
-			if returnType != types.Void && returnType != types.Unknown && valType != types.Unknown && !isAssignable(valType, returnType) {
-				tc.typeMismatch(s.Pos(), returnType, valType, "cannot return %s from function returning %s")
-			}
+			return
+		}
+		if isResult && tc.checkResultReturn(s.Value, result, env, typed, typeParamEnv) {
+			return
+		}
+		valType := tc.checkExpr(s.Value, env, typed, typeParamEnv)
+		valType = contextualizeLiteral(typed, s.Value, valType, returnType)
+		if returnType != types.Void && returnType != types.Unknown && valType != types.Unknown && !isAssignable(valType, returnType) {
+			tc.typeMismatch(s.Pos(), returnType, valType, "cannot return %s from function returning %s")
 		}
 	case *ast.ExprStmt:
 		tc.checkExpr(s.Expr, env, typed, typeParamEnv)

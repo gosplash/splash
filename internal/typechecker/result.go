@@ -97,8 +97,7 @@ func (tc *TypeChecker) checkResultPattern(expr ast.Expr, result *types.ResultTyp
 	}
 	binding, ok := call.Args[0].(*ast.Ident)
 	if !ok {
-		tc.resultErrorf(expr.Pos(), "Result.%s pattern requires one binding", member.Member)
-		return nil, false
+		return nil, true
 	}
 	if binding.Name == "_" {
 		binding = nil

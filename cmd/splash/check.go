@@ -165,7 +165,7 @@ func projectCheckDiagnostic(d diagnostic.Diagnostic) checkDiagnostic {
 	switch d.Code {
 	case diagnostic.ParseError:
 		phase = "parse"
-	case diagnostic.TypeError, diagnostic.TypeMismatch, diagnostic.InvalidEnumExpression:
+	case diagnostic.TypeError, diagnostic.TypeMismatch, diagnostic.InvalidEnumExpression, diagnostic.InvalidResultExpression:
 		phase = "type"
 	case diagnostic.DeclaredEffectMissing, diagnostic.InferredEffectExceedsAuthority:
 		phase = "effect"

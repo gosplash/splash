@@ -29,10 +29,11 @@ func retainErasedTypeArguments(result, alternative types.Type) types.Type {
 		}
 	case *types.OptionalType:
 		if other, ok := alternative.(*types.OptionalType); ok {
-			inner := retainErasedTypeArguments(resultType.Inner, other.Inner)
-			if inner != resultType.Inner {
-				return &types.OptionalType{Inner: inner}
-			}
+			alternative = other.Inner
+		}
+		inner := retainErasedTypeArguments(resultType.Inner, alternative)
+		if inner != resultType.Inner {
+			return &types.OptionalType{Inner: inner}
 		}
 	}
 	return result

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -185,6 +186,9 @@ fn main() {}
 func TestResultChecksConstructorsCallsAndPatterns(t *testing.T) {
 	for _, test := range []struct{ name, body, diagnostic string }{
 		{"payload", "fn bad() -> Result<Int, String> { return Result.Ok(true) }", "requires the exact declared payload type Int, got Bool"},
+		{"bare return", "fn bad() -> Result<Int, String> { return }", "must return Result<Int, String>"},
+		{"erased payload through plain local", "fn bad(value: Item<Bool>) -> Result<Item, String> { let local: Item = value return Result.Ok(local) }", "requires the exact declared payload type Item"},
+		{"erased payload through optional local", "fn bad(value: Item<Bool>, fallback: Item) -> Result<Item, String> { let local: Item? = value return Result.Ok(local ?? fallback) }", "requires the exact declared payload type Item"},
 		{"no payload", "fn bad() -> Result<Int, String> { return Result.Err() }", "requires exactly one payload argument"},
 		{"wrong nominal payload", "fn bad() -> Result<Item, String> { return Result.Ok(other.Item { units: 1 }) }", "requires the exact declared payload type Item"},
 		{"wrong result argument", "fn take(value: Result<Int, String>) {} fn bad(value: Result<String, Int>) { take(value) }", "cannot pass Result<String, Int> as argument 1 of type Result<Int, String>"},
@@ -197,7 +201,6 @@ func TestResultChecksConstructorsCallsAndPatterns(t *testing.T) {
 		{"missing arm", "fn bad(value: Result<Int, String>) { match value { Result.Ok(x) => x } }", "nonexhaustive match, missing Result.Err"},
 		{"duplicate arm", "fn bad(value: Result<Int, String>) { match value { Result.Ok(x) => x, Result.Ok(y) => y, Result.Err(_) => 0 } }", "duplicate match pattern"},
 		{"missing binding", "fn bad(value: Result<Int, String>) { match value { Result.Ok => 1, Result.Err(_) => 0 } }", "pattern requires one binding"},
-		{"literal binding", "fn bad(value: Result<Int, String>) { match value { Result.Ok(1) => 1, Result.Err(_) => 0 } }", "pattern requires one binding"},
 		{"binder scope", "fn bad(value: Result<Int, String>) { match value { Result.Ok(x) => x, Result.Err(_) => x } }", "undefined: x"},
 		{"different arm types", "fn bad(value: Result<Int, String>) { match value { Result.Ok(x) => x, Result.Err(e) => e } }", "as match arm result of type Int"},
 	} {
@@ -210,6 +213,28 @@ func TestResultChecksConstructorsCallsAndPatterns(t *testing.T) {
 				t.Fatalf("check returned %v and %q, want %q", err, diagnostics, test.diagnostic)
 			}
 		})
+	}
+}
+
+func TestResultJSONDiagnosticHasTypePhase(t *testing.T) {
+	entry := writeSplashFile(t, t.TempDir(), "main.splash", `module app
+fn outcome() -> Result<Int, String> { return Result.Ok() }
+fn main() {}
+`)
+	var output bytes.Buffer
+	if verified, err := runCheckJSON(entry, &output); err != nil || verified {
+		t.Fatalf("check --json returned verified=%v, error=%v", verified, err)
+	}
+	var report checkReport
+	if err := json.Unmarshal(output.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Diagnostics) != 1 {
+		t.Fatalf("got diagnostics %+v, want one Result diagnostic", report.Diagnostics)
+	}
+	got := report.Diagnostics[0]
+	if got.Code != "INVALID_RESULT_EXPRESSION" || got.Phase != "type" {
+		t.Fatalf("got code %q and phase %q, want INVALID_RESULT_EXPRESSION and type", got.Code, got.Phase)
 	}
 }
 
@@ -275,6 +300,36 @@ fn main() { println(42) }
 	}
 	if output := runVM003GeneratedGo(t, requireVerified(t, program)); output != "42\n" {
 		t.Fatalf("native Go returned %q, want 42", output)
+	}
+}
+
+func TestGoArtifactPreservesOpaqueResultLiteralMatch(t *testing.T) {
+	dir := t.TempDir()
+	writeSplashFile(t, dir, "legacy.splash", `module legacy
+expose keep
+type Result { number: Int }
+fn keep() -> Int { return 42 }
+`)
+	entry := writeSplashFile(t, dir, "main.splash", `module app
+use legacy as old
+fn dormant(value: Result<Int, String>) {
+    match value { Result.Ok(42) => 42, Result.Err(_) => 0 }
+}
+fn main() { println(old.keep()) }
+`)
+	program, err := analyzeProgram(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := requireVerified(t, program)
+	if output := runVM003GeneratedGo(t, verified); output != "42\n" {
+		t.Fatalf("native Go returned %q, want 42", output)
+	}
+	if _, report := makeCheckReport(entry); report.EffectCoverage == nil || report.EffectCoverage.Status != "incomplete" {
+		t.Fatalf("check report did not retain incomplete literal match coverage: %+v", report)
+	}
+	if _, err := verified.LowerVM(); err == nil || !strings.Contains(err.Error(), "SPLASH_VM_UNSUPPORTED_SOURCE") {
+		t.Fatalf("VM lowering returned %v, want unsupported literal match", err)
 	}
 }
 
