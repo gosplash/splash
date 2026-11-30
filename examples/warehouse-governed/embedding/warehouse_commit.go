@@ -1,4 +1,4 @@
-package vm
+package embedding
 
 import (
 	"bytes"
@@ -9,9 +9,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"gosplash.dev/splash/examples/warehouse-governed/internal/warehouse"
 	"gosplash.dev/splash/internal/hostops"
 	runtimevm "gosplash.dev/splash/internal/vm"
-	"gosplash.dev/splash/internal/warehouse"
+	"gosplash.dev/splash/internal/vmembed"
+	"gosplash.dev/splash/vm"
 )
 
 // WarehouseCommitterRole is the exact role required to commit a Warehouse order.
@@ -147,7 +149,7 @@ type WarehouseCommitStore func(context.Context, WarehouseCommitRequest) (Warehou
 // promotion. Its zero value is invalid. Copies share one runtime, invocation
 // guard and bound store.
 type WarehouseCommitter struct {
-	state *instanceState
+	state *vmembed.InstanceState
 	store WarehouseCommitStore
 }
 
@@ -155,20 +157,20 @@ type WarehouseCommitter struct {
 // its order tool with a copy of limits. The trusted supervisor authenticates the
 // origin and freshness and supplies the lowercase SHA-256 of the exact raw
 // hosted receipt separately. Keep the envelope unchanged during loading.
-func LoadPromotedWarehouseCommitter(envelope []byte, trustedReceiptSHA256 string, limits Limits, store WarehouseCommitStore) (*WarehouseCommitter, error) {
-	if !limits.valid() {
-		return nil, ErrInvalidLimits
+func LoadPromotedWarehouseCommitter(envelope []byte, trustedReceiptSHA256 string, limits vm.Limits, store WarehouseCommitStore) (*WarehouseCommitter, error) {
+	if limits.Frames < 0 || limits.OutputBytes < 0 {
+		return nil, vm.ErrInvalidLimits
 	}
 	if store == nil {
 		return nil, ErrNilWarehouseCommitStore
 	}
-	state := &instanceState{output: boundedOutput{limit: limits.OutputBytes}}
+	state := vmembed.NewInstanceState(limits.OutputBytes)
 	machine, err := warehouse.LoadPromotedTypedOrderRuntime(bytes.NewReader(envelope), trustedReceiptSHA256,
-		&state.output, limits.runtimeLimits())
+		&state.Output, runtimeLimits(limits))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidPromotedWarehouseArtifact, err)
 	}
-	state.machine = machine
+	state.Machine = machine
 	return &WarehouseCommitter{state: state, store: store}, nil
 }
 
@@ -177,7 +179,7 @@ func (committer *WarehouseCommitter) Target() (WarehouseCommitTarget, error) {
 	if committer == nil || committer.state == nil {
 		return WarehouseCommitTarget{}, ErrInvalidWarehouseCommitter
 	}
-	target, ok := committer.state.machine.DurableReservationTarget()
+	target, ok := committer.state.Machine.DurableReservationTarget()
 	if !ok {
 		return WarehouseCommitTarget{}, ErrInvalidWarehouseCommitter
 	}
@@ -187,7 +189,7 @@ func (committer *WarehouseCommitter) Target() (WarehouseCommitTarget, error) {
 // Commit runs one ordered invocation with separate grant and issuance. Keep
 // grant and issuance scopes unchanged during the call. Each invocation gets
 // fresh limits. Tool output is bounded and discarded. An overlapping call with
-// a live context and the commit role returns ErrInstanceBusy when the same
+// a live context and the commit role returns vm.ErrInstanceBusy when the same
 // committer or a copy is active. A validated durable
 // result can accompany cancellation or a VM fault after dispatch.
 func (committer *WarehouseCommitter) Commit(ctx context.Context, order WarehouseOrder, grant WarehouseCommitGrant,
@@ -196,26 +198,26 @@ func (committer *WarehouseCommitter) Commit(ctx context.Context, order Warehouse
 		return WarehouseCommitResult{}, ErrInvalidWarehouseCommitter
 	}
 	if ctx == nil {
-		return WarehouseCommitResult{}, ErrNilContext
+		return WarehouseCommitResult{}, vm.ErrNilContext
 	}
 	if err := ctx.Err(); err != nil {
 		return WarehouseCommitResult{}, err
 	}
 	if grant.Role != WarehouseCommitterRole {
-		return WarehouseCommitResult{}, &Error{Code: ToolInvocationDenied, Detail: "Warehouse commit role is required"}
+		return WarehouseCommitResult{}, &vm.Error{Code: vm.ToolInvocationDenied, Detail: "Warehouse commit role is required"}
 	}
 	state := committer.state
-	if !state.mu.TryLock() {
-		return WarehouseCommitResult{}, ErrInstanceBusy
+	if !state.BeginInvocation() {
+		return WarehouseCommitResult{}, vm.ErrInstanceBusy
 	}
-	defer state.endInvocation()
+	defer state.EndInvocation()
 
 	access, err := warehouseCommitAccess(grant, issued)
 	if err != nil {
 		return WarehouseCommitResult{}, err
 	}
 	access.Reserve = committer.reserve
-	app, disposition, err := state.machine.InvokeReservationBatchToolContext(ctx, warehouseOrderLines(order), access)
+	app, disposition, err := state.Machine.InvokeReservationBatchToolContext(ctx, warehouseOrderLines(order), access)
 	result := warehouseCommitResult(disposition)
 	if err != nil {
 		return result, warehouseCommitError(ctx, err)
@@ -239,24 +241,24 @@ func warehouseCommitAccess(grant WarehouseCommitGrant, issued WarehouseCommitIss
 	const denied = "Warehouse commit requires a valid, independently granted and issued authorization"
 	for _, field := range []string{grant.Principal, grant.Invocation, issued.Issuer, issued.IssuanceID, issued.Principal, issued.Invocation} {
 		if field == "" || len(field) > maxWarehouseCommitIdentityBytes || !utf8.ValidString(field) {
-			return runtimevm.DurableReservationBatchAccess{}, &Error{Code: HostOperationDenied, Detail: denied}
+			return runtimevm.DurableReservationBatchAccess{}, &vm.Error{Code: vm.HostOperationDenied, Detail: denied}
 		}
 	}
 	if len(grant.Scope) > runtimevm.MaxReservationBatchLines || len(issued.Scope) > runtimevm.MaxReservationBatchLines {
-		return runtimevm.DurableReservationBatchAccess{}, &Error{Code: HostOperationDenied, Detail: denied}
+		return runtimevm.DurableReservationBatchAccess{}, &vm.Error{Code: vm.HostOperationDenied, Detail: denied}
 	}
 	grantScope, err := runtimevm.NewReservationBatchScope(grant.Scope)
 	if err != nil {
-		return runtimevm.DurableReservationBatchAccess{}, &Error{Code: HostOperationDenied, Detail: denied}
+		return runtimevm.DurableReservationBatchAccess{}, &vm.Error{Code: vm.HostOperationDenied, Detail: denied}
 	}
 	issuedScope, err := runtimevm.NewReservationBatchScope(issued.Scope)
 	if err != nil {
-		return runtimevm.DurableReservationBatchAccess{}, &Error{Code: HostOperationDenied, Detail: denied}
+		return runtimevm.DurableReservationBatchAccess{}, &vm.Error{Code: vm.HostOperationDenied, Detail: denied}
 	}
 	lines := warehouseOrderLines(issued.Order)
 	request, err := runtimevm.NewReservationBatchRequest(lines[:])
 	if err != nil {
-		return runtimevm.DurableReservationBatchAccess{}, &Error{Code: HostOperationDenied, Detail: denied}
+		return runtimevm.DurableReservationBatchAccess{}, &vm.Error{Code: vm.HostOperationDenied, Detail: denied}
 	}
 	return runtimevm.DurableReservationBatchAccess{
 		Identity: runtimevm.InvocationIdentity{Principal: grant.Principal, Invocation: grant.Invocation},

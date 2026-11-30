@@ -15,10 +15,10 @@ import (
 	"strings"
 	"testing"
 
+	"gosplash.dev/splash/examples/warehouse-governed/internal/warehouse"
 	"gosplash.dev/splash/internal/bytecode"
 	"gosplash.dev/splash/internal/compiler"
 	"gosplash.dev/splash/internal/vm"
-	"gosplash.dev/splash/internal/warehouse"
 )
 
 func TestPromotedFixtureCLI(t *testing.T) {

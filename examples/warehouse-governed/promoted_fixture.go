@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 
-	"gosplash.dev/splash/internal/warehouse"
+	"gosplash.dev/splash/examples/warehouse-governed/internal/warehouse"
 )
 
 func runPromotedFixture(input io.Reader, output io.Writer, expectedReceipt string) error {

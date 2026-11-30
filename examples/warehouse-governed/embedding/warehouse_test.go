@@ -1,4 +1,4 @@
-package vm_test
+package embedding_test
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"gosplash.dev/splash/examples/warehouse-governed/embedding"
 	"gosplash.dev/splash/internal/compiler"
 	"gosplash.dev/splash/vm"
 )
@@ -20,7 +21,7 @@ import (
 // compiler-produced bytecode. Signed supervisor evidence is graded separately.
 func stockEnvelope(t *testing.T, readPath string) ([]byte, string) {
 	t.Helper()
-	root := filepath.Join("..", "examples", "warehouse-governed")
+	root := ".."
 	if readPath == "" {
 		readPath = filepath.Join(root, "read.splash")
 	}
@@ -78,9 +79,9 @@ func stockEnvelope(t *testing.T, readPath string) ([]byte, string) {
 	return marshal(envelope), fmt.Sprintf("%x", sha256.Sum256(envelope["hostedReceipt"]))
 }
 
-func loadStockReader(t *testing.T, envelope []byte, pin string, limits vm.Limits) *vm.WarehouseReader {
+func loadStockReader(t *testing.T, envelope []byte, pin string, limits vm.Limits) *embedding.WarehouseReader {
 	t.Helper()
-	reader, err := vm.LoadPromotedWarehouseReader(envelope, pin, limits)
+	reader, err := embedding.LoadPromotedWarehouseReader(envelope, pin, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,8 +91,8 @@ func loadStockReader(t *testing.T, envelope []byte, pin string, limits vm.Limits
 func TestPromotedWarehouseReadOwnsArtifactAndRequiresIndependentPin(t *testing.T) {
 	envelope, pin := stockEnvelope(t, "")
 	for _, wrong := range []string{"", strings.Repeat("0", 64), strings.ToUpper(pin)} {
-		reader, err := vm.LoadPromotedWarehouseReader(envelope, wrong, vm.DefaultLimits())
-		if reader != nil || !errors.Is(err, vm.ErrInvalidPromotedWarehouseArtifact) {
+		reader, err := embedding.LoadPromotedWarehouseReader(envelope, wrong, vm.DefaultLimits())
+		if reader != nil || !errors.Is(err, embedding.ErrInvalidPromotedWarehouseArtifact) {
 			t.Fatalf("untrusted pin returned reader %v and error %v", reader, err)
 		}
 	}
@@ -104,8 +105,8 @@ func TestPromotedWarehouseReadOwnsArtifactAndRequiresIndependentPin(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reader, err := vm.LoadPromotedWarehouseReader(missing, pin, vm.DefaultLimits()); reader != nil ||
-		!errors.Is(err, vm.ErrInvalidPromotedWarehouseArtifact) {
+	if reader, err := embedding.LoadPromotedWarehouseReader(missing, pin, vm.DefaultLimits()); reader != nil ||
+		!errors.Is(err, embedding.ErrInvalidPromotedWarehouseArtifact) {
 		t.Fatalf("incomplete promotion returned reader %v and error %v", reader, err)
 	}
 
@@ -116,8 +117,8 @@ func TestPromotedWarehouseReadOwnsArtifactAndRequiresIndependentPin(t *testing.T
 	ctx := context.Background()
 	calls := 0
 	for _, sku := range []int64{2307, 1412} {
-		result, err := reader.LookupStock(ctx, sku, vm.WarehouseStockAccess{
-			Role: vm.WarehouseStockReaderRole, GrantedSKU: sku,
+		result, err := reader.LookupStock(ctx, sku, embedding.WarehouseStockAccess{
+			Role: embedding.WarehouseStockReaderRole, GrantedSKU: sku,
 			Lookup: func(passed context.Context, requested int64) (int64, bool, error) {
 				calls++
 				if passed != ctx || requested != sku {
@@ -126,7 +127,7 @@ func TestPromotedWarehouseReadOwnsArtifactAndRequiresIndependentPin(t *testing.T
 				return 12, true, nil
 			},
 		})
-		if result != (vm.WarehouseStockResult{Quantity: 12, Found: true}) || err != nil {
+		if result != (embedding.WarehouseStockResult{Quantity: 12, Found: true}) || err != nil {
 			t.Fatalf("read SKU %d returned %+v and %v", sku, result, err)
 		}
 	}
@@ -144,9 +145,9 @@ func TestWarehouseStockRoleScopeAndCheckedResults(t *testing.T) {
 		sku, grant  int64
 		wrongRole   bool
 		unavailable bool
-		provided    vm.WarehouseStockResult
+		provided    embedding.WarehouseStockResult
 		providerErr error
-		result      vm.WarehouseStockResult
+		result      embedding.WarehouseStockResult
 		code        vm.ErrorCode
 		calls       int
 	}{
@@ -161,20 +162,20 @@ func TestWarehouseStockRoleScopeAndCheckedResults(t *testing.T) {
 		{name: "unknown SKU without adapter", sku: 8080, grant: 8080, unavailable: true},
 		{
 			name: "observed zero", sku: 2307, grant: 2307, calls: 1,
-			provided: vm.WarehouseStockResult{Found: true}, result: vm.WarehouseStockResult{Found: true},
+			provided: embedding.WarehouseStockResult{Found: true}, result: embedding.WarehouseStockResult{Found: true},
 		},
 		{name: "adapter miss", sku: 2307, grant: 2307, calls: 1},
 		{
 			name: "negative quantity", sku: 2307, grant: 2307, calls: 1, code: vm.HostInvalidResponse,
-			provided: vm.WarehouseStockResult{Quantity: -1, Found: true},
+			provided: embedding.WarehouseStockResult{Quantity: -1, Found: true},
 		},
 		{
 			name: "quantity without a hit", sku: 2307, grant: 2307, calls: 1, code: vm.HostInvalidResponse,
-			provided: vm.WarehouseStockResult{Quantity: 9},
+			provided: embedding.WarehouseStockResult{Quantity: 9},
 		},
 		{
 			name: "sanitized adapter error", sku: 2307, grant: 2307, calls: 1, code: vm.HostUnavailable,
-			providerErr: errors.New(private), provided: vm.WarehouseStockResult{Quantity: 9, Found: true},
+			providerErr: errors.New(private), provided: embedding.WarehouseStockResult{Quantity: 9, Found: true},
 		},
 		{
 			name: "adapter cancellation while invocation is active", sku: 2307, grant: 2307, calls: 1,
@@ -183,7 +184,7 @@ func TestWarehouseStockRoleScopeAndCheckedResults(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			access := vm.WarehouseStockAccess{Role: vm.WarehouseStockReaderRole, GrantedSKU: test.grant}
+			access := embedding.WarehouseStockAccess{Role: embedding.WarehouseStockReaderRole, GrantedSKU: test.grant}
 			if test.wrongRole {
 				access.Role = "warehouse-guest"
 			}
@@ -215,15 +216,15 @@ func TestWarehouseStockRoleScopeAndCheckedResults(t *testing.T) {
 }
 
 func TestWarehouseReaderRejectsInvalidHandlesAndEnforcesEachLimit(t *testing.T) {
-	for _, reader := range []*vm.WarehouseReader{nil, {}} {
-		result, err := reader.LookupStock(context.Background(), 2307, vm.WarehouseStockAccess{})
-		if result != (vm.WarehouseStockResult{}) || !errors.Is(err, vm.ErrInvalidWarehouseReader) {
+	for _, reader := range []*embedding.WarehouseReader{nil, {}} {
+		result, err := reader.LookupStock(context.Background(), 2307, embedding.WarehouseStockAccess{})
+		if result != (embedding.WarehouseStockResult{}) || !errors.Is(err, embedding.ErrInvalidWarehouseReader) {
 			t.Fatalf("invalid reader returned %+v and %v", result, err)
 		}
 	}
 	envelope, pin := stockEnvelope(t, "")
 	for _, limits := range []vm.Limits{{Frames: -1}, {OutputBytes: -1}} {
-		reader, err := vm.LoadPromotedWarehouseReader(envelope, pin, limits)
+		reader, err := embedding.LoadPromotedWarehouseReader(envelope, pin, limits)
 		if reader != nil || !errors.Is(err, vm.ErrInvalidLimits) {
 			t.Fatalf("invalid limits returned %v and %v", reader, err)
 		}
@@ -241,14 +242,14 @@ func TestWarehouseReaderRejectsInvalidHandlesAndEnforcesEachLimit(t *testing.T) 
 			limits := vm.DefaultLimits()
 			test.omit(&limits)
 			reader := loadStockReader(t, envelope, pin, limits)
-			result, err := reader.LookupStock(context.Background(), 2307, vm.WarehouseStockAccess{
-				Role: vm.WarehouseStockReaderRole, GrantedSKU: 2307,
+			result, err := reader.LookupStock(context.Background(), 2307, embedding.WarehouseStockAccess{
+				Role: embedding.WarehouseStockReaderRole, GrantedSKU: 2307,
 				Lookup: func(context.Context, int64) (int64, bool, error) {
 					t.Fatal("limit failure reached provider")
 					return 0, false, nil
 				},
 			})
-			if result != (vm.WarehouseStockResult{}) {
+			if result != (embedding.WarehouseStockResult{}) {
 				t.Fatalf("limit failure returned result %+v", result)
 			}
 			requireVMError(t, err, test.code)
@@ -261,7 +262,7 @@ func TestWarehouseReaderCancellationAndCopiedHandle(t *testing.T) {
 	reader := loadStockReader(t, envelope, pin, vm.DefaultLimits())
 	independent := loadStockReader(t, envelope, pin, vm.DefaultLimits())
 	copied := *reader
-	access := vm.WarehouseStockAccess{Role: vm.WarehouseStockReaderRole, GrantedSKU: 2307}
+	access := embedding.WarehouseStockAccess{Role: embedding.WarehouseStockReaderRole, GrantedSKU: 2307}
 	access.Lookup = func(context.Context, int64) (int64, bool, error) {
 		t.Fatal("invalid or pre-canceled invocation reached provider")
 		return 0, false, nil
@@ -275,7 +276,7 @@ func TestWarehouseReaderCancellationAndCopiedHandle(t *testing.T) {
 		want error
 	}{{nil, vm.ErrNilContext}, {preCanceled, context.Canceled}, {expired, context.DeadlineExceeded}} {
 		result, err := reader.LookupStock(test.ctx, 2307, access)
-		if result != (vm.WarehouseStockResult{}) || err != test.want {
+		if result != (embedding.WarehouseStockResult{}) || err != test.want {
 			t.Fatalf("pre-dispatch error returned %+v and %v, want %v", result, err, test.want)
 		}
 	}
@@ -292,10 +293,10 @@ func TestWarehouseReaderCancellationAndCopiedHandle(t *testing.T) {
 		return 99, true, nil
 	}
 	type outcome struct {
-		result vm.WarehouseStockResult
+		result embedding.WarehouseStockResult
 		err    error
 	}
-	launch := func(reader *vm.WarehouseReader, ctx context.Context, access vm.WarehouseStockAccess) <-chan outcome {
+	launch := func(reader *embedding.WarehouseReader, ctx context.Context, access embedding.WarehouseStockAccess) <-chan outcome {
 		finished := make(chan outcome, 1)
 		go func() {
 			result, err := reader.LookupStock(ctx, 2307, access)
@@ -328,7 +329,7 @@ func TestWarehouseReaderCancellationAndCopiedHandle(t *testing.T) {
 	if result := await(launch(&copied, context.Background(), access)); result != (outcome{err: vm.ErrInstanceBusy}) {
 		t.Fatalf("busy reader copy returned %+v", result)
 	}
-	want := outcome{result: vm.WarehouseStockResult{Quantity: 9, Found: true}}
+	want := outcome{result: embedding.WarehouseStockResult{Quantity: 9, Found: true}}
 	if result := await(launch(independent, context.Background(), access)); result != want {
 		t.Fatalf("independent reader returned %+v", result)
 	}
@@ -359,14 +360,14 @@ tool fn stock(sku: Int) needs DB.read -> Int? {
 	limits.OutputBytes = 5
 	reader := loadStockReader(t, envelope, pin, limits)
 	ctx := context.Background()
-	access := vm.WarehouseStockAccess{Role: vm.WarehouseStockReaderRole, GrantedSKU: 2307}
+	access := embedding.WarehouseStockAccess{Role: embedding.WarehouseStockReaderRole, GrantedSKU: 2307}
 	access.Lookup = func(context.Context, int64) (int64, bool, error) {
 		t.Fatal("overflowing output reached provider")
 		return 0, false, nil
 	}
 	result, err := reader.LookupStock(ctx, 2307, access)
 	requireVMError(t, err, vm.OutputLimit)
-	if result != (vm.WarehouseStockResult{}) {
+	if result != (embedding.WarehouseStockResult{}) {
 		t.Fatalf("output limit returned result %+v", result)
 	}
 
@@ -385,7 +386,7 @@ tool fn stock(sku: Int) needs DB.read -> Int? {
 	access.Lookup = func(context.Context, int64) (int64, bool, error) { return 9, true, nil }
 	for range 2 {
 		result, err = reader.LookupStock(ctx, 2307, access)
-		if result != (vm.WarehouseStockResult{Quantity: 9, Found: true}) || err != nil {
+		if result != (embedding.WarehouseStockResult{Quantity: 9, Found: true}) || err != nil {
 			t.Fatalf("reused reader after panic returned %+v and %v", result, err)
 		}
 	}

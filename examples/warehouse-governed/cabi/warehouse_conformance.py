@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 
 PACKAGE = Path(__file__).resolve().parent
-REPO = PACKAGE.parents[1]
+REPO = PACKAGE.parents[2]
 DURABLE = REPO / "examples/warehouse-durable-reservation"
 sys.path[:0] = [str(REPO / "examples/authority-review"), str(DURABLE)]
 
@@ -69,8 +69,8 @@ def build_clients(root, *, c_only):
            "GOWORK": "off", "GOPROXY": "off", "GOSUMDB": "off"}
     includes = PACKAGE
     library = root / "libsplash.a"
-    cmdbuild(["go", "build", "-trimpath", "-tags=splash_c_abi,splash_warehouse_c_abi",
-              "-buildmode=c-archive", "-o", library, "./cmd/splash-cabi"], cwd=REPO, env=env)
+    cmdbuild(["go", "build", "-trimpath", "-tags=splash_warehouse_c_abi",
+              "-buildmode=c-archive", "-o", library, "./examples/warehouse-governed/cabi"], cwd=REPO, env=env)
     c_client = root / "warehouse-c"
     cmdbuild([*cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", includes,
               PACKAGE / "testdata/warehouse.c", library, "-o", c_client], cwd=root)

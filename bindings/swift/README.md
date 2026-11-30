@@ -57,15 +57,15 @@ A development-signed probe built with the iPhoneOS 27.2 SDK passed on a physical
 
 ## Governed Warehouse on macOS arm64
 
-The opt-in [Warehouse C interface](../../cmd/splash-cabi/splash_warehouse.h) runs one synchronous profile-3 commit with a trusted store callback. It accepts the [supervisor's exact protected promotion input](../../examples/warehouse-durable-reservation/README.md#stage-and-run-a-hosted-typed-promotion), an independent raw receipt digest, and separate order, grant, and issuance values. The store validates the issued request against its own state and records the decision and stock update together.
+The opt-in [Warehouse C interface](../../examples/warehouse-governed/cabi/splash_warehouse.h) runs one synchronous profile-3 commit with a trusted store callback. It accepts the [supervisor's exact protected promotion input](../../examples/warehouse-durable-reservation/README.md#stage-and-run-a-hosted-typed-promotion), an independent raw receipt digest, and separate order, grant, and issuance values. The store validates the issued request against its own state and records the decision and stock update together.
 
-Build a static archive and import the header through a Clang module. Use both Go build tags to include the closed and governed interfaces in one archive.
+Build the example's static archive and import its header through a Clang module.
 
 ```sh
 build_dir=$(mktemp -d)
-CGO_ENABLED=1 go build -trimpath -tags=splash_c_abi,splash_warehouse_c_abi \
-  -buildmode=c-archive -o "$build_dir/libsplash.a" ./cmd/splash-cabi
-cp cmd/splash-cabi/splash_warehouse.h "$build_dir/"
+CGO_ENABLED=1 go build -trimpath -tags=splash_warehouse_c_abi \
+  -buildmode=c-archive -o "$build_dir/libsplash.a" ./examples/warehouse-governed/cabi
+cp examples/warehouse-governed/cabi/splash_warehouse.h "$build_dir/"
 printf '%s\n' 'module SplashWarehouseABI { header "splash_warehouse.h" export * }' \
   > "$build_dir/module.modulemap"
 ```
@@ -75,10 +75,10 @@ Import `SplashWarehouseABI` from Swift and supply a C-compatible synchronous cal
 Run the C and Swift conformance with the local Go toolchain, Python, Xcode and the Swift compiler.
 
 ```sh
-python3 -B cmd/splash-cabi/warehouse_conformance.py
+python3 -B examples/warehouse-governed/cabi/warehouse_conformance.py
 ```
 
-The direct C client checks admission, handoff, limits, and malformed results with a simulated store. The Swift client uses actual SQLite in separate processes to verify one durable commit under competing invocations, replay denial after restart, a rejected order, a lost reply, and a VM output fault after commit. The fixture uses profile-3 bytecode and real locally protected build evidence with simulated GitHub metadata. See the [desktop Kotlin/JVM replay](../README.md#governed-warehouse-on-kotlinjvm) for the same governed ABI. Physical device, Android, and independently administered hosted governed replay remain separate validation steps.
+The direct C client checks admission, handoff, limits, and malformed results with a simulated store. The Swift client uses actual SQLite in separate processes to verify one durable commit under competing invocations, replay denial after restart, a rejected order, a lost reply, and a VM output fault after commit. The fixture uses profile-3 bytecode and real locally protected build evidence with simulated GitHub metadata. See the [desktop Kotlin/JVM replay](../README.md#governed-warehouse-on-kotlinjvm) for the same governed ABI. Android and iOS Simulator source replays also exercise the reference adapter. Physical and independently administered hosted replay have separate evidence.
 
 ## Governed Warehouse on iOS Simulator
 

@@ -1,4 +1,4 @@
-package vm_test
+package embedding_test
 
 import (
 	"context"
@@ -14,13 +14,14 @@ import (
 	"testing"
 	"time"
 
+	"gosplash.dev/splash/examples/warehouse-governed/embedding"
 	"gosplash.dev/splash/internal/compiler"
 	"gosplash.dev/splash/vm"
 )
 
 func promotedWarehouseOrder(t *testing.T) ([]byte, string) {
 	t.Helper()
-	return warehouseOrderEnvelope(t, filepath.Join("..", "examples", "warehouse-governed", "commit_order.splash"))
+	return warehouseOrderEnvelope(t, filepath.Join("..", "commit_order.splash"))
 }
 
 func warehouseOrderEnvelope(t *testing.T, source string) ([]byte, string) {
@@ -74,18 +75,18 @@ func warehouseOrderEnvelope(t *testing.T, source string) ([]byte, string) {
 		fmt.Sprintf("%x", sha256.Sum256(hostedRaw))
 }
 
-var sampleWarehouseCommits = [...]vm.WarehouseOrder{
+var sampleWarehouseCommits = [...]embedding.WarehouseOrder{
 	{{SKU: 2307, Quantity: 3}, {SKU: 1412, Quantity: 4}},
 	{{SKU: 1412, Quantity: 2}, {SKU: 2307, Quantity: 1}},
 }
 
-func warehouseCommitAuthority(target vm.WarehouseCommitTarget, order vm.WarehouseOrder, id string) (
-	vm.WarehouseCommitGrant, vm.WarehouseCommitIssuance,
+func warehouseCommitAuthority(target embedding.WarehouseCommitTarget, order embedding.WarehouseOrder, id string) (
+	embedding.WarehouseCommitGrant, embedding.WarehouseCommitIssuance,
 ) {
-	grant := vm.WarehouseCommitGrant{
-		Role: vm.WarehouseCommitterRole, Principal: "warehouse-operator", Invocation: id, Scope: []int64{2307, 1412},
+	grant := embedding.WarehouseCommitGrant{
+		Role: embedding.WarehouseCommitterRole, Principal: "warehouse-operator", Invocation: id, Scope: []int64{2307, 1412},
 	}
-	issued := vm.WarehouseCommitIssuance{
+	issued := embedding.WarehouseCommitIssuance{
 		Issuer: "warehouse-issuer", IssuanceID: id, Target: target, Order: order,
 		Principal: grant.Principal, Invocation: grant.Invocation, Scope: []int64{1412, 2307},
 		ExpiresAt: time.Unix(2_000_000_000, 0),
@@ -93,10 +94,10 @@ func warehouseCommitAuthority(target vm.WarehouseCommitTarget, order vm.Warehous
 	return grant, issued
 }
 
-func committedWarehouseOrder(order vm.WarehouseOrder, id int64) vm.WarehouseCommitResult {
-	return vm.WarehouseCommitResult{
-		State: vm.WarehouseCommitCommitted, Consumption: vm.WarehouseApprovalConsumed,
-		Receipt: vm.WarehouseCommitReceipt{ID: id, Order: order},
+func committedWarehouseOrder(order embedding.WarehouseOrder, id int64) embedding.WarehouseCommitResult {
+	return embedding.WarehouseCommitResult{
+		State: embedding.WarehouseCommitCommitted, Consumption: embedding.WarehouseApprovalConsumed,
+		Receipt: embedding.WarehouseCommitReceipt{ID: id, Order: order},
 	}
 }
 
@@ -104,27 +105,27 @@ func TestPromotedWarehouseCommitterUsesTwoIndependentOrders(t *testing.T) {
 	envelope, pin := promotedWarehouseOrder(t)
 	ctx := t.Context()
 	calls := 0
-	var expected vm.WarehouseCommitIssuance
-	store := func(gotCtx context.Context, got vm.WarehouseCommitRequest) (vm.WarehouseCommitReply, error) {
+	var expected embedding.WarehouseCommitIssuance
+	store := func(gotCtx context.Context, got embedding.WarehouseCommitRequest) (embedding.WarehouseCommitReply, error) {
 		calls++
 		if gotCtx != ctx || !reflect.DeepEqual(got.Issuance, expected) || got.RequestDigest == ([sha256.Size]byte{}) {
 			t.Fatalf("store received context %v and request %+v, want %+v", gotCtx, got, expected)
 		}
 		got.Issuance.Scope[0] = 1
 		got.Issuance.Scope = nil
-		return vm.WarehouseCommitReply{RequestDigest: got.RequestDigest,
+		return embedding.WarehouseCommitReply{RequestDigest: got.RequestDigest,
 			WarehouseCommitResult: committedWarehouseOrder(got.Issuance.Order, int64(calls))}, nil
 	}
-	committer, err := vm.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(), store)
+	committer, err := embedding.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(), store)
 	if err != nil {
 		t.Fatal(err)
 	}
 	target, err := committer.Target()
-	if err != nil || target.Role != vm.WarehouseCommitterRole || fmt.Sprintf("%x", target.ReceiptDigest) != pin {
+	if err != nil || target.Role != embedding.WarehouseCommitterRole || fmt.Sprintf("%x", target.ReceiptDigest) != pin {
 		t.Fatalf("target = %+v, %v", target, err)
 	}
 	clear(envelope)
-	var first vm.WarehouseCommitResult
+	var first embedding.WarehouseCommitResult
 	for index, order := range sampleWarehouseCommits {
 		grant, issued := warehouseCommitAuthority(target, order, fmt.Sprint(index+1))
 		expected = issued
@@ -147,11 +148,11 @@ func TestPromotedWarehouseCommitterUsesTwoIndependentOrders(t *testing.T) {
 func TestPromotedWarehouseCommitterRefusesUnauthorizedCalls(t *testing.T) {
 	envelope, pin := promotedWarehouseOrder(t)
 	calls := 0
-	store := func(context.Context, vm.WarehouseCommitRequest) (vm.WarehouseCommitReply, error) {
+	store := func(context.Context, embedding.WarehouseCommitRequest) (embedding.WarehouseCommitReply, error) {
 		calls++
-		return vm.WarehouseCommitReply{}, nil
+		return embedding.WarehouseCommitReply{}, nil
 	}
-	committer, err := vm.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(), store)
+	committer, err := embedding.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(), store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,34 +162,34 @@ func TestPromotedWarehouseCommitterRefusesUnauthorizedCalls(t *testing.T) {
 	}
 	for _, test := range []struct {
 		name   string
-		change func(*vm.WarehouseOrder, *vm.WarehouseCommitGrant, *vm.WarehouseCommitIssuance)
+		change func(*embedding.WarehouseOrder, *embedding.WarehouseCommitGrant, *embedding.WarehouseCommitIssuance)
 		code   vm.ErrorCode
 	}{
-		{"no role", func(_ *vm.WarehouseOrder, grant *vm.WarehouseCommitGrant, _ *vm.WarehouseCommitIssuance) {
+		{"no role", func(_ *embedding.WarehouseOrder, grant *embedding.WarehouseCommitGrant, _ *embedding.WarehouseCommitIssuance) {
 			grant.Role = ""
 		}, vm.ToolInvocationDenied},
-		{"wrong scope", func(_ *vm.WarehouseOrder, grant *vm.WarehouseCommitGrant, _ *vm.WarehouseCommitIssuance) {
+		{"wrong scope", func(_ *embedding.WarehouseOrder, grant *embedding.WarehouseCommitGrant, _ *embedding.WarehouseCommitIssuance) {
 			grant.Scope = []int64{2307}
 		}, vm.HostOperationDenied},
-		{"wrong principal", func(_ *vm.WarehouseOrder, grant *vm.WarehouseCommitGrant, _ *vm.WarehouseCommitIssuance) {
+		{"wrong principal", func(_ *embedding.WarehouseOrder, grant *embedding.WarehouseCommitGrant, _ *embedding.WarehouseCommitIssuance) {
 			grant.Principal = "different-principal"
 		}, vm.HostOperationDenied},
-		{"wrong artifact", func(_ *vm.WarehouseOrder, _ *vm.WarehouseCommitGrant, issued *vm.WarehouseCommitIssuance) {
+		{"wrong artifact", func(_ *embedding.WarehouseOrder, _ *embedding.WarehouseCommitGrant, issued *embedding.WarehouseCommitIssuance) {
 			issued.Target.ArtifactDigest[0] ^= 1
 		}, vm.HostOperationDenied},
-		{"wrong order", func(order *vm.WarehouseOrder, _ *vm.WarehouseCommitGrant, _ *vm.WarehouseCommitIssuance) {
+		{"wrong order", func(order *embedding.WarehouseOrder, _ *embedding.WarehouseCommitGrant, _ *embedding.WarehouseCommitIssuance) {
 			order[0], order[1] = order[1], order[0]
 		}, vm.HostOperationDenied},
-		{"no approval", func(_ *vm.WarehouseOrder, _ *vm.WarehouseCommitGrant, issued *vm.WarehouseCommitIssuance) {
-			*issued = vm.WarehouseCommitIssuance{}
+		{"no approval", func(_ *embedding.WarehouseOrder, _ *embedding.WarehouseCommitGrant, issued *embedding.WarehouseCommitIssuance) {
+			*issued = embedding.WarehouseCommitIssuance{}
 		}, vm.HostOperationDenied},
-		{"oversized scope", func(_ *vm.WarehouseOrder, grant *vm.WarehouseCommitGrant, _ *vm.WarehouseCommitIssuance) {
+		{"oversized scope", func(_ *embedding.WarehouseOrder, grant *embedding.WarehouseCommitGrant, _ *embedding.WarehouseCommitIssuance) {
 			grant.Scope = make([]int64, 33)
 		}, vm.HostOperationDenied},
-		{"oversized identity", func(_ *vm.WarehouseOrder, _ *vm.WarehouseCommitGrant, issued *vm.WarehouseCommitIssuance) {
+		{"oversized identity", func(_ *embedding.WarehouseOrder, _ *embedding.WarehouseCommitGrant, issued *embedding.WarehouseCommitIssuance) {
 			issued.IssuanceID = strings.Repeat("a", 1025)
 		}, vm.HostOperationDenied},
-		{"invalid line", func(order *vm.WarehouseOrder, _ *vm.WarehouseCommitGrant, _ *vm.WarehouseCommitIssuance) {
+		{"invalid line", func(order *embedding.WarehouseOrder, _ *embedding.WarehouseCommitGrant, _ *embedding.WarehouseCommitIssuance) {
 			order[0].Quantity = 0
 		}, vm.HostInvalidRequest},
 	} {
@@ -198,15 +199,15 @@ func TestPromotedWarehouseCommitterRefusesUnauthorizedCalls(t *testing.T) {
 			test.change(&order, &grant, &issued)
 			result, err := committer.Commit(t.Context(), order, grant, issued)
 			requireVMError(t, err, test.code)
-			if result != (vm.WarehouseCommitResult{}) || calls != 0 {
+			if result != (embedding.WarehouseCommitResult{}) || calls != 0 {
 				t.Fatalf("denied invocation produced %+v, calls %d", result, calls)
 			}
 		})
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	result, err := committer.Commit(ctx, vm.WarehouseOrder{}, vm.WarehouseCommitGrant{}, vm.WarehouseCommitIssuance{})
-	if !errors.Is(err, context.Canceled) || result != (vm.WarehouseCommitResult{}) || calls != 0 {
+	result, err := committer.Commit(ctx, embedding.WarehouseOrder{}, embedding.WarehouseCommitGrant{}, embedding.WarehouseCommitIssuance{})
+	if !errors.Is(err, context.Canceled) || result != (embedding.WarehouseCommitResult{}) || calls != 0 {
 		t.Fatalf("pre-canceled invocation = %+v, %v, calls %d", result, err, calls)
 	}
 }
@@ -216,9 +217,9 @@ func TestPromotedWarehouseCommitterAdmissionRejectsWrongEvidence(t *testing.T) {
 	legacy, legacyPin := stockEnvelope(t, "")
 	unchanged := append([]byte(nil), envelope...)
 	envelope[len(envelope)-1] = ' '
-	store := func(context.Context, vm.WarehouseCommitRequest) (vm.WarehouseCommitReply, error) {
+	store := func(context.Context, embedding.WarehouseCommitRequest) (embedding.WarehouseCommitReply, error) {
 		t.Fatal("admission called the store")
-		return vm.WarehouseCommitReply{}, nil
+		return embedding.WarehouseCommitReply{}, nil
 	}
 	for _, test := range []struct {
 		data []byte
@@ -228,19 +229,19 @@ func TestPromotedWarehouseCommitterAdmissionRejectsWrongEvidence(t *testing.T) {
 		{unchanged, strings.Repeat("1", 64)},
 		{envelope, pin},
 	} {
-		committer, err := vm.LoadPromotedWarehouseCommitter(test.data, test.pin, vm.DefaultLimits(), store)
-		if committer != nil || !errors.Is(err, vm.ErrInvalidPromotedWarehouseArtifact) {
+		committer, err := embedding.LoadPromotedWarehouseCommitter(test.data, test.pin, vm.DefaultLimits(), store)
+		if committer != nil || !errors.Is(err, embedding.ErrInvalidPromotedWarehouseArtifact) {
 			t.Fatalf("invalid promotion = %v, %v", committer, err)
 		}
 	}
-	if committer, err := vm.LoadPromotedWarehouseCommitter(unchanged, pin, vm.DefaultLimits(), nil); committer != nil || !errors.Is(err, vm.ErrNilWarehouseCommitStore) {
+	if committer, err := embedding.LoadPromotedWarehouseCommitter(unchanged, pin, vm.DefaultLimits(), nil); committer != nil || !errors.Is(err, embedding.ErrNilWarehouseCommitStore) {
 		t.Fatalf("missing store = %v, %v", committer, err)
 	}
-	for _, invalid := range []*vm.WarehouseCommitter{nil, {}} {
-		if _, err := invalid.Target(); !errors.Is(err, vm.ErrInvalidWarehouseCommitter) {
+	for _, invalid := range []*embedding.WarehouseCommitter{nil, {}} {
+		if _, err := invalid.Target(); !errors.Is(err, embedding.ErrInvalidWarehouseCommitter) {
 			t.Fatalf("invalid target = %v", err)
 		}
-		if _, err := invalid.Commit(t.Context(), vm.WarehouseOrder{}, vm.WarehouseCommitGrant{}, vm.WarehouseCommitIssuance{}); !errors.Is(err, vm.ErrInvalidWarehouseCommitter) {
+		if _, err := invalid.Commit(t.Context(), embedding.WarehouseOrder{}, embedding.WarehouseCommitGrant{}, embedding.WarehouseCommitIssuance{}); !errors.Is(err, embedding.ErrInvalidWarehouseCommitter) {
 			t.Fatalf("invalid commit = %v", err)
 		}
 	}
@@ -250,9 +251,9 @@ func TestPromotedWarehouseCommitterReconstructedHandlesShareTrustedDecisions(t *
 	envelope, pin := promotedWarehouseOrder(t)
 	order := sampleWarehouseCommits[0]
 	commits := 0
-	var independentlyProvisioned vm.WarehouseCommitIssuance
-	store := func(_ context.Context, request vm.WarehouseCommitRequest) (vm.WarehouseCommitReply, error) {
-		reply := vm.WarehouseCommitReply{RequestDigest: request.RequestDigest}
+	var independentlyProvisioned embedding.WarehouseCommitIssuance
+	store := func(_ context.Context, request embedding.WarehouseCommitRequest) (embedding.WarehouseCommitReply, error) {
+		reply := embedding.WarehouseCommitReply{RequestDigest: request.RequestDigest}
 		if !reflect.DeepEqual(request.Issuance, independentlyProvisioned) {
 			t.Fatal("store got an unexpected issuance")
 		}
@@ -262,7 +263,7 @@ func TestPromotedWarehouseCommitterReconstructedHandlesShareTrustedDecisions(t *
 		}
 		return reply, nil
 	}
-	first, err := vm.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(), store)
+	first, err := embedding.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(), store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,13 +277,13 @@ func TestPromotedWarehouseCommitterReconstructedHandlesShareTrustedDecisions(t *
 	if err != nil || result != committedWarehouseOrder(order, 1) || commits != 1 {
 		t.Fatalf("first handle = %+v, %v, commits %d", result, err, commits)
 	}
-	reconstructed, err := vm.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(), store)
+	reconstructed, err := embedding.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(), store)
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, err = reconstructed.Commit(t.Context(), order, grant, issued)
 	requireVMError(t, err, vm.HostOperationDenied)
-	if result != (vm.WarehouseCommitResult{}) || commits != 1 {
+	if result != (embedding.WarehouseCommitResult{}) || commits != 1 {
 		t.Fatalf("second handle = %+v, commits %d", result, commits)
 	}
 }
@@ -291,7 +292,7 @@ func TestPromotedWarehouseCommitterKeepsStoreReceiptWhenToolResultDisagrees(t *t
 	root := t.TempDir()
 	const entry = "commit_order.splash"
 	for _, name := range []string{entry, "fulfillment.splash", "planning.splash", "catalog.splash"} {
-		data, err := os.ReadFile(filepath.Join("..", "examples", "warehouse-governed", name))
+		data, err := os.ReadFile(filepath.Join("..", name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -310,10 +311,10 @@ func TestPromotedWarehouseCommitterKeepsStoreReceiptWhenToolResultDisagrees(t *t
 	order := sampleWarehouseCommits[0]
 	want := committedWarehouseOrder(order, 1)
 	calls := 0
-	committer, err := vm.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(),
-		func(_ context.Context, request vm.WarehouseCommitRequest) (vm.WarehouseCommitReply, error) {
+	committer, err := embedding.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(),
+		func(_ context.Context, request embedding.WarehouseCommitRequest) (embedding.WarehouseCommitReply, error) {
 			calls++
-			return vm.WarehouseCommitReply{RequestDigest: request.RequestDigest, WarehouseCommitResult: want}, nil
+			return embedding.WarehouseCommitReply{RequestDigest: request.RequestDigest, WarehouseCommitResult: want}, nil
 		})
 	if err != nil {
 		t.Fatal(err)
@@ -324,7 +325,7 @@ func TestPromotedWarehouseCommitterKeepsStoreReceiptWhenToolResultDisagrees(t *t
 	}
 	grant, issued := warehouseCommitAuthority(target, order, "disagreement")
 	result, err := committer.Commit(t.Context(), order, grant, issued)
-	if result != want || !errors.Is(err, vm.ErrWarehouseCommitResultMismatch) || calls != 1 {
+	if result != want || !errors.Is(err, embedding.ErrWarehouseCommitResultMismatch) || calls != 1 {
 		t.Fatalf("commit = %+v, %v with %d store calls", result, err, calls)
 	}
 }
@@ -332,53 +333,53 @@ func TestPromotedWarehouseCommitterKeepsStoreReceiptWhenToolResultDisagrees(t *t
 func TestPromotedWarehouseCommitterKeepsStoreFactsAndSanitizesFaults(t *testing.T) {
 	envelope, pin := promotedWarehouseOrder(t)
 	const secret = "trusted store diagnostic"
-	unknown := vm.WarehouseCommitResult{
-		State: vm.WarehouseCommitUnknown, Consumption: vm.WarehouseApprovalConsumptionUnknown,
+	unknown := embedding.WarehouseCommitResult{
+		State: embedding.WarehouseCommitUnknown, Consumption: embedding.WarehouseApprovalConsumptionUnknown,
 	}
 	for _, test := range []struct {
 		name    string
-		outcome vm.WarehouseCommitResult
+		outcome embedding.WarehouseCommitResult
 		code    vm.ErrorCode
-		reply   func(vm.WarehouseCommitRequest, context.CancelFunc) (vm.WarehouseCommitReply, error)
+		reply   func(embedding.WarehouseCommitRequest, context.CancelFunc) (embedding.WarehouseCommitReply, error)
 	}{
 		{
-			name: "known live shortage", outcome: vm.WarehouseCommitResult{
-				State: vm.WarehouseCommitRejected, Consumption: vm.WarehouseApprovalConsumed, Rejection: vm.WarehouseInsufficientStock,
+			name: "known live shortage", outcome: embedding.WarehouseCommitResult{
+				State: embedding.WarehouseCommitRejected, Consumption: embedding.WarehouseApprovalConsumed, Rejection: embedding.WarehouseInsufficientStock,
 			},
-			reply: func(got vm.WarehouseCommitRequest, _ context.CancelFunc) (vm.WarehouseCommitReply, error) {
-				return vm.WarehouseCommitReply{RequestDigest: got.RequestDigest,
-					WarehouseCommitResult: vm.WarehouseCommitResult{
-						State: vm.WarehouseCommitRejected, Consumption: vm.WarehouseApprovalConsumed, Rejection: vm.WarehouseInsufficientStock,
+			reply: func(got embedding.WarehouseCommitRequest, _ context.CancelFunc) (embedding.WarehouseCommitReply, error) {
+				return embedding.WarehouseCommitReply{RequestDigest: got.RequestDigest,
+					WarehouseCommitResult: embedding.WarehouseCommitResult{
+						State: embedding.WarehouseCommitRejected, Consumption: embedding.WarehouseApprovalConsumed, Rejection: embedding.WarehouseInsufficientStock,
 					}}, nil
 			},
 		},
 		{
 			name: "missing reply", outcome: unknown, code: vm.HostUnavailable,
-			reply: func(vm.WarehouseCommitRequest, context.CancelFunc) (vm.WarehouseCommitReply, error) {
-				return vm.WarehouseCommitReply{}, errors.Join(errors.New(secret), context.Canceled)
+			reply: func(embedding.WarehouseCommitRequest, context.CancelFunc) (embedding.WarehouseCommitReply, error) {
+				return embedding.WarehouseCommitReply{}, errors.Join(errors.New(secret), context.Canceled)
 			},
 		},
 		{
 			name: "missing reply with invocation cancellation", outcome: unknown, code: vm.HostUnavailable,
-			reply: func(_ vm.WarehouseCommitRequest, cancel context.CancelFunc) (vm.WarehouseCommitReply, error) {
+			reply: func(_ embedding.WarehouseCommitRequest, cancel context.CancelFunc) (embedding.WarehouseCommitReply, error) {
 				cancel()
-				return vm.WarehouseCommitReply{}, errors.New(secret)
+				return embedding.WarehouseCommitReply{}, errors.New(secret)
 			},
 		},
 		{
 			name: "invalid receipt accompanying no dispatch", outcome: unknown, code: vm.HostInvalidResponse,
-			reply: func(got vm.WarehouseCommitRequest, _ context.CancelFunc) (vm.WarehouseCommitReply, error) {
-				return vm.WarehouseCommitReply{RequestDigest: got.RequestDigest, WarehouseCommitResult: vm.WarehouseCommitResult{
-					Receipt: vm.WarehouseCommitReceipt{Order: vm.WarehouseOrder{{SKU: 9, Quantity: 0}}},
+			reply: func(got embedding.WarehouseCommitRequest, _ context.CancelFunc) (embedding.WarehouseCommitReply, error) {
+				return embedding.WarehouseCommitReply{RequestDigest: got.RequestDigest, WarehouseCommitResult: embedding.WarehouseCommitResult{
+					Receipt: embedding.WarehouseCommitReceipt{Order: embedding.WarehouseOrder{{SKU: 9, Quantity: 0}}},
 				}}, nil
 			},
 		},
 		{
 			name: "known consumption with unknown write", code: vm.HostUnavailable,
-			outcome: vm.WarehouseCommitResult{State: vm.WarehouseCommitUnknown, Consumption: vm.WarehouseApprovalConsumed},
-			reply: func(got vm.WarehouseCommitRequest, _ context.CancelFunc) (vm.WarehouseCommitReply, error) {
-				return vm.WarehouseCommitReply{RequestDigest: got.RequestDigest, WarehouseCommitResult: vm.WarehouseCommitResult{
-					State: vm.WarehouseCommitUnknown, Consumption: vm.WarehouseApprovalConsumed,
+			outcome: embedding.WarehouseCommitResult{State: embedding.WarehouseCommitUnknown, Consumption: embedding.WarehouseApprovalConsumed},
+			reply: func(got embedding.WarehouseCommitRequest, _ context.CancelFunc) (embedding.WarehouseCommitReply, error) {
+				return embedding.WarehouseCommitReply{RequestDigest: got.RequestDigest, WarehouseCommitResult: embedding.WarehouseCommitResult{
+					State: embedding.WarehouseCommitUnknown, Consumption: embedding.WarehouseApprovalConsumed,
 				}}, nil
 			},
 		},
@@ -387,8 +388,8 @@ func TestPromotedWarehouseCommitterKeepsStoreFactsAndSanitizesFaults(t *testing.
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			calls := 0
-			committer, err := vm.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(),
-				func(gotCtx context.Context, request vm.WarehouseCommitRequest) (vm.WarehouseCommitReply, error) {
+			committer, err := embedding.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(),
+				func(gotCtx context.Context, request embedding.WarehouseCommitRequest) (embedding.WarehouseCommitReply, error) {
 					calls++
 					if gotCtx != ctx {
 						t.Fatal("store got a different invocation context")
@@ -450,10 +451,10 @@ func TestPromotedWarehouseCommitterResourceBoundaries(t *testing.T) {
 				limits := vm.DefaultLimits()
 				resource.setLimit(&limits, budget.limit)
 				calls := 0
-				committer, err := vm.LoadPromotedWarehouseCommitter(envelope, pin, limits,
-					func(_ context.Context, request vm.WarehouseCommitRequest) (vm.WarehouseCommitReply, error) {
+				committer, err := embedding.LoadPromotedWarehouseCommitter(envelope, pin, limits,
+					func(_ context.Context, request embedding.WarehouseCommitRequest) (embedding.WarehouseCommitReply, error) {
 						calls++
-						return vm.WarehouseCommitReply{RequestDigest: request.RequestDigest, WarehouseCommitResult: committed}, nil
+						return embedding.WarehouseCommitReply{RequestDigest: request.RequestDigest, WarehouseCommitResult: committed}, nil
 					})
 				if err != nil {
 					t.Fatal(err)
@@ -464,7 +465,7 @@ func TestPromotedWarehouseCommitterResourceBoundaries(t *testing.T) {
 				}
 				grant, issued := warehouseCommitAuthority(target, order, "resource-boundary")
 				result, err := committer.Commit(t.Context(), order, grant, issued)
-				var want vm.WarehouseCommitResult
+				var want embedding.WarehouseCommitResult
 				if budget.calls == 1 {
 					want = committed
 				}
@@ -502,13 +503,13 @@ func TestPromotedWarehouseCommitterRetainsReceiptAtOutputLimit(t *testing.T) {
 			defer cancel()
 			calls := 0
 			want := committedWarehouseOrder(order, 1)
-			committer, err := vm.LoadPromotedWarehouseCommitter(envelope, pin, limits,
-				func(_ context.Context, request vm.WarehouseCommitRequest) (vm.WarehouseCommitReply, error) {
+			committer, err := embedding.LoadPromotedWarehouseCommitter(envelope, pin, limits,
+				func(_ context.Context, request embedding.WarehouseCommitRequest) (embedding.WarehouseCommitReply, error) {
 					calls++
 					if test.cancel {
 						cancel()
 					}
-					return vm.WarehouseCommitReply{RequestDigest: request.RequestDigest, WarehouseCommitResult: want}, nil
+					return embedding.WarehouseCommitReply{RequestDigest: request.RequestDigest, WarehouseCommitResult: want}, nil
 				})
 			if err != nil {
 				t.Fatal(err)
@@ -545,18 +546,18 @@ func TestPromotedWarehouseCommitterCopiesShareTheGuard(t *testing.T) {
 	resume := make(chan struct{}, 1)
 	defer close(resume)
 	var calls atomic.Int32
-	committer, err := vm.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(),
-		func(ctx context.Context, request vm.WarehouseCommitRequest) (vm.WarehouseCommitReply, error) {
+	committer, err := embedding.LoadPromotedWarehouseCommitter(envelope, pin, vm.DefaultLimits(),
+		func(ctx context.Context, request embedding.WarehouseCommitRequest) (embedding.WarehouseCommitReply, error) {
 			if calls.Add(1) != 1 {
-				return vm.WarehouseCommitReply{}, errors.New("unexpected second dispatch")
+				return embedding.WarehouseCommitReply{}, errors.New("unexpected second dispatch")
 			}
 			close(started)
 			select {
 			case <-resume:
-				return vm.WarehouseCommitReply{RequestDigest: request.RequestDigest,
+				return embedding.WarehouseCommitReply{RequestDigest: request.RequestDigest,
 					WarehouseCommitResult: committedWarehouseOrder(request.Issuance.Order, 1)}, nil
 			case <-ctx.Done():
-				return vm.WarehouseCommitReply{}, ctx.Err()
+				return embedding.WarehouseCommitReply{}, ctx.Err()
 			}
 		})
 	if err != nil {
@@ -583,7 +584,7 @@ func TestPromotedWarehouseCommitterCopiesShareTheGuard(t *testing.T) {
 	}
 	shared := *committer
 	busyGrant, busyIssued := warehouseCommitAuthority(target, order, "overlap")
-	if result, err := shared.Commit(t.Context(), order, busyGrant, busyIssued); !errors.Is(err, vm.ErrInstanceBusy) || result != (vm.WarehouseCommitResult{}) || calls.Load() != 1 {
+	if result, err := shared.Commit(t.Context(), order, busyGrant, busyIssued); !errors.Is(err, vm.ErrInstanceBusy) || result != (embedding.WarehouseCommitResult{}) || calls.Load() != 1 {
 		t.Fatalf("busy copy = %+v, %v with %d calls", result, err, calls.Load())
 	}
 	resume <- struct{}{}

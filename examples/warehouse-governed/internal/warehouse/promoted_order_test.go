@@ -21,7 +21,7 @@ type typedOrderEvidence struct {
 
 func promotedOrderArtifact(t *testing.T, name string, typed bool) []byte {
 	t.Helper()
-	program, diagnostics, err := compiler.Analyze(filepath.Join("..", "..", "examples", "warehouse-governed", name))
+	program, diagnostics, err := compiler.Analyze(filepath.Join("..", "..", name))
 	if err != nil || len(diagnostics) != 0 {
 		t.Fatalf("analyze %s: %v, %v", name, diagnostics, err)
 	}

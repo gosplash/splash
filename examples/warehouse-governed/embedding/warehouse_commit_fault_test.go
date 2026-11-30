@@ -1,4 +1,4 @@
-package vm
+package embedding
 
 import (
 	"context"
@@ -11,10 +11,12 @@ import (
 	"gosplash.dev/splash/internal/compiler"
 	"gosplash.dev/splash/internal/ir"
 	runtimevm "gosplash.dev/splash/internal/vm"
+	"gosplash.dev/splash/internal/vmembed"
+	"gosplash.dev/splash/vm"
 )
 
 type cancelOnCommitOutputFault struct {
-	output *boundedOutput
+	output *vmembed.BoundedOutput
 	cancel context.CancelFunc
 }
 
@@ -28,7 +30,7 @@ func (writer cancelOnCommitOutputFault) Write(output []byte) (int, error) {
 
 func TestWarehouseCommitProjectsOutputFaultAndConcurrentCancellation(t *testing.T) {
 	declaration := compiler.AuthorityFunctionID{Path: "commit_order.splash", Module: "governed_order", Name: "commit_order"}
-	path := filepath.Join("..", "examples", "warehouse-governed", declaration.Path)
+	path := filepath.Join("..", declaration.Path)
 	analyzed, diagnostics, err := compiler.Analyze(path)
 	if err != nil || len(diagnostics) != 0 {
 		t.Fatalf("analyze fixture: %v, %v", diagnostics, err)
@@ -44,13 +46,13 @@ func TestWarehouseCommitProjectsOutputFaultAndConcurrentCancellation(t *testing.
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	limits := DefaultLimits()
+	limits := vm.DefaultLimits()
 	const report = "warehouse-governed-v1\nwest\n2307\n3\n230\neast\n1412\n4\n875\nquote\n4190\n0\n1200\n304\n5694\ncommitted\n1\n"
-	state := &instanceState{output: boundedOutput{limit: len(report) - 1}}
+	state := vmembed.NewInstanceState(len(report) - 1)
 	// Cancel when the bounded writer actually produces its post-dispatch
 	// fault. Cancelling inside the store could preempt the write instead.
-	state.machine, err = runtimevm.NewPromotedReservationBatchToolRuntime(artifact, ir.ToolDeclaration(declaration),
-		cancelOnCommitOutputFault{output: &state.output, cancel: cancel}, limits.runtimeLimits(),
+	state.Machine, err = runtimevm.NewPromotedReservationBatchToolRuntime(artifact, ir.ToolDeclaration(declaration),
+		cancelOnCommitOutputFault{output: &state.Output, cancel: cancel}, runtimeLimits(limits),
 		sha256.Sum256([]byte("synthetic trusted promotion")), sha256.Sum256(artifact))
 	if err != nil {
 		t.Fatal(err)
@@ -80,10 +82,10 @@ func TestWarehouseCommitProjectsOutputFaultAndConcurrentCancellation(t *testing.
 		Invocation: grant.Invocation, Scope: []int64{1412, 2307}, ExpiresAt: time.Unix(2_000_000_000, 0),
 	}
 	result, err := committer.Commit(ctx, order, grant, issued)
-	var public *Error
+	var public *vm.Error
 	var internal *runtimevm.Error
 	if result != want || calls != 1 || !errors.Is(err, context.Canceled) ||
-		!errors.As(err, &public) || public.Code != OutputLimit || errors.As(err, &internal) {
+		!errors.As(err, &public) || public.Code != vm.OutputLimit || errors.As(err, &internal) {
 		t.Fatalf("commit = %+v, %v with %d calls", result, err, calls)
 	}
 }

@@ -64,11 +64,24 @@ def typed_lane(repo, compiler, stage):
         "protected_governed_hosted_evidence", "governed_promotion_evidence",
         "protected_warehouse_staging", "protected_hosted_warehouse_promotion", "protected_warehouse_admission_input",
     )})
-    roles.update({path: "declared_runtime_and_binding_source" for path in (
-        "vm/warehouse_commit.go", "vm/closed.go", "vm/error.go", "internal/warehouse/promoted_order.go",
-        "internal/warehouse/promoted.go", "internal/vm/reservation_durable.go", "internal/vm/reservation_tool.go",
-        "internal/vm/reservation_batch.go", "internal/compiler/governed_artifact.go",
-    )})
+    binding_sources = ("vm/closed.go", "vm/error.go", "internal/vm/reservation_durable.go",
+                       "internal/vm/reservation_tool.go", "internal/vm/reservation_batch.go",
+                       "internal/compiler/governed_artifact.go")
+    legacy_commit = "vm/warehouse_commit.go"
+    example_commit = f"{WAREHOUSE_HOST}/embedding/warehouse_commit.go"
+    example_layout = (repo / example_commit).exists()
+    # Attribute each staged revision against its own source layout so historical
+    # captures remain reproducible. Include both paths if a transition has both.
+    if (repo / legacy_commit).exists() or not example_layout:
+        binding_sources += (legacy_commit, "internal/warehouse/promoted_order.go", "internal/warehouse/promoted.go")
+    if example_layout:
+        binding_sources += (
+            example_commit, f"{WAREHOUSE_HOST}/embedding/invocation.go",
+            f"{WAREHOUSE_HOST}/internal/warehouse/artifact.go", f"{WAREHOUSE_HOST}/internal/warehouse/promoted.go",
+            f"{WAREHOUSE_HOST}/internal/warehouse/promoted_order.go",
+            "internal/vmembed/instance.go", "internal/vmembed/error.go",
+        )
+    roles.update({path: "declared_runtime_and_binding_source" for path in binding_sources})
     inputs, contents = input_records(repo, roles)
     recipe = command(
         ["python3", "-B", "-m", "unittest", "discover", "-s", DURABLE, "-p", "test_worker_integration.py",

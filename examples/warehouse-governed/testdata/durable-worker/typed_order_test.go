@@ -8,7 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	publicvm "gosplash.dev/splash/vm"
+	"gosplash.dev/splash/examples/warehouse-governed/embedding"
+	"gosplash.dev/splash/vm"
 )
 
 func TestTypedConfigKeepsOrderTargetAndGrantIndependent(t *testing.T) {
@@ -44,9 +45,9 @@ func TestTypedAdapterPreservesPythonDigestAndExactReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := publicvm.WarehouseCommitResult{
-		State: publicvm.WarehouseCommitCommitted, Consumption: publicvm.WarehouseApprovalConsumed,
-		Receipt: publicvm.WarehouseCommitReceipt{ID: 17, Order: publicvm.WarehouseOrder{{SKU: 1412, Quantity: 2}, {SKU: 2307, Quantity: 1}}},
+	want := embedding.WarehouseCommitResult{
+		State: embedding.WarehouseCommitCommitted, Consumption: embedding.WarehouseApprovalConsumed,
+		Receipt: embedding.WarehouseCommitReceipt{ID: 17, Order: embedding.WarehouseOrder{{SKU: 1412, Quantity: 2}, {SKU: 2307, Quantity: 1}}},
 	}
 	if hex.EncodeToString(reply.RequestDigest[:]) != digest || reply.WarehouseCommitResult != want {
 		t.Fatalf("wrong public projection: %+v", reply)
@@ -63,8 +64,8 @@ func TestTypedAdapterPreservesPythonDigestAndExactReceipt(t *testing.T) {
 
 func TestTypedWorkerReportsUncertainOutcomeThroughPublicAPI(t *testing.T) {
 	report := typedWorkerOutcome(
-		publicvm.WarehouseCommitResult{State: publicvm.WarehouseCommitUnknown, Consumption: publicvm.WarehouseApprovalConsumptionUnknown},
-		errors.Join(&publicvm.Error{Code: publicvm.HostUnavailable, Detail: "private"}, context.Canceled),
+		embedding.WarehouseCommitResult{State: embedding.WarehouseCommitUnknown, Consumption: embedding.WarehouseApprovalConsumptionUnknown},
+		errors.Join(&vm.Error{Code: vm.HostUnavailable, Detail: "private"}, context.Canceled),
 	)
 	encoded, err := json.Marshal(report)
 	if err != nil {

@@ -1,6 +1,4 @@
-// Package vm runs Splash artifacts in Go. It supports closed main execution
-// and separately authorized stock lookup and order commitment from promoted
-// Warehouse artifacts.
+// Package vm runs closed Splash artifacts in Go.
 package vm
 
 import (
@@ -8,10 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 
 	"gosplash.dev/splash/internal/bytecode"
 	runtimevm "gosplash.dev/splash/internal/vm"
+	"gosplash.dev/splash/internal/vmembed"
 )
 
 // Limits specifies resources for each invocation. Zero grants no units of that
@@ -55,8 +53,7 @@ var (
 	ErrInvalidInstance = errors.New("invalid Splash VM instance")
 	// ErrNilContext indicates a nil invocation context.
 	ErrNilContext = errors.New("nil Splash invocation context")
-	// ErrInstanceBusy indicates another invocation is active on the same
-	// Instance, WarehouseReader or WarehouseCommitter.
+	// ErrInstanceBusy indicates another invocation is active on the same instance.
 	ErrInstanceBusy = errors.New("Splash VM instance is busy")
 )
 
@@ -89,30 +86,19 @@ func (app *ClosedApplication) Instantiate(limits Limits) (*Instance, error) {
 	if !limits.valid() {
 		return nil, ErrInvalidLimits
 	}
-	state := &instanceState{output: boundedOutput{limit: limits.OutputBytes}}
-	machine, err := runtimevm.New(*app.program, &state.output, limits.runtimeLimits())
+	state := vmembed.NewInstanceState(limits.OutputBytes)
+	machine, err := runtimevm.New(*app.program, &state.Output, limits.runtimeLimits())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidArtifact, err)
 	}
-	state.machine = machine
+	state.Machine = machine
 	return &Instance{state: state}, nil
 }
 
 // Instance is a reusable runtime for one closed application. The zero value is
 // invalid. Copies refer to the same runtime.
 type Instance struct {
-	state *instanceState
-}
-
-type instanceState struct {
-	mu      sync.Mutex
-	machine *runtimevm.Runtime
-	output  boundedOutput
-}
-
-func (state *instanceState) endInvocation() {
-	state.output.data = nil
-	state.mu.Unlock()
+	state *vmembed.InstanceState
 }
 
 // Run starts a new main invocation with fresh limits and output. The returned
@@ -129,47 +115,11 @@ func (i *Instance) Run(ctx context.Context) ([]byte, error) {
 		return nil, ErrNilContext
 	}
 	state := i.state
-	if !state.mu.TryLock() {
+	if !state.BeginInvocation() {
 		return nil, ErrInstanceBusy
 	}
-	defer state.endInvocation()
+	defer state.EndInvocation()
 
-	err := state.machine.RunMainContext(ctx)
-	output := state.output.data
-	return output[:len(output):len(output)], executionError(err)
-}
-
-type boundedOutput struct {
-	limit int
-	data  []byte
-}
-
-func (out *boundedOutput) Write(data []byte) (int, error) {
-	if !out.reserve(len(data)) {
-		return 0, errOutputLimit
-	}
-	out.data = append(out.data, data...)
-	return len(data), nil
-}
-
-func (out *boundedOutput) WriteString(data string) (int, error) {
-	if !out.reserve(len(data)) {
-		return 0, errOutputLimit
-	}
-	out.data = append(out.data, data...)
-	return len(data), nil
-}
-
-func (out *boundedOutput) reserve(size int) bool {
-	if size > out.limit-len(out.data) {
-		return false
-	}
-	if needed := len(out.data) + size; needed > cap(out.data) {
-		capacity := cap(out.data)
-		capacity += min(capacity, out.limit-capacity)
-		next := make([]byte, len(out.data), max(needed, capacity))
-		copy(next, out.data)
-		out.data = next
-	}
-	return true
+	err := state.Machine.RunMainContext(ctx)
+	return state.Output.Bytes(), executionError(err)
 }

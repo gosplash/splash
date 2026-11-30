@@ -38,9 +38,10 @@ class TypedWarehouseShadowTest(unittest.TestCase):
         self.git("commit", "-qm", "shadow fixture")
         return self.git("rev-parse", "HEAD")
 
-    def seed_checkout(self, test_name):
+    def seed_checkout(self, test_name, *, legacy_layout=False):
+        commit_wrapper = "examples/warehouse-governed/embedding/warehouse_commit.go"
         files = [
-            "go.mod", "cmd/splash/main.go", "internal/vm/reservation_durable.go", "vm/warehouse_commit.go",
+            "go.mod", "cmd/splash/main.go", "internal/vm/reservation_durable.go", "vm/closed.go", commit_wrapper,
             "examples/authority-review/test_protected_warehouse_admission_input.py",
             "examples/warehouse-durable-reservation/reservation_store.py",
             *(f"examples/warehouse-governed/{name}" for name in (
@@ -48,7 +49,8 @@ class TypedWarehouseShadowTest(unittest.TestCase):
             )),
         ]
         for name in files:
-            target = self.checkout / name
+            relative = "vm/warehouse_commit.go" if legacy_layout and name == commit_wrapper else name
+            target = self.checkout / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
         tests = self.checkout / "examples/warehouse-durable-reservation/test_worker_integration.py"
@@ -78,6 +80,11 @@ class TypedWarehouseShadowTest(unittest.TestCase):
         inputs = {item["path"]: item["role"] for item in lane["inputs"]}
         self.assertEqual(inputs["examples/warehouse-governed/read.splash"], "promotion_fixture_source")
         self.assertEqual(inputs["examples/warehouse-durable-reservation/reservation_store.py"], "sqlite_adapter")
+        self.assertEqual(inputs["examples/warehouse-governed/embedding/warehouse_commit.go"],
+                         "declared_runtime_and_binding_source")
+        self.assertEqual(inputs["examples/warehouse-governed/internal/warehouse/promoted_order.go"],
+                         "declared_runtime_and_binding_source")
+        self.assertNotIn("vm/warehouse_commit.go", inputs)
         self.assertEqual(lane["compilerRole"], "inspection_only")
         self.assertEqual(lane["dependencies"]["completeness"], "unknown")
         self.assertIn("sqlite_transaction_state_and_worker_scheduling", lane["dependencies"]["unknowns"])
@@ -106,10 +113,13 @@ class TypedWarehouseShadowTest(unittest.TestCase):
         self.assertFalse(any(path.name == "__pycache__" for path in self.checkout.rglob("*")))
 
     def test_replay_runs_full_typed_command_even_without_attributed_changes(self):
-        commit = self.seed_checkout("test_typed")
+        commit = self.seed_checkout("test_typed", legacy_layout=True)
         output = self.root / "replay"
         proposal, replay = run_sidecar(self.checkout, commit, commit, self.compiler, output, replay=True)
         self.assertEqual(proposal["comparison"]["reasons"], [])
+        inputs = {item["path"]: item["status"] for item in proposal["attribution"]["base"]["inputs"]}
+        self.assertEqual(inputs["vm/warehouse_commit.go"], "available")
+        self.assertNotIn("examples/warehouse-governed/embedding/warehouse_commit.go", inputs)
         self.assertEqual(replay["status"], "passed")
         self.assertEqual(replay["step"]["exitCode"], 0)
         self.assertIn("test_typed", (output / "typed-worker.stderr").read_text(encoding="utf-8"))

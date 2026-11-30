@@ -89,13 +89,13 @@ See the [C, Swift, and Kotlin consumer commands](../docs/design/splash-ir-and-vm
 
 ## Governed Warehouse on Kotlin/JVM
 
-The opt-in `dev.gosplash.warehouse.WarehouseVM` binding uses the [governed Warehouse C ABI v1](../cmd/splash-cabi/splash_warehouse.h) through JDK 25's Foreign Function and Memory API. Build the shared library with both Go tags and compile the two Kotlin binding files with Eclipse Temurin 25.0.5.1+2 and Kotlin/JVM 2.4.21.
+The opt-in `dev.gosplash.warehouse.WarehouseVM` binding uses the [governed Warehouse C ABI v1](../examples/warehouse-governed/cabi/splash_warehouse.h) through JDK 25's Foreign Function and Memory API. Build the example's shared library and compile the two Kotlin binding files with Eclipse Temurin 25.0.5.1+2 and Kotlin/JVM 2.4.21.
 
 ```sh
 build_dir=$(mktemp -d)
 suffix=dylib # Use so on Linux
-CGO_ENABLED=1 go build -trimpath -tags=splash_c_abi,splash_warehouse_c_abi \
-  -buildmode=c-shared -o "$build_dir/libsplash_warehouse.$suffix" ./cmd/splash-cabi
+CGO_ENABLED=1 go build -trimpath -tags=splash_warehouse_c_abi \
+  -buildmode=c-shared -o "$build_dir/libsplash_warehouse.$suffix" ./examples/warehouse-governed/cabi
 JAVA_HOME="$java_home" "$kotlinc" -jdk-home "$java_home" -jvm-target 25 \
   bindings/kotlin/SplashWarehouse.kt bindings/kotlin/WarehouseNativeCalls.kt \
   -d "$build_dir/SplashWarehouse.jar"
