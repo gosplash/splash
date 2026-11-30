@@ -46,19 +46,43 @@ type analysis struct {
 
 // Analyze captures the entry and its imports and resolves their semantic facts.
 func Analyze(path string) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
-	return analyzeSource(path, false)
+	return analyzeSource(path, false, nil)
 }
 
 // AnalyzeForImpact retains source spans and resolved imports in the same
 // analyzed capture used by check, verification, and other compiler queries.
 func AnalyzeForImpact(path string) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
-	return analyzeSource(path, true)
+	return analyzeSource(path, true, nil)
 }
 
-func analyzeSource(path string, captureSpans bool) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
+// AnalyzeCapturedSources uses only the supplied source paths. It owns the
+// supplied bytes and identifies the files that the normal loader reads.
+func AnalyzeCapturedSources(path string, sources map[string][]byte) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
+	owned := make(map[string]string, len(sources))
+	for path, contents := range sources {
+		owned[path] = string(contents)
+	}
+	return analyzeSource(path, false, owned)
+}
+
+// HasSourceImports reports checked use declarations, including built-in uses
+// that do not read a source file.
+func (p *AnalyzedProgram) HasSourceImports() bool {
+	return p != nil && p.snapshot != nil && len(p.snapshot.merged.Uses) != 0
+}
+
+func analyzeSource(path string, captureSpans bool, supplied map[string]string) (*AnalyzedProgram, []diagnostic.Diagnostic, error) {
 	program := &analysis{entryPath: path, sources: make(map[string]string)}
 	read := func(path string) ([]byte, error) {
 		if source, ok := program.sources[path]; ok {
+			return []byte(source), nil
+		}
+		if supplied != nil {
+			source, ok := supplied[path]
+			if !ok {
+				return nil, fmt.Errorf("source %q is outside the explicit capture", path)
+			}
+			program.sources[path] = source
 			return []byte(source), nil
 		}
 		data, err := os.ReadFile(path)
