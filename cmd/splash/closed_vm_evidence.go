@@ -112,6 +112,21 @@ type closedVMProposal struct {
 	Candidate                closedVMSnapshot    `json:"candidate"`
 }
 
+type closedVMPreparation struct {
+	SchemaVersion            int                 `json:"schemaVersion"`
+	CaseID                   string              `json:"caseId"`
+	Mode                     string              `json:"mode"`
+	Status                   string              `json:"status"`
+	Reasons                  []string            `json:"reasons"`
+	RequiresReplay           bool                `json:"requiresReplay"`
+	Mandatory                bool                `json:"mandatory"`
+	OracleDigest             string              `json:"oracleDigest"`
+	Measurement              closedVMMeasurement `json:"measurement"`
+	ExpectedExecutableDigest string              `json:"expectedExecutableDigest"`
+	Base                     closedVMSnapshot    `json:"base"`
+	Candidate                closedVMSnapshot    `json:"candidate"`
+}
+
 type closedVMExecution struct {
 	Status         string `json:"status"`
 	Reason         string `json:"reason,omitempty"`
@@ -340,42 +355,50 @@ func (prepared closedVMPrepared) replay() closedVMExecution {
 	return result
 }
 
-func proposeClosedVM(base, candidate closedVMSnapshot, measurement closedVMMeasurement, mandatory bool, expectedExecutable string) closedVMProposal {
-	proposal := closedVMProposal{
-		SchemaVersion: 1, CaseID: closedVMCaseID, Mode: "shadow", RequiresReplay: true, Mandatory: mandatory,
-		OracleDigest: closedVMDigest([]byte(closedVMOracle)), Measurement: measurement, ExpectedExecutableDigest: expectedExecutable,
-		Base: base, Candidate: candidate, Decision: "fallback", Reasons: []string{},
-	}
+func closedVMPreparationReasons(base, candidate closedVMSnapshot, measurement closedVMMeasurement, oracleDigest, expectedExecutable string) []string {
+	reasons := []string{}
 	for _, item := range []struct {
 		side     string
 		snapshot closedVMSnapshot
 	}{{"base", base}, {"candidate", candidate}} {
 		snapshot := item.snapshot
 		if snapshot.Admission != "admitted" {
-			proposal.Reasons = append(proposal.Reasons, item.side+":"+snapshot.Reason)
+			reasons = append(reasons, item.side+":"+snapshot.Reason)
 		}
-		if snapshot.Inputs.Oracle.Digest != proposal.OracleDigest {
-			proposal.Reasons = append(proposal.Reasons, item.side+":oracle_outside_closed_profile")
+		if snapshot.Inputs.Oracle.Digest != oracleDigest {
+			reasons = append(reasons, item.side+":oracle_outside_closed_profile")
 		}
 		if snapshot.Limits == nil || *snapshot.Limits != closedVMProfileLimits {
-			proposal.Reasons = append(proposal.Reasons, item.side+":limits_outside_closed_profile")
+			reasons = append(reasons, item.side+":limits_outside_closed_profile")
 		}
 	}
 	if base.Inputs.Limits.Digest != candidate.Inputs.Limits.Digest {
-		proposal.Reasons = append(proposal.Reasons, "limits_bytes_changed")
+		reasons = append(reasons, "limits_bytes_changed")
 	}
 	if measurement.HarnessDigest == "" {
-		proposal.Reasons = append(proposal.Reasons, "executable_measurement_unavailable")
+		reasons = append(reasons, "executable_measurement_unavailable")
 	} else if expectedExecutable != "" && measurement.HarnessDigest != expectedExecutable {
-		proposal.Reasons = append(proposal.Reasons, "expected_executable_mismatch")
+		reasons = append(reasons, "expected_executable_mismatch")
 	}
+	if len(reasons) == 0 && base.Inputs.Source.Digest == candidate.Inputs.Source.Digest &&
+		(*base.Identity != *candidate.Identity || base.BytecodeDigest != candidate.BytecodeDigest) {
+		reasons = append(reasons, "capture_or_bytecode_identity_mismatch")
+	}
+	return reasons
+}
+
+func proposeClosedVM(base, candidate closedVMSnapshot, measurement closedVMMeasurement, mandatory bool, expectedExecutable string) closedVMProposal {
+	proposal := closedVMProposal{
+		SchemaVersion: 1, CaseID: closedVMCaseID, Mode: "shadow", RequiresReplay: true, Mandatory: mandatory,
+		OracleDigest: closedVMDigest([]byte(closedVMOracle)), Measurement: measurement, ExpectedExecutableDigest: expectedExecutable,
+		Base: base, Candidate: candidate, Decision: "fallback",
+	}
+	proposal.Reasons = closedVMPreparationReasons(base, candidate, measurement, proposal.OracleDigest, expectedExecutable)
 	if len(proposal.Reasons) != 0 {
 		return proposal
 	}
 	if base.Inputs.Source.Digest != candidate.Inputs.Source.Digest {
 		proposal.Decision, proposal.Reasons = "required", []string{"source_bytes_changed"}
-	} else if *base.Identity != *candidate.Identity || base.BytecodeDigest != candidate.BytecodeDigest {
-		proposal.Reasons = []string{"capture_or_bytecode_identity_mismatch"}
 	} else if mandatory {
 		proposal.Decision, proposal.Reasons = "required", []string{"mandatory_obligation"}
 	} else {
@@ -489,11 +512,12 @@ func closedVMOutputPath(base, candidate, output string) (string, error) {
 
 func runClosedVMEvidenceCommand(args []string) error {
 	if len(args) < 3 || args[0] == "" || args[1] == "" || args[2] == "" {
-		return errors.New("usage: splash closed-vm-evidence BASE_DIR CANDIDATE_DIR OUTPUT_DIR [--mandatory] [--expected-executable-digest SHA256]")
+		return errors.New("usage: splash closed-vm-evidence BASE_DIR CANDIDATE_DIR OUTPUT_DIR [--mandatory] [--expected-executable-digest SHA256] [--prepare-only]")
 	}
 	options := flag.NewFlagSet("closed-vm-evidence", flag.ContinueOnError)
 	options.SetOutput(io.Discard)
 	mandatory := options.Bool("mandatory", false, "require replay as an explicit obligation")
+	prepareOnly := options.Bool("prepare-only", false, "publish preparation evidence without replay")
 	expected := options.String("expected-executable-digest", "", "independently measured executable digest")
 	if err := options.Parse(args[3:]); err != nil {
 		return err
@@ -513,6 +537,9 @@ func runClosedVMEvidenceCommand(args []string) error {
 	})
 	if digestErr != nil {
 		return digestErr
+	}
+	if *prepareOnly && *expected == "" {
+		return errors.New("--prepare-only requires --expected-executable-digest")
 	}
 	output, err := closedVMOutputPath(args[0], args[1], args[2])
 	if err != nil {
@@ -544,6 +571,25 @@ func runClosedVMEvidenceCommand(args []string) error {
 	defer root.Close()
 	measurement := measureClosedVM()
 	base, candidate := prepareClosedVM(args[0]), prepareClosedVM(args[1])
+	if *prepareOnly {
+		preparation := closedVMPreparation{
+			SchemaVersion: 1, CaseID: closedVMCaseID, Mode: "prepare_only", Status: "prepared",
+			RequiresReplay: true, Mandatory: *mandatory, OracleDigest: closedVMDigest([]byte(closedVMOracle)),
+			Measurement: measurement, ExpectedExecutableDigest: *expected, Base: base.evidence, Candidate: candidate.evidence,
+		}
+		preparation.Reasons = closedVMPreparationReasons(base.evidence, candidate.evidence, measurement, preparation.OracleDigest, *expected)
+		if observed := measureClosedVM(); observed != measurement {
+			preparation.Reasons = append(preparation.Reasons, "executable_measurement_changed")
+		}
+		if len(preparation.Reasons) != 0 {
+			preparation.Status = "fallback"
+		}
+		if _, err := writeClosedVMEvidence(root, "preparation.json", preparation); err != nil {
+			return fmt.Errorf("write preparation: %w", err)
+		}
+		return nil
+	}
+
 	proposal := proposeClosedVM(base.evidence, candidate.evidence, measurement, *mandatory, *expected)
 	frozen, err := writeClosedVMEvidence(root, "proposal.json", proposal)
 	if err != nil {

@@ -58,7 +58,7 @@ func testClosedVMDir(t *testing.T, source, oracle, limits, context string) strin
 	return dir
 }
 
-func testRunClosedVM(t *testing.T, binary, base, candidate string, options ...string) (testClosedVMProposal, testClosedVMReplay) {
+func testClosedVMReportOutput(t *testing.T, binary, base, candidate string, options ...string) string {
 	t.Helper()
 	output := filepath.Join(t.TempDir(), "evidence")
 	cmd := exec.Command(binary, append([]string{"closed-vm-evidence", base, candidate, output}, options...)...)
@@ -67,6 +67,12 @@ func testRunClosedVM(t *testing.T, binary, base, candidate string, options ...st
 	if err != nil {
 		t.Fatalf("closed-vm-evidence: %v\n%s", err, raw)
 	}
+	return output
+}
+
+func testRunClosedVM(t *testing.T, binary, base, candidate string, options ...string) (testClosedVMProposal, testClosedVMReplay) {
+	t.Helper()
+	output := testClosedVMReportOutput(t, binary, base, candidate, options...)
 	var proposal testClosedVMProposal
 	proposalBytes, err := os.ReadFile(filepath.Join(output, "proposal.json"))
 	if err != nil {
