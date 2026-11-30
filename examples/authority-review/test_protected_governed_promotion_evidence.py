@@ -2,10 +2,29 @@ import json
 
 from governed_promotion_evidence import verify_governed_bundle
 from protected_review import ReviewFailure, canonical_json
+from test_protected_governed_build import ORDER_TOOL
 from test_protected_governed_integration import GovernedIntegrationFixture, REVIEW_REPOSITORY, TOOL, sha256
 
 
 class GovernedPromotionEvidenceTests(GovernedIntegrationFixture):
+    def test_verifies_typed_order_bound_to_protected_profile_and_candidate(self):
+        self.configure("commit_order.splash", ORDER_TOOL, profile=3)
+        revision = self.protect()
+        result = self.integrate(self.baseline, revision)
+        link = self.assert_bundle(result, self.output, self.baseline, revision)
+        verified = self.verify(revision)
+        raw = verified.artifact_bytes
+        self.assertEqual(verified.link, link)
+        self.assertEqual(link["artifact"]["profile"], 3)
+        self.assertEqual(link["artifact"]["selection"], {"entry": "commit_order.splash", "tool": ORDER_TOOL})
+        self.assertEqual((len(raw), sha256(raw)), (
+            4266, "e52e0eaf1cd1769b2e3ecf1e4b87bdad77bcfb28f790913dd49b57f8871df384",
+        ))
+
+        self.configure("commit_order.splash", ORDER_TOOL, profile=2)
+        with self.assertRaisesRegex(ReviewFailure, "invalid_governed_emission"):
+            self.verify(self.protect())
+
     def config(self, revision):
         return {
             "reviewRepository": REVIEW_REPOSITORY,

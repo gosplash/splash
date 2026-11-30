@@ -11,6 +11,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 FIXTURE = REPO / "examples" / "warehouse-governed"
+ORDER_TOOL = {"path": "commit_order.splash", "module": "governed_order", "name": "commit_order"}
 
 
 def sha256(data):
@@ -53,7 +54,7 @@ class GovernedBuildFixture(unittest.TestCase):
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
 
-    def configure(self, name, tool=None):
+    def configure(self, name, tool=None, *, profile=2):
         entry = f"app/{name}"
         self.checked = json.loads(subprocess.check_output(
             [self.verifier, "check", self.repository / entry, "--json"],
@@ -70,7 +71,7 @@ class GovernedBuildFixture(unittest.TestCase):
             "verifierSha256": self.verifier_digest,
         }))
         self.profile_path.write_text(json.dumps({
-            "schemaVersion": 1, "formatVersion": 1, "profile": 2, "tool": tool,
+            "schemaVersion": 1, "formatVersion": 1, "profile": profile, "tool": tool,
         }))
 
     def build(self, candidate=None, output=None):
@@ -83,6 +84,19 @@ class GovernedBuildFixture(unittest.TestCase):
 
 
 class GovernedBuildTests(GovernedBuildFixture):
+    def test_batch_tool_profile_requires_a_tool_and_matches_its_executable_shape(self):
+        for entry, tool, reason in (
+            ("commit.splash", None, b"invalid_governed_build_profile"),
+            ("read.splash", {"path": "read.splash", "module": "governed_read", "name": "stock"},
+             b"governed_emission_failed"),
+        ):
+            with self.subTest(entry=entry):
+                self.configure(entry, tool, profile=3)
+                result = self.build()
+                self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+                self.assertIn(reason, result.stderr)
+                self.assertFalse(self.output.exists())
+
     def test_real_warehouse_artifacts_produce_bound_receipts(self):
         for entry, tool, size, digest in (
             ("read.splash", {"path": "read.splash", "module": "governed_read", "name": "stock"}, 648,

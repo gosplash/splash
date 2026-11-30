@@ -86,6 +86,8 @@ The reference governed builder reads the candidate from Git objects and copies t
 
 Set the entry in the source policy. Use [governed-build.example.json](governed-build.example.json) to select the exact inventory read tool, or set `"tool": null` for a batch application. Provide both configurations from the protected environment.
 
+For the typed Warehouse write tool, set the source policy entry to `commit_order.splash` under the configured source root. Use format version 1, profile 3, and the checked selector `{"path":"commit_order.splash","module":"governed_order","name":"commit_order"}` as the build profile's `tool`. The integration bundle can be verified against that protected profile. The existing three-artifact Warehouse promotion still uses profile 2.
+
 ```sh
 python3 -B examples/authority-review/protected_governed_build.py \
   --policy "$POLICY" --profile "$PROFILE" --objects "$OBJECTS" \
