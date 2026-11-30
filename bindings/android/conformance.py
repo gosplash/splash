@@ -124,15 +124,11 @@ def check_target(elf):
         raise ValueError("expected an Android arm64 executable that links libsplash_vm.so")
 
 
-def build_probe(ndk_bin, stage):
+def build_library(ndk_bin, stage):
     # Keep the target wrapper's original name for Clang's target selection.
     cc = ndk_bin / f"aarch64-linux-android{MIN_API}-clang"
     if not cc.is_file() or not os.access(cc, os.X_OK):
         raise ValueError(f"NDK compiler wrapper is missing: {cc}")
-    # Preserve argv[0] for LLVM distributions where readelf is a readobj alias.
-    readelf = ndk_bin / "llvm-readelf"
-    if not readelf.is_file():
-        raise ValueError(f"NDK ELF inspector is missing: {readelf}")
     env = {
         **os.environ, "CGO_ENABLED": "1", "CC": cc.name, "GOOS": "android", "GOARCH": "arm64",
         "PATH": os.pathsep.join([str(ndk_bin), os.environ.get("PATH", os.defpath)]),
@@ -147,6 +143,15 @@ def build_probe(ndk_bin, stage):
         ),
         "Android C ABI build",
     )
+    return cc, env
+
+
+def build_probe(ndk_bin, stage):
+    # Preserve argv[0] for LLVM distributions where readelf is a readobj alias.
+    readelf = ndk_bin / "llvm-readelf"
+    if not readelf.is_file():
+        raise ValueError(f"NDK ELF inspector is missing: {readelf}")
+    cc, env = build_library(ndk_bin, stage)
     for name in ("consumer", "lifecycle"):
         executable = stage / name
         oracle.successful(

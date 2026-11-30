@@ -96,6 +96,19 @@ python3 -B bindings/android/conformance.py /absolute/path/to/splash \
   --ndk-bin "$NDK_BIN" --adb "$ADB" --serial emulator-5554
 ```
 
-The probe builds the closed C ABI shared library and two native executables for Android arm64 with API 24 as the build floor. It checks the ELF interpreter and dependency, then exercises ownership, active cancellation, exact resource limits, Warehouse and invoice behavior, and rejection of the governed profile. The host grades bytecode output with the public oracles. ADB stages the executables and bytecode in a fresh directory on the selected emulator and removes it after replay. Runtime commands execute with an empty `PATH`. This probe covers native shell execution. Android application packaging, JNI bindings, and physical-device testing are separate conformance targets.
+The probe builds the closed C ABI shared library and two native executables for Android arm64 with API 24 as the build floor. It checks the ELF interpreter and dependency, then exercises ownership, active cancellation, exact resource limits, Warehouse and invoice behavior, and rejection of the governed profile. The host grades bytecode output with the public oracles. ADB stages the executables and bytecode in a fresh directory on the selected emulator and removes it after replay. Runtime commands execute with an empty `PATH`. This probe covers native shell execution.
 
 On Android 7.x, the probe consumes the single known Bionic advisory about the PIE flag for the exact probe executable and passes the remaining diagnostics to the grader unchanged. [Android NDK tools](https://developer.android.com/ndk/guides/other_build_systems) · [ADB shell protocol](https://android.googlesource.com/platform/packages/modules/adb/+/c362e05a76d7238f684234fe4ad6768c0c461b8d/SERVICES.TXT) · [Android 7.0 linker](https://android.googlesource.com/platform/bionic/+/android-7.0.0_r1/linker/linker.cpp#3772)
+
+## Run the Android arm64 APK probe
+
+Use the same emulator, C toolchain and host compiler as the native probe. Supply Android SDK Platform 35's `android.jar`, Build Tools 35.0.0 and a local JDK with `javac`, `keytool` and native access support. The tested JDK is Temurin 25.
+
+```sh
+python3 -B bindings/android/apk_conformance.py /absolute/path/to/splash \
+  --ndk-bin "$NDK_BIN" --adb "$ADB" --serial emulator-5554 \
+  --android-jar "$ANDROID_SDK_ROOT/platforms/android-35/android.jar" \
+  --build-tools "$ANDROID_SDK_ROOT/build-tools/35.0.0" --java-home "$JAVA_HOME"
+```
+
+The command builds a single debug APK with the ARM64 runtime and JNI bridge, aligns the uncompressed libraries at 16 KiB, and verifies the APK signature before installation. It uses a randomly named package and a temporary local signing key. It installs and runs the app as Android user 0, reads back the exact bytes staged in the app's private directory, and grades nonce-bound instrumentation receipts with the same Warehouse, invoice and lifecycle oracles. The temporary package is uninstalled after replay. This is closed-profile conformance in an emulator app process. Physical Android testing and a distributable JNI or AAR binding remain separate gates. [Android instrumentation CLI](https://developer.android.com/studio/test/command-line) · [Zipalign](https://developer.android.com/tools/zipalign)
