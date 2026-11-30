@@ -70,6 +70,7 @@ type Program struct {
 	Composites  CompositeTypes
 	Functions   []Function
 	HostImports []HostImport
+	ToolExports []ToolExport
 	Entry       int
 }
 
@@ -239,6 +240,7 @@ type Function struct {
 	Params []Kind
 	Result Kind
 	Locals []Kind // Parameters occupy the first slots.
+	Tool   ToolDeclaration
 	Blocks []Block
 	Source token.Position
 }
@@ -344,12 +346,20 @@ func Validate(program Program) error {
 	if err := program.Composites.ValidateSchemas(program.Records, program.Enums); err != nil {
 		return &ValidationError{Detail: err.Error()}
 	}
-	if program.Entry < 0 || program.Entry >= len(program.Functions) {
+	if program.Entry < -1 || program.Entry >= len(program.Functions) || program.Entry == -1 && len(program.ToolExports) == 0 {
 		return invalid(token.Position{}, "invalid entry function %d", program.Entry)
 	}
-	entry := program.Functions[program.Entry]
-	if len(entry.Params) != 0 || entry.Result != Void {
-		return invalid(entry.Source, "entry function must take no parameters and return Void")
+	if program.Entry >= 0 {
+		entry := program.Functions[program.Entry]
+		if len(entry.Params) != 0 || entry.Result != Void {
+			return invalid(entry.Source, "entry function must take no parameters and return Void")
+		}
+	}
+	if err := ValidateToolExports(program.ToolExports, program.Entry, len(program.Functions), func(index int) (ToolDeclaration, []Kind, Kind) {
+		fn := program.Functions[index]
+		return fn.Tool, fn.Params, fn.Result
+	}); err != nil {
+		return &ValidationError{Detail: err.Error()}
 	}
 	for _, function := range program.Functions {
 		if function.Result != Void && !program.Composites.IsValue(program.Records, program.Enums, function.Result) {

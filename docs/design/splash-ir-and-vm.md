@@ -117,6 +117,14 @@ Within a function returning a supported `Result<U, E>`, `try value` evaluates a 
 
 IR and bytecode carry an explicit typed import with the operation name and version. Both validate the import, index and operands. The VM accepts positive SKUs. A trusted in-process invocation can pair an exact positive SKU grant with a read-only in-memory adapter. That adapter snapshots one SKU and independently checks its own scope. The default invocation, including `splash run`, starts with no grants. `needs` and `@sandbox` are static policies. Invalid SKUs, missing or mismatched grants, and exhausted instruction budgets stop execution before the adapter is called. The adapter returns a nonnegative quantity for a hit, including zero stock, or `none` for a miss. Adapter errors and responses outside that contract terminate execution.
 
+### Role-bound inventory tool
+
+A trusted internal Go host can bind one verified `tool fn` to one role using its capture-relative file path, module, and declaration name. The tool has the checked signature `Int -> Int?` and a complete direct or transitive `DB.read` effect for the inventory lookup. Source verification applies sandbox, containment, and tool-return classification rules before binding. An explicit module `expose` list limits tool eligibility. An unexposed tool can remain internal to the verified program.
+
+The tool artifact carries the selected declaration and its checked signature. Each validator checks that the export targets the owned function with that signature and that its `module.function` selector is unique. Binding also requires that selector to be unique across exposed tools in the source closure. Other declarations must fit the VM subset and can participate in internal calls under the verified source rules. Only the verified compiler can create the opaque role-bound handle. Each handle permits one role and one exact selector. Governed tool artifacts have a dedicated entry path. Ordinary CLI invocations still carry empty host grants.
+
+The trusted Go caller authenticates the role before invoking the bound handle and supplies the adapter and exact positive SKU grant for each call. Role, selector, argument, and initial SKU scope checks precede execution. A lookup inside the tool also checks the same invocation scope before dispatch. A successful `Int?` distinguishes a stock count, including zero, from a miss. Authorization, argument, adapter, and VM failures return errors.
+
 ### Public VM execution
 
 VM-004 exposes the VM-003 subset through `splash run main.splash --backend vm`. An existing Splash binary analyzes the source and imports, applies the current safety checks, lowers to IR and bytecode, validates both representations, and runs `main` in-process. `splash build` continues to build through Go.
