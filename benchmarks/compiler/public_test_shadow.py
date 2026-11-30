@@ -104,7 +104,10 @@ def compare_capture(compiler, base_repo, candidate_repo, base_test, candidate_te
         except (KeyError, OSError, RuntimeError, ValueError):
             return {**evidence, "status": "reconstruction_failed"}, [], ["unsupported_source_staging"]
         rc, comparison = compiler_report(
-            compiler, directory, ["impact", str(before), str(after), "--json", "--limit", str(limit)],
+            compiler, directory, [
+                "impact", str(before), str(after), "--json", "--limit", str(limit),
+                "--root", after_root["path"], after_root["module"], after_root["name"],
+            ],
         )
     evidence["impactElapsedNs"] = time.perf_counter_ns() - start
     if rc != 0 or comparison is None or not isinstance(comparison.get("result"), dict):
@@ -117,8 +120,8 @@ def compare_capture(compiler, base_repo, candidate_repo, base_test, candidate_te
         ):
             return {**evidence, "status": "capture_identity_mismatch"}, [], ["impact_capture_identity_mismatch"]
     result = comparison["result"]
-    coverage, projection, affected = (result.get(field) for field in ("coverage", "projection", "affected"))
-    if not isinstance(coverage, dict) or not isinstance(projection, dict) or not isinstance(affected, list):
+    coverage, projection = (result.get(field) for field in ("coverage", "projection"))
+    if not isinstance(coverage, dict) or not isinstance(projection, dict):
         return {**evidence, "status": "impact_unavailable"}, [], ["unsupported_impact_result"]
     evidence.update(status="compared", coverage=coverage, projection=projection)
     gaps = []
@@ -126,26 +129,59 @@ def compare_capture(compiler, base_repo, candidate_repo, base_test, candidate_te
         gaps.append("impact_coverage_incomplete")
     if projection.get("truncated") is not False:
         gaps.append("impact_projection_truncated")
+    capture_views = [coverage.get(side) for side in ("base", "candidate")]
+    if any(not isinstance(view, dict) or type(view.get("complete")) is not bool for view in capture_views):
+        return evidence, [], gaps + ["unsupported_impact_result"]
+    if coverage.get("complete") is not all(view["complete"] for view in capture_views):
+        return evidence, [], gaps + ["impact_root_evidence_mismatch"]
+    exact = result.get("root")
+    if not isinstance(exact, dict) or exact.get("declaration") != after_root:
+        return evidence, [], gaps + ["impact_root_evidence_mismatch"]
+    evidence["exactRoot"] = exact
+    witnesses = set()
+    widened = False
+    for side, capture in (("base", base), ("candidate", candidate)):
+        match, scoped = exact.get(side), coverage.get(side)
+        if not isinstance(match, dict) or match.get("status") != "matched":
+            return evidence, [], gaps + ["impact_root_unavailable"]
+        if not isinstance(scoped, dict) or match.get("location") != capture["root"].get("location"):
+            return evidence, [], gaps + ["impact_root_evidence_mismatch"]
+        try:
+            kinds, widening = exact_root_reasons(match, scoped, side)
+        except ValueError:
+            return evidence, [], gaps + ["impact_root_evidence_mismatch"]
+        witnesses.update((side, kind) for kind in kinds)
+        widened = widened or widening
     reasons = []
-    checked_kinds = {"declaration_changed", "call_dependency", "type_dependency", "function_reference"}
-    for row in affected:
-        if row["declaration"] != after_root:
-            continue
-        witnesses = {
-            (reason["capture"], reason["kind"]) for reason in row["reasons"]
-            if reason.get("capture") in ("base", "candidate") and reason.get("kind") in checked_kinds
-        }
-        if witnesses:
-            sides = [side for side in ("base", "candidate") if any(capture == side for capture, _ in witnesses)]
-            reasons.append({"kind": "checked_root_affected", "root": after_root, "captures": sides,
-                            "witnesses": [{"capture": capture, "kind": kind}
-                                          for capture, kind in sorted(witnesses)]})
-        elif row["reasons"]:
-            gaps.append("impact_root_only_coverage_widening")
-        else:
-            gaps.append("impact_root_witness_unavailable")
-        break
+    if witnesses:
+        sides = [side for side in ("base", "candidate") if any(capture == side for capture, _ in witnesses)]
+        reasons.append({"kind": "checked_root_affected", "root": after_root, "captures": sides,
+                        "witnesses": [{"capture": capture, "kind": kind}
+                                      for capture, kind in sorted(witnesses)]})
+    elif widened:
+        gaps.append("impact_root_only_coverage_widening")
     return evidence, reasons, gaps
+
+
+def exact_root_reasons(match, coverage, side):
+    checked_kinds = {"declaration_changed", "call_dependency", "type_dependency", "function_reference"}
+    known, widening = match.get("knownReasons"), match.get("wideningReasons")
+    complete = match.get("complete")
+    if not isinstance(known, list) or not isinstance(widening, list) or type(complete) is not bool:
+        raise ValueError("invalid exact root evidence")
+    if complete is not coverage.get("complete"):
+        raise ValueError("root coverage and capture coverage disagree")
+    for reasons, checked in ((known, True), (widening, False)):
+        for reason in reasons:
+            if (
+                not isinstance(reason, dict) or reason.get("capture") != side
+                or not isinstance(reason.get("kind"), str) or (reason["kind"] in checked_kinds) != checked
+            ):
+                raise ValueError("invalid exact root reason")
+    membership = "affected" if known else "widened" if widening else "not_affected" if complete else "indeterminate"
+    if match.get("membership") != membership:
+        raise ValueError("exact root membership and reasons disagree")
+    return {reason["kind"] for reason in known}, bool(widening)
 
 
 def proposal_for_lane(base_repo, candidate_repo, compiler, left, right, limit):

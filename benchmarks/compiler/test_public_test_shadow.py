@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 import public_shadow_experiment as experiment
+import public_test_shadow as shadow
 
 from public_test_attribution import INVOICE_GRADER, INVOICE_REFERENCE, ROOT, build_report
 from public_shadow_experiment import NATIVE_MONITOR, SURVIVOR_PROBE, classify, expected_matches, measurements, replay_lane
@@ -111,11 +112,30 @@ class PublicTestShadowTest(unittest.TestCase):
         self.assertNotEqual(reason["baseDigest"], reason["candidateDigest"])
         self.assertEqual(test["captures"][0]["status"], "unchanged")
 
-    def test_truncated_impact_never_justifies_excluding_the_root(self):
+    def test_truncated_impact_preserves_exact_invoice_roots_and_full_fallback(self):
         self.edit(INVOICE_REFERENCE, "+ 50", "+ 49")
         report = self.proposal([INVOICE_REFERENCE], limit=1)
-        self.assertEqual(report["rawSelected"], [])
+        self.assertEqual(report["rawSelected"], INVOICE_IDS)
         self.assertIn("impact_projection_truncated", report["fallback"]["causes"])
+        self.assertEqual(report["effectiveSuite"], TEST_IDS)
+        for test in report["tests"][:2]:
+            root = test["captures"][0]["exactRoot"]
+            self.assertTrue(root["base"]["complete"])
+            self.assertTrue(root["candidate"]["complete"])
+
+    def test_exact_root_must_echo_the_checked_owner(self):
+        self.edit(INVOICE_REFERENCE, "+ 50", "+ 49")
+        compiler_report = shadow.compiler_report
+
+        def wrong_owner(compiler, directory, arguments):
+            status, report = compiler_report(compiler, directory, arguments)
+            report["result"]["root"]["declaration"]["path"] = "other.splash"
+            return status, report
+
+        with mock.patch.object(shadow, "compiler_report", side_effect=wrong_owner):
+            report = self.proposal([INVOICE_REFERENCE])
+        self.assertEqual(report["rawSelected"], [])
+        self.assertIn("impact_root_evidence_mismatch", report["fallback"]["causes"])
         self.assertEqual(report["effectiveSuite"], TEST_IDS)
 
     def test_captured_identity_must_match_the_impact_replay(self):

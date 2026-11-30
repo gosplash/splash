@@ -27,8 +27,9 @@ SURVIVOR_PROBE = "probe.invoice.survivor"
 ALLOWED_EDITS = {INVOICE_REFERENCE, NATIVE_REFERENCE, f"{WAREHOUSE_VM}/pricing.splash",
                  f"{WAREHOUSE_VM}/fixture.json", f"{WAREHOUSE_HOST}/oracle.go",
                  f"{WAREHOUSE_HOST}/commit.splash"}
+COMPILER_ARCHIVE_PATHS = ("go.mod", "cmd/splash", "internal")
 ARCHIVE_PATHS = (
-    "go.mod", "cmd/splash", "internal", WAREHOUSE_VM, WAREHOUSE_HOST,
+    *COMPILER_ARCHIVE_PATHS, WAREHOUSE_VM, WAREHOUSE_HOST,
     INVOICE_CASES, INVOICE_GRADER, INVOICE_REFERENCE, NATIVE_REFERENCE,
 )
 
@@ -39,17 +40,17 @@ def save_json(path, obj):
         output.write("\n")
 
 
-def stage_baseline(root, revision, target):
+def stage_revision(root, revision, target, paths, option):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("--baseline must be an exact 40-character commit ID")
+        raise ValueError(f"{option} must be an exact 40-character commit ID")
     resolved = subprocess.check_output(
         ["git", "rev-parse", "--verify", revision + "^{commit}"], cwd=root, text=True,
     ).strip()
     if resolved != revision:
-        raise ValueError("requested baseline did not resolve to the exact commit")
+        raise ValueError(f"{option} did not resolve to the exact commit")
     target.mkdir()
     with subprocess.Popen(
-        ["git", "archive", "--format=tar", revision, "--", *ARCHIVE_PATHS],
+        ["git", "archive", "--format=tar", revision, "--", *paths],
         cwd=root, stdout=subprocess.PIPE,
     ) as archive_process:
         with tarfile.open(fileobj=archive_process.stdout, mode="r|") as archive:
@@ -62,9 +63,9 @@ def stage_baseline(root, revision, target):
                     with archive.extractfile(item) as data, path.open("xb") as output:
                         shutil.copyfileobj(data, output)
                 else:
-                    raise ValueError("unsupported entry in the fixed public baseline archive")
+                    raise ValueError(f"unsupported entry in the {option} archive")
         if archive_process.wait() != 0:
-            raise ValueError("could not stage the fixed public baseline archive")
+            raise ValueError(f"could not stage the {option} archive")
 
 
 def harness_evidence(fixture_bytes):
@@ -317,7 +318,7 @@ def measurements(proposals, outcomes):
     }
 
 
-def run_experiment(revision, output, limit):
+def run_experiment(revision, output, limit, *, compiler_revision=None):
     initial = time.perf_counter_ns()
     fixture_bytes = FIXTURES.read_bytes()
     run_evidence = harness_evidence(fixture_bytes)
@@ -339,12 +340,17 @@ def run_experiment(revision, output, limit):
     with tempfile.TemporaryDirectory(prefix="splash-public-shadow-") as temp:
         work = Path(temp).resolve()
         base = work / "base"
-        stage_baseline(ROOT, revision, base)
+        stage_revision(ROOT, revision, base, ARCHIVE_PATHS, "--baseline")
+        compiler_revision = revision if compiler_revision is None else compiler_revision
+        compiler_source = base
+        if compiler_revision != revision:
+            compiler_source = work / "compiler-source"
+            stage_revision(ROOT, compiler_revision, compiler_source, COMPILER_ARCHIVE_PATHS, "--compiler-commit")
         compiler = work / ("splash.exe" if os.name == "nt" else "splash")
         tools["{splash}"] = str(compiler)
         compiled, stderr = run_command(
             [tools["go"], "build", "-trimpath", "-o", str(compiler), "./cmd/splash"],
-            base, environment, output, "compiler", phase="build",
+            compiler_source, environment, output, "compiler", phase="build",
         )
         if compiled["exitCode"] != 0 or compiled["fault"] is not None:
             raise ValueError("pinned compiler build failed: " + stderr)
@@ -369,7 +375,8 @@ def run_experiment(revision, output, limit):
             raise ValueError("public experiment inputs changed during proposal")
         proposal_path = output / "proposals.json"
         save_json(proposal_path, {
-            "schemaVersion": 1, "baselineCommit": revision, "compilerDigest": compiler_digest,
+            "schemaVersion": 1, "baselineCommit": revision, "compilerCommit": compiler_revision,
+            "compilerDigest": compiler_digest,
             "baselineSetupElapsedNs": setup_elapsed, "toolchain": toolchain, "fixtures": proposals,
             "impactLimit": limit, **run_evidence,
             "attribution": "trusted public suite; staged source only",
@@ -427,7 +434,8 @@ def run_experiment(revision, output, limit):
     if digest(proposal_path.read_bytes()) != proposal_digest:
         raise ValueError("proposal ledger changed during replay")
     report = {
-        "schemaVersion": 1, "baselineCommit": revision, "compilerDigest": compiler_digest,
+        "schemaVersion": 1, "baselineCommit": revision, "compilerCommit": compiler_revision,
+        "compilerDigest": compiler_digest,
         "protocol": {
             "testIds": list(TEST_IDS), "proposalFile": "proposals.json", "proposalDigest": proposal_digest,
             "fullSuiteRequired": True, "observedToolchain": toolchain, "publicArchivePaths": list(ARCHIVE_PATHS),
@@ -443,6 +451,7 @@ def run_experiment(revision, output, limit):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True, help="exact pinned public baseline commit")
+    parser.add_argument("--compiler-commit", help="exact compiler source commit, defaults to the baseline")
     parser.add_argument("--output", type=Path, required=True, help="new evidence directory outside the checkout")
     parser.add_argument("--limit", type=int, default=100, help="impact rows per capture")
     args = parser.parse_args(argv)
@@ -456,7 +465,7 @@ def main(argv=None):
         parser.error("--output must be outside the checkout")
     try:
         output.mkdir(parents=True)
-        report = run_experiment(args.baseline, output, args.limit)
+        report = run_experiment(args.baseline, output, args.limit, compiler_revision=args.compiler_commit)
     except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
         parser.exit(2, f"public shadow experiment: {error}\n")
     print(json.dumps(report["measurements"], indent=2, sort_keys=True))
