@@ -721,7 +721,8 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 		if len(e.Elements) > 0 {
 			elemType := tc.checkExpr(e.Elements[0], env, typed, typeParamEnv)
 			for _, el := range e.Elements[1:] {
-				tc.checkExpr(el, env, typed, typeParamEnv)
+				element := tc.checkExpr(el, env, typed, typeParamEnv)
+				elemType = retainErasedTypeArguments(elemType, element)
 			}
 			result = &types.ListType{Element: elemType}
 		} else {

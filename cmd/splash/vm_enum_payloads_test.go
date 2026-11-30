@@ -218,6 +218,8 @@ func TestPayloadEnumRejectsErasedRecordApplication(t *testing.T) {
 		{"optional match plain then unresolved", "enum Choice { First Second }", "fn bad(s: Choice, p: Pack?, q: Pack<String>?, fallback: Pack) -> E { return E.A((match s { Choice.First => p, Choice.Second => q }) ?? fallback) }"},
 		{"optional match unresolved then plain", "enum Choice { First Second }", "fn bad(s: Choice, p: Pack?, q: Pack<String>?, fallback: Pack) -> E { return E.A((match s { Choice.First => q, Choice.Second => p }) ?? fallback) }"},
 		{"coalesced fallback", "", "fn bad(p: Pack?, q: Pack<String>) -> E { return E.A(p ?? q) }"},
+		{"list literal plain then unresolved", "", "fn bad(p: Pack, q: Pack<String>) -> E { return E.A([p, q][1]) }"},
+		{"list literal unresolved then plain", "", "fn bad(p: Pack, q: Pack<String>) -> E { return E.A([q, p][0]) }"},
 		{"qualified parameter", "use shipping\nenum Other { Seal(shipping.Pack) }", "fn bad(p: shipping.Pack<String>) -> Other { return Other.Seal(p) }"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
