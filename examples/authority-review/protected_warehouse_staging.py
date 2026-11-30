@@ -29,6 +29,10 @@ SELECTIONS = {
     "commit": {"entry": "commit.splash"},
     "shortage": {"entry": "shortage.splash"},
 }
+TYPED_ORDER_SELECTION = {"entry": "commit_order.splash", "tool": {
+    "path": "commit_order.splash", "module": "governed_order", "name": "commit_order",
+}}
+TYPED_ORDER_ORACLE_KIND = "warehouse-governed-typed-order-fixture"
 LINK_FIELDS = (
     "integrationId", "buildReceiptId", "verificationId", "contractId", "candidateAnalysisId", "candidateSourceId",
     "entry", "baselineCommit",
@@ -64,10 +68,8 @@ _LEGACY_STAGING = _StagingProfile(
     SELECTIONS, GOVERNED_PROFILE, "--artifact-fixture", "warehouse-governed-artifact-fixture", PROMOTION_ID_PREFIX,
 )
 _TYPED_ORDER_STAGING = _StagingProfile(
-    {"commit": {"entry": "commit_order.splash", "tool": {
-        "path": "commit_order.splash", "module": "governed_order", "name": "commit_order",
-    }}},
-    BATCH_TOOL_PROFILE, "--typed-order-fixture", "warehouse-governed-typed-order-fixture",
+    {"commit": TYPED_ORDER_SELECTION},
+    BATCH_TOOL_PROFILE, "--typed-order-fixture", TYPED_ORDER_ORACLE_KIND,
     TYPED_ORDER_PROMOTION_ID_PREFIX,
 )
 

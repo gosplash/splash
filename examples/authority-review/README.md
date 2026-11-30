@@ -174,6 +174,12 @@ The deployment supervisor independently supplies the concrete protected V1 promo
 
 The trusted supervisor sends `envelope` to the prebuilt [Warehouse host](../warehouse-governed/README.md) on stdin and passes `receipt_sha256` separately as `--promoted-fixture --receipt-sha256`. The synthetic host can run from an empty directory with `PATH` empty. Live deployment and production runtime provisioning require their own protected configuration and evidence.
 
+### Collect trusted input for the typed Warehouse order
+
+Use `protected_warehouse_admission_input.collect_warehouse_typed_order_admission_input(policy, workflow_id, run_id, artifact_id)` with the supervisor's schema-2 policy and pinned promotion workflow ID. It authenticates the first-attempt promotion run and its `splash-promoted-warehouse-typed-order` archive, checks the current promotion, candidate and commit-reviewer refs before and after capture, and verifies the typed hosted identity, local receipt linkage, and exact profile-3 selection and frame.
+
+The result contains a canonical base64 envelope with `hostedReceipt`, `localReceipt`, and `commit`, alongside the lowercase SHA-256 of the exact archived outer receipt. Keep the pin separate from the envelope. The local conformance fixture authenticates simulated hosted metadata against real locally protected build evidence. Live hosted validation and public Go runtime admission are separate stages.
+
 ## Independently verify and stage a native release
 
 Install `protected_promotion.py`, `promotion_evidence.py`, `protected_integration.py`, `protected_review.py`, `protected_build.py`, and `.github/workflows/native-promotion.yml` in a separate protected promotion repository. Configure `promotion.json` from the example and commit it with an independent `oracle.json`. Pin the reviewer repository and its numeric ID, current protected default branch and revision, integration workflow ID, and candidate repository, numeric ID, and branch ref. Pin the approved oracle image by digest and record the SHA-256 of the exact oracle file. The example's oracle expects output from a small fixture and should be replaced with application-specific cases.

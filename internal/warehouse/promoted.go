@@ -92,20 +92,28 @@ func LoadPromotedFixture(input io.Reader, expectedReceipt string) (*PromotedFixt
 }
 
 func readPromotedEnvelope(data []byte) ([]byte, []byte, fixtureArtifacts, error) {
-	invalid := errors.New("invalid promoted fixture envelope")
 	var hosted, local []byte
 	var artifacts fixtureArtifacts
-	fields := map[string]struct {
-		destination *[]byte
-		limit       int
-	}{
+	if err := readPromotionEnvelope(data, map[string]promotionEnvelopeField{
 		"hostedReceipt": {&hosted, maxPromotionReceiptBytes}, "localReceipt": {&local, maxPromotionReceiptBytes},
 		"read":   {&artifacts.Read, bytecode.MaxClosedApplicationBytes},
 		"commit": {&artifacts.Commit, bytecode.MaxClosedApplicationBytes}, "shortage": {&artifacts.Shortage, bytecode.MaxClosedApplicationBytes},
+	}); err != nil {
+		return nil, nil, fixtureArtifacts{}, err
 	}
+	return hosted, local, artifacts, nil
+}
+
+type promotionEnvelopeField struct {
+	destination *[]byte
+	limit       int
+}
+
+func readPromotionEnvelope(data []byte, fields map[string]promotionEnvelopeField) error {
+	invalid := errors.New("invalid promoted fixture envelope")
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
-		return nil, nil, fixtureArtifacts{}, invalid
+		return invalid
 	}
 	for decoder.More() {
 		key, err := decoder.Token()
@@ -114,22 +122,22 @@ func readPromotedEnvelope(data []byte) ([]byte, []byte, fixtureArtifacts, error)
 		var text string
 		if err != nil || !found || decoder.Decode(&text) != nil || len(text) > base64.StdEncoding.EncodedLen(field.limit) ||
 			strings.ContainsAny(text, "\r\n") {
-			return nil, nil, fixtureArtifacts{}, invalid
+			return invalid
 		}
 		raw, err := base64.StdEncoding.Strict().DecodeString(text)
 		if err != nil || len(raw) == 0 || len(raw) > field.limit {
-			return nil, nil, fixtureArtifacts{}, invalid
+			return invalid
 		}
 		*field.destination = raw
 		delete(fields, name)
 	}
 	if close, err := decoder.Token(); err != nil || close != json.Delim('}') || len(fields) != 0 {
-		return nil, nil, fixtureArtifacts{}, invalid
+		return invalid
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return nil, nil, fixtureArtifacts{}, invalid
+		return invalid
 	}
-	return hosted, local, artifacts, nil
+	return nil
 }
 
 func admitPromotedArtifacts(hostedBytes, localBytes []byte, artifacts fixtureArtifacts) (string, error) {
