@@ -34,7 +34,7 @@ func TestAuthorityPreserveChecksPinnedCapturesAndSelectedEvidence(t *testing.T) 
 		properties                                                       []string
 		compare                                                          bool
 	}{
-		{"preserved body edit", base, edit, baseID, editID, "preserved", "", []string{"declaredAuthority", "publicSignatures"}, true},
+		{"preserved body edit", base, edit, baseID, editID, "preserved", "", []string{"publicSignatures", "declaredAuthority"}, true},
 		{"complete change needs review", base, grant, baseID, grantID, "review_required", "", []string{"declaredAuthority"}, true},
 		{"unselected change", base, grant, baseID, grantID, "preserved", "", []string{"publicSignatures"}, true},
 		{"partial evidence with known change", base, incomplete, baseID, incompleteID, "indeterminate", "incomplete_evidence", []string{"declaredAuthority", "inferredEffects"}, true},
