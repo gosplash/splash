@@ -3,8 +3,10 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -46,6 +48,19 @@ def literal_path(name):
 
 def matches(pattern, value):
     return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def read_regular(path, limit):
+    # Evidence files must not follow symlinks or wait on nonregular endpoints.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError("expected bounded regular file")
+        data = source.read(limit + 1)
+        if len(data) != info.st_size or len(data) > limit:
+            raise ValueError("file changed during read")
+        return data
 
 
 def load_policy(path):
