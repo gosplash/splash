@@ -99,7 +99,7 @@ def build_clients(stage, java_home, kotlinc, target, package=None):
         build_binding(binding, kotlin, host_env)
     else:
         includes = package / "include"
-        library = package / "lib/libsplash_vm.dylib"
+        library = package / f"lib/libsplash_vm{target.shared_suffix}"
         binding = package / "kotlin/SplashVM.jar"
 
     cc = [*target.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", includes]
@@ -141,14 +141,12 @@ def main():
     parser.add_argument("splash", type=Path, help="path to the prebuilt Splash CLI")
     parser.add_argument("--java-home", required=True, type=Path, help="absolute path to the pinned Temurin JDK")
     parser.add_argument("--kotlinc", required=True, type=Path, help="absolute path to the pinned kotlinc executable")
-    parser.add_argument("--package-dir", type=Path, help="path to an extracted macOS arm64 runtime package")
+    parser.add_argument("--package-dir", type=Path, help="path to an extracted runtime package for this host")
     args = parser.parse_args()
     try:
         target = TARGETS.get((platform.system(), platform.machine()))
         if target is None:
             raise ValueError("native Kotlin/JVM conformance targets macOS arm64 and Linux arm64")
-        if args.package_dir and target.goos != "darwin":
-            raise ValueError("the packaged Kotlin/JVM runtime targets macOS arm64")
         compiler = args.splash.resolve(strict=True)
         package = args.package_dir.resolve(strict=True) if args.package_dir else None
         java_home, kotlinc = absolute_path(args.java_home), absolute_path(args.kotlinc)

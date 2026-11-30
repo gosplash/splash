@@ -1,8 +1,8 @@
-# Closed runtime package for macOS arm64
+# Closed runtime packages
 
-The package includes the v1 C header and static archive, the Swift 6 wrapper source and its Clang module map, and the Kotlin/JVM binding JAR with the macOS shared library. It runs closed v1 `.spb` applications without a Go toolchain at runtime.
+Both packages include the v1 C header, a native shared library, and the Kotlin/JVM binding JAR. The macOS arm64 package also includes a static archive, the Swift 6 wrapper source, and its Clang module map. The packages run closed v1 `.spb` applications without a Go toolchain at runtime.
 
-## Build and grade a local archive
+## Build and grade a local macOS arm64 archive
 
 Use a macOS arm64 checkout with Python 3.9 or later, the Go version required by [go.mod](../go.mod), Xcode with the macOS SDK, and locally provisioned arm64 Eclipse Temurin 25.0.5.1+2 and Kotlin/JVM 2.4.21. Select Xcode with `xcode-select` or `DEVELOPER_DIR`. The build uses those local toolchains.
 
@@ -24,13 +24,33 @@ The test command checks the archive inventory and SHA-256 of each payload, extra
 
 `manifest.json` records the target, ABI version, bytecode version and profile, Git revision and working tree status at build start, the observed toolchain versions, and the SHA-256 of every other member. `dylibMinimumMacOS` records the shared library's Mach-O deployment version, which depends on the build toolchain. The manifest and hashes establish internal consistency. Verify publisher provenance separately before linking or loading a downloaded runtime.
 
+## Build and grade a local Linux arm64 archive
+
+Use a glibc-based Linux arm64 checkout with Python 3.9 or later, Go as required by [go.mod](../go.mod), a C compiler, GNU `readelf`, and locally provisioned Linux arm64 Eclipse Temurin 25.0.5.1+2 and Kotlin/JVM 2.4.21. The reference build and grade use Debian Bookworm with glibc 2.36. Set `java_home` to the unpacked JDK directory and `kotlinc` to an absolute path to the compiler.
+
+```sh
+java_home=/absolute/path/to/jdk-25.0.5.1+2
+kotlinc=/absolute/path/to/kotlinc/bin/kotlinc
+build_dir=$(mktemp -d)
+archive="$build_dir/splash-vm-linux-arm64.zip"
+
+python3 -B bindings/package_runtime.py --java-home "$java_home" --kotlinc "$kotlinc" build "$archive"
+shasum -a 256 "$archive"
+CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off go build -o "$build_dir/splash" ./cmd/splash
+python3 -B bindings/package_runtime.py --java-home "$java_home" --kotlinc "$kotlinc" test "$archive" "$build_dir/splash"
+```
+
+The archive contains `include/splash_vm.h`, `lib/libsplash_vm.so`, `kotlin/SplashVM.jar`, the license, and the manifest. The fresh-extraction grader links the native C consumer against the packaged shared library and loads it from Kotlin/JVM. Both receivers run the same lifecycle, Warehouse, and invoice oracles with an empty runtime directory and `PATH`.
+
+The manifest field `soRequiredGLIBC` records the highest numeric GLIBC symbol version the ELF library requires. The reference ZIP reports `2.34` and ran on glibc `2.36`. The operating system, loader, and JDK can impose additional requirements. Use the Debian Bookworm baseline for the validated profile.
+
 ## Build and verify an attested Actions archive
 
-The [Closed runtime provenance workflow](../.github/workflows/closed-runtime-provenance.yml) runs on manual dispatch from the default branch. Supply the independently approved full commit as `expected_sha`. The workflow checks it against the dispatch commit, builds from a clean checkout, and grades the exact ZIP against all three receivers before uploading it. A separate job checks the downloaded ZIP against the graded digest and attests those bytes. A successful run provides an Actions artifact retained for 30 days.
+The [Closed runtime provenance workflow](../.github/workflows/closed-runtime-provenance.yml) runs on manual dispatch from the default branch. Supply the independently approved full commit as `expected_sha`. The workflow checks it against the dispatch commit, builds from a clean checkout, and grades each ZIP against its target's receivers before uploading it. Each target has a separate job that checks the downloaded ZIP against its graded digest and attests those bytes. Graded Actions artifacts are retained for 30 days.
 
 Approve the exact source and workflow commit independently of the run and archive. The default branch is currently unprotected. A run's supplied SHA, current branch tip, or archive manifest alone does not establish approval. Use your approved SHA as both the source and signing workflow digest.
 
-The build runs on GitHub's Apple Silicon `xcode-27` runner. Check the packaged dylib's recorded minimum macOS version before deploying to another macOS release. The runner label identifies the build environment. [GitHub-hosted runners](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)
+The macOS build uses GitHub's Apple Silicon `xcode-27` runner. Check `dylibMinimumMacOS` before deploying the shared library to another macOS release. The Linux build uses a digest-pinned Debian Bookworm container on GitHub's `ubuntu-24.04-arm` runner. [GitHub-hosted runners](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)
 
 Select the successful run and the attempt that ran the build job. An attestation-only retry can reuse an earlier build artifact. Download and verify the ZIP with an authenticated GitHub CLI v2.102.0 or later so the workflow identity is matched exactly. The download unwraps the Actions artifact and leaves the runtime ZIP intact. The verification command authenticates that ZIP before its contents are extracted.
 
@@ -38,11 +58,12 @@ Select the successful run and the attempt that ran the build job. An attestation
 approved_sha=FULL_APPROVED_COMMIT_SHA
 run_id=SUCCESSFUL_RUN_ID
 attempt=RUN_ATTEMPT_NUMBER
+target=darwin-arm64 # Or linux-arm64
 download_dir=$(mktemp -d)
-archive="$download_dir/splash-vm-darwin-arm64.zip"
+archive="$download_dir/splash-vm-$target.zip"
 
 gh run download "$run_id" --repo gosplash/splash \
-  --name "splash-closed-runtime-darwin-arm64-$attempt" --dir "$download_dir" &&
+  --name "splash-closed-runtime-$target-$attempt" --dir "$download_dir" &&
 gh attestation verify "$archive" \
   --repo gosplash/splash \
   --signer-workflow gosplash/splash/.github/workflows/closed-runtime-provenance.yml@refs/heads/master \
@@ -60,8 +81,8 @@ A missing attestation or a mismatch in the archive bytes or any identity pin mus
 
 | Consumer | Inputs |
 | --- | --- |
-| C | Include `include/splash_vm.h` and link `lib/libsplash_vm.a`. |
-| Swift 6 | Compile `swift/SplashVM.swift` as the `SplashVM` module using `-I <package>/include`. Link the resulting Swift object and `lib/libsplash_vm.a` into the client. |
-| Kotlin/JVM | Add `kotlin/SplashVM.jar` and the Kotlin standard library to the Java 25 classpath. Use `--enable-native-access=ALL-UNNAMED --illegal-native-access=deny` for classpath consumers. Pass the path of `lib/libsplash_vm.dylib` to `SplashVM.open`. |
+| C | Include `include/splash_vm.h` and link `lib/libsplash_vm.a` on macOS or `lib/libsplash_vm.so` on Linux. The Linux loader must be able to locate the packaged shared library. |
+| Swift 6 on macOS | Compile `swift/SplashVM.swift` as the `SplashVM` module using `-I <package>/include`. Link the resulting Swift object and `lib/libsplash_vm.a` into the client. |
+| Kotlin/JVM | Add `kotlin/SplashVM.jar` and the Kotlin standard library to the Java 25 classpath. Use `--enable-native-access=ALL-UNNAMED --illegal-native-access=deny` for classpath consumers. Pass the path of `lib/libsplash_vm.dylib` on macOS or `lib/libsplash_vm.so` on Linux to `SplashVM.open`. |
 
-See the [C, Swift, and Kotlin consumer commands](../docs/design/splash-ir-and-vm.md#closed-c-abi-v1) for examples. The archive targets macOS arm64. [iOS Simulator](swift/README.md) and [Linux arm64 Kotlin/JVM](../docs/design/splash-ir-and-vm.md#closed-kotlinjvm-embedding) have separate source conformance instructions.
+See the [C, Swift, and Kotlin consumer commands](../docs/design/splash-ir-and-vm.md#closed-c-abi-v1) for examples. The [iOS Simulator](swift/README.md) has separate source conformance instructions.

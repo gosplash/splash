@@ -4,9 +4,9 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_BZIP2, ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
-from package_macos import extract_package
+from package_runtime import extract_package
 
 
 class RuntimePackageTests(unittest.TestCase):
@@ -38,24 +38,74 @@ class RuntimePackageTests(unittest.TestCase):
             "files": {name: hashlib.sha256(data).hexdigest() for name, data in self.payloads.items()},
         }
 
-    def archive(self, extra=None, symlink=None, license_name="LICENSE"):
+    def archive(self, extra=None, symlink=None, license_name="LICENSE", compression=ZIP_DEFLATED):
         path = self.root / "runtime.zip"
         files = {**self.payloads, "manifest.json": json.dumps(self.manifest)}
         if extra:
             name, data = extra
             files[name] = data
-        with ZipFile(path, "w", ZIP_DEFLATED) as archive:
+        with ZipFile(path, "w") as archive:
             for name, data in files.items():
                 member = ZipInfo(license_name if name == "LICENSE" else name)
                 member.create_system = 3
                 member.external_attr = ((stat.S_IFLNK if name == symlink else stat.S_IFREG) | 0o644) << 16
-                archive.writestr(member, data)
+                archive.writestr(member, data, compress_type=compression)
         return path
 
     def test_extracts_the_exact_inventory(self):
         package = extract_package(self.archive(), self.root / "extracted")
         self.assertEqual({p.relative_to(package).as_posix(): p.read_bytes()
                           for p in package.rglob("*") if p.is_file() and p.name != "manifest.json"}, self.payloads)
+
+    def test_extracts_stored_package(self):
+        package = extract_package(self.archive(compression=ZIP_STORED), self.root / "extracted")
+        self.assertEqual((package / "LICENSE").read_bytes(), self.payloads["LICENSE"])
+
+    def test_rejects_unsupported_compression_before_extraction(self):
+        destination = self.root / "extracted"
+        with self.assertRaisesRegex(ValueError, "unsupported compression"):
+            extract_package(self.archive(compression=ZIP_BZIP2), destination)
+        self.assertFalse(destination.exists())
+
+    def prepare_linux_package(self):
+        self.payloads = {
+            "LICENSE": b"license",
+            "include/splash_vm.h": b"header",
+            "kotlin/SplashVM.jar": b"jar",
+            "lib/libsplash_vm.so": b"shared library",
+        }
+        self.manifest.pop("dylibMinimumMacOS")
+        self.manifest.update(
+            target="linux-arm64",
+            soRequiredGLIBC="2.34",
+            toolchains={
+                "go": "go1.26.3", "cc": "GCC 12", "libc": "glibc 2.36",
+                "javaVendor": "Eclipse Adoptium", "javaRuntime": "25.0.5.1+2-LTS", "kotlin": "2.4.21",
+            },
+            files={name: hashlib.sha256(data).hexdigest() for name, data in self.payloads.items()},
+        )
+
+    def test_extracts_linux_inventory(self):
+        self.prepare_linux_package()
+        package = extract_package(self.archive(), self.root / "extracted", "linux-arm64")
+        self.assertEqual((package / "lib/libsplash_vm.so").read_bytes(), self.payloads["lib/libsplash_vm.so"])
+        self.assertFalse((package / "swift").exists())
+
+    def test_linux_rejects_macos_target(self):
+        with self.assertRaisesRegex(ValueError, "unexpected archive inventory"):
+            extract_package(self.archive(), self.root / "extracted", "linux-arm64")
+
+    def test_linux_rejects_changed_library(self):
+        self.prepare_linux_package()
+        self.payloads["lib/libsplash_vm.so"] = b"altered library"
+        with self.assertRaisesRegex(ValueError, "digest mismatch.*libsplash_vm.so"):
+            extract_package(self.archive(), self.root / "extracted", "linux-arm64")
+
+    def test_linux_requires_glibc_metadata(self):
+        self.prepare_linux_package()
+        self.manifest["soRequiredGLIBC"] = "musl"
+        with self.assertRaisesRegex(ValueError, "invalid build metadata"):
+            extract_package(self.archive(), self.root / "extracted", "linux-arm64")
 
     def test_rejects_changed_library(self):
         self.payloads["lib/libsplash_vm.dylib"] = b"changed library"
