@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "candidateRepository": "https://github.com/example/warehouse.git",
+  "baselineCommit": "0000000000000000000000000000000000000000",
+  "baselineAnalysisId": "splash-analysis-v1:sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "sourceRoot": "app",
+  "entry": "app/main.splash",
+  "preserve": [
+    "declaredAuthority",
+    "publicSignatures",
+    "privilegedReachability",
+    "requiredApprovalPaths",
+    "modeledOperationReachability"
+  ],
+  "verifierUrl": "https://github.com/example/review/releases/download/v1/splash-linux-amd64",
+  "verifierSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+}

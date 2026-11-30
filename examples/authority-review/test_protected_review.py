@@ -1,0 +1,172 @@
+import hashlib
+import json
+from pathlib import Path
+import os
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+
+
+class ProtectedReviewTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tools = TemporaryDirectory()
+        cls.addClassCleanup(cls.tools.cleanup)
+        cls.binary = Path(cls.tools.name) / "splash"
+        subprocess.run(["go", "build", "-o", cls.binary, "./cmd/splash"], cwd=REPO, check=True)
+
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.repository = self.root / "candidate"
+        self.repository.mkdir()
+        self.git("init", "-q")
+        self.files = {
+            "app/main.splash": "module warehouse\nuse inventory\nfn totals() needs DB.read -> Int { return inventory.stock() }\n",
+            "app/inventory.splash": "module inventory\nfn stock() needs DB.read -> Int { return 5 }\n",
+            "review/baseline.splash": "module approved\nfn main() {}\n",
+            "review/contract.json": '{"preserve":["declaredAuthority"]}\n',
+            "cmd/splash/main.go": "package main\nfunc main() {}\n",
+            ".github/workflows/authority.yml": "name: Candidate workflow\n",
+        }
+        self.baseline = self.commit(self.files)
+        checked = json.loads(subprocess.check_output(
+            [self.binary, "check", self.repository / "app/main.splash", "--json"]
+        ))
+        self.policy = {
+            "schemaVersion": 1,
+            "candidateRepository": "https://github.com/example/warehouse.git",
+            "baselineCommit": self.baseline,
+            "baselineAnalysisId": checked["identity"]["analysisId"],
+            "sourceRoot": "app",
+            "entry": "app/main.splash",
+            "preserve": ["declaredAuthority", "publicSignatures"],
+            "verifierUrl": "https://github.com/example/releases/download/v1/splash",
+            "verifierSha256": hashlib.sha256(self.binary.read_bytes()).hexdigest(),
+        }
+        self.policy_path = self.root / "protected-policy.json"
+        self.policy_path.write_text(json.dumps(self.policy))
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-C", self.repository, *args],
+            stderr=subprocess.PIPE,
+        )
+
+    def commit(self, files):
+        for name, content in files.items():
+            path = self.repository / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        self.git("add", "--all")
+        self.git("commit", "-qm", "fixture")
+        return self.git("rev-parse", "HEAD").decode().strip()
+
+    def run_review(self, candidate, binary=None, *, expected_exit=1, objects=None):
+        completed = subprocess.run(
+            ["python3", "-B", HERE / "protected_review.py", "--policy", self.policy_path,
+             "--objects", objects or self.repository / ".git", "--candidate", candidate,
+             "--verifier", binary or self.binary],
+            capture_output=True,
+        )
+        self.assertEqual(completed.returncode, expected_exit, completed.stderr.decode())
+        return json.loads(completed.stdout)
+
+    def test_only_application_sources_are_admitted(self):
+        changes = {
+            "review/baseline.splash": "module different\nfn main() {}\n",
+            "review/contract.json": '{"preserve":[]}',
+            "cmd/splash/main.go": "package main\n// Candidate version of the compiler.\nfunc main() {}\n",
+            ".github/workflows/authority.yml": "name: Changed candidate workflow\n",
+            "review/preservation.json": '{"verdict":"preserved"}',
+        }
+        for path, contents in changes.items():
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.baseline)
+                head = self.commit({path: contents})
+                report = self.run_review(head)
+                self.assertEqual(report["reason"], "out_of_scope_change")
+                self.assertEqual(report["paths"], [path])
+
+    def test_legitimate_edit_is_evaluated_and_bound_to_both_commits(self):
+        head = self.commit({"app/inventory.splash": self.files["app/inventory.splash"].replace("5", "6")})
+        objects = self.root / "objects.git"
+        subprocess.run(["git", "init", "-q", "--bare", objects], check=True)
+        subprocess.run(["git", "--git-dir", objects, "fetch", "-q", "--no-tags", "--depth=1",
+                        self.repository.as_uri(), self.baseline, head], check=True)
+        report = self.run_review(head, expected_exit=0, objects=objects)
+        self.assertEqual(report["baselineCommit"], self.baseline)
+        self.assertEqual(report["candidateCommit"], head)
+        self.assertEqual(report["verifierSha256"], self.policy["verifierSha256"])
+        self.assertEqual(report["preservation"]["verdict"], "preserved")
+        self.assertEqual(
+            [row["property"] for row in report["preservation"]["properties"]],
+            self.policy["preserve"],
+        )
+
+    def test_baseline_capture_must_match_the_protected_identity(self):
+        head = self.commit({"app/inventory.splash": self.files["app/inventory.splash"].replace("5", "6")})
+        identity = self.policy["baselineAnalysisId"]
+        self.policy["baselineAnalysisId"] = identity[:-1] + ("1" if identity[-1] == "0" else "0")
+        self.policy_path.write_text(json.dumps(self.policy))
+        report = self.run_review(head)
+        self.assertEqual(report["verdict"], "indeterminate")
+        self.assertEqual(report["reason"], "baseline_identity_mismatch")
+
+    def test_protected_verifier_digest_is_checked_before_execution(self):
+        head = self.commit({"app/inventory.splash": self.files["app/inventory.splash"].replace("5", "7")})
+        mismatched = self.root / "different-verifier"
+        mismatched.write_text("#!/bin/sh\nexit 0\n")
+        os.chmod(mismatched, 0o700)
+        self.assertEqual(self.run_review(head, mismatched)["reason"], "verifier_digest_mismatch")
+
+    def test_edits_after_contract_creation_fail_closed(self):
+        import protected_review
+
+        head = self.commit({"app/inventory.splash": self.files["app/inventory.splash"].replace("5", "8")})
+        invoke = protected_review.invoke
+
+        def edit_snapshot(verifier, *args):
+            if args[:2] == ("authority", "preserve"):
+                imported = Path(args[3]).parent / "inventory.splash"
+                imported.write_text(imported.read_text().replace("8", "9"))
+            return invoke(verifier, *args)
+
+        with patch.object(protected_review, "invoke", edit_snapshot):
+            report = protected_review.evaluate(self.policy_path, self.repository / ".git", head, self.binary)
+        self.assertEqual(report["preservation"]["verdict"], "indeterminate")
+        self.assertEqual(report["preservation"]["reason"], "candidate_identity_mismatch")
+
+    def test_changed_application_authority_requires_review(self):
+        head = self.commit({"app/inventory.splash": self.files["app/inventory.splash"]
+                            + "fn maintenance() needs DB.write {}\n"})
+        report = self.run_review(head)
+        self.assertEqual(report["verdict"], "review_required")
+        changes = report["preservation"]["comparison"]["declaredAuthority"]["changes"]
+        self.assertEqual(changes[0]["added"], ["DB.write"])
+
+    def test_success_without_bound_evidence_is_rejected(self):
+        import protected_review
+
+        head = self.commit({"app/inventory.splash": self.files["app/inventory.splash"].replace("5", "6")})
+        invoke = protected_review.invoke
+
+        def missing_evidence(verifier, *args):
+            if args[:2] == ("authority", "preserve"):
+                return 0, {"schemaVersion": 1, "verdict": "preserved"}
+            return invoke(verifier, *args)
+
+        with patch.object(protected_review, "invoke", missing_evidence):
+            report = protected_review.evaluate(self.policy_path, self.repository / ".git", head, self.binary)
+        self.assertEqual(report["verdict"], "indeterminate")
+        self.assertEqual(report["reason"], "invalid_verifier_result")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -503,6 +503,8 @@ The exit status is zero only for `preserved`, which requires complete agreement 
 
 A protected workflow must supply the contract, baseline, candidate inputs and pinned compiler from outside candidate write access. The contract digest identifies the file used by this invocation. Authenticating the contract and deciding whether to authorize a known change belong to the protected workflow. This entry-closure evaluator has no approval override.
 
+The [protected GitHub review example](../../examples/authority-review/README.md) provisions those inputs from a separate reviewer-owned repository. It uses exact Git commits, a protected baseline identity and property selection, and a digest-pinned verifier.
+
 ### Further authority snapshot work
 
 Current graph facts can seed a labeled observational report of declarations, modeled direct reachability changes, tool declarations/schemas, and approval markers/caller sets. A verified diff requires the release gates in the [engineering plan](engineering-plan.md) and two comparable passing, complete analyses with matched rules and scope. Reject stale, failed, incompatible or missing result inputs. Compare canonical sets and policy-relevant relationships before choosing a shortest witness. Treat authority added to an existing root, newly reachable privileged functions, added tool membership, tool contract expansion and gate weakening as distinct events. A gate marker diff establishes a declaration change. Proving all paths remain gated requires a policy-specific path property, plus runtime request binding for an approval claim. Track removals and mixed changes, and flag renames or unknowns for review.
