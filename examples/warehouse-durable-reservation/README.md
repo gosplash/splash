@@ -39,16 +39,17 @@ python3 -B examples/authority-review/protected_warehouse_admission_input.py \
   --output "$admission"
 ```
 
-The command publishes a new private directory after authenticating the promotion against the approved policy. `envelope.json` contains the exact captured input for the Go committer. `target.json` carries the separate raw hosted receipt and artifact SHA-256 pins and the `commit` role. Use a filesystem that supports atomic exclusive directory publication. Failed admission leaves the destination absent, and an existing destination is preserved.
+On success, the command publishes a new private directory after authenticating the promotion against the approved policy. `envelope.json` contains the exact captured input for the Go committer. `target.json` carries the separate raw hosted receipt and artifact SHA-256 pins and the `commit` role. Use a filesystem that supports atomic exclusive directory publication. Failed admission leaves the destination absent, and an existing destination is preserved.
 
 The supervisor and issuer now provision stock, the authenticated grant, and the stored issuance for the exact target and ordered request. Use `target.json` as the issuance target. Construct worker configuration with the `issuer`, `issuanceId`, `target`, and `authorization` fields of the stored issuance, the submitted `order` array, and a separately authenticated `grant` containing `role`, `principal`, `invocation`, and `scope`. Add the absolute `python`, `adapter`, and `database` paths controlled by the supervisor. Provisioning the grant and issuance remains a separate authorized step.
 
 Build the reference worker from a trusted checkout on the supervisor's platform. Invoke it with absolute paths from an empty runtime directory.
 
 ```sh
-go build -trimpath -o "$worker" ./examples/warehouse-governed/testdata/durable-worker
-pin=$(jq -er '.receiptSha256' "$admission/target.json")
 (
+  set -e
+  go build -trimpath -o "$worker" ./examples/warehouse-governed/testdata/durable-worker
+  pin=$(jq -er '.receiptSha256' "$admission/target.json")
   cd "$empty_runtime_directory"
   env -i PATH= "$worker" --typed-order --envelope "$admission/envelope.json" \
     --receipt-sha256 "$pin" --config "$trusted_worker_config"
