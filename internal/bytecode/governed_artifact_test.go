@@ -141,3 +141,20 @@ func TestGovernedToolWireFrame(t *testing.T) {
 		}
 	}
 }
+
+func TestGovernedV1InventoryOperationIDs(t *testing.T) {
+	// Pin the wire ABI independently of the current source-level descriptors.
+	want := [...]ir.HostImport{
+		1: {
+			Contract: hostops.Contract{Name: "inventory.lookup", Version: 1},
+			Params:   [2]ir.Kind{ir.Int}, Result: ir.IntOptional, Capability: "DB.read",
+		},
+		2: {
+			Contract: hostops.Contract{Name: "inventory.reserve_batch", Version: 1},
+			Params:   [2]ir.Kind{ir.ListKind(ir.Int), ir.ListKind(ir.Int)}, Result: ir.IntOptional, Capability: "DB.write",
+		},
+	}
+	if governedImports != want || wireInventoryLookup != 1 || wireInventoryBatch != 2 {
+		t.Fatalf("governed V1 operation IDs changed: got %+v, want %+v", governedImports, want)
+	}
+}
