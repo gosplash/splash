@@ -52,6 +52,17 @@ func (v *VerifiedProgram) emitGoWithProvenance(compilerDigest [sha256.Size]byte,
 	if !utf8.ValidString(source) {
 		return GoSourceArtifact{}, VerificationProvenance{}, fmt.Errorf("emitted Go is not valid UTF-8")
 	}
+	evidence := v.verificationProvenance(compilerDigest)
+	kind := "go-source"
+	if executable {
+		kind = "go-executable-source"
+	}
+	artifact := GoSourceArtifact{Kind: kind, Source: source, Digest: formatSHA256(sha256.Sum256([]byte(source)))}
+	artifact.ArtifactID = manifestIdentity(artifactIdentityPrefix, evidence.VerificationID, artifact.Kind, artifact.Digest)
+	return artifact, evidence, nil
+}
+
+func (v *VerifiedProgram) verificationProvenance(compilerDigest [sha256.Size]byte) VerificationProvenance {
 	evidence := VerificationProvenance{
 		AnalysisIdentity: (&AnalyzedProgram{snapshot: v.verified}).Identity(),
 		CompilerDigest:   formatSHA256(compilerDigest),
@@ -64,13 +75,7 @@ func (v *VerifiedProgram) emitGoWithProvenance(compilerDigest [sha256.Size]byte,
 	}
 	evidence.VerificationID = manifestIdentity(verificationIdentityPrefix,
 		evidence.AnalysisID, evidence.CompilerDigest, evidence.RulesVersion, evidence.Scope, evidence.EffectCoverage)
-	kind := "go-source"
-	if executable {
-		kind = "go-executable-source"
-	}
-	artifact := GoSourceArtifact{Kind: kind, Source: source, Digest: formatSHA256(sha256.Sum256([]byte(source)))}
-	artifact.ArtifactID = manifestIdentity(artifactIdentityPrefix, evidence.VerificationID, artifact.Kind, artifact.Digest)
-	return artifact, evidence, nil
+	return evidence
 }
 
 func formatSHA256(sum [sha256.Size]byte) string {

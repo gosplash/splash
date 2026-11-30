@@ -12,7 +12,10 @@ import (
 )
 
 const (
-	governedArtifactProfile artifactProfile = 2
+	// GovernedArtifactVersion and GovernedArtifactProfile identify the wire format.
+	GovernedArtifactVersion                 = closedArtifactVersion
+	GovernedArtifactProfile                 = 2
+	governedArtifactProfile artifactProfile = GovernedArtifactProfile
 	governedToolEntry                       = 0xffff
 	wireHostCall                            = 36
 	wireInventoryLookup                     = 1

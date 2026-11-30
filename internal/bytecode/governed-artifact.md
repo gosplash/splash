@@ -22,3 +22,19 @@ Both variants enforce the existing limits on frame length, table counts, type sh
 `VerifiedProgram.EmitGovernedVM` lowers a verified main program. `VerifiedProgram.EmitGovernedVMTool` selects a single exact declaration through the same source-closure lookup as `BindVMTool`. The codec validates either form independently. Decoding checks the framing, typed representation, and supported inventory profile. These checks establish that the bytes fit the format and VM invariants. The exact source, verification report, selected declaration, and artifact digest need separate protected provenance for deployment.
 
 Role bindings, per-invocation scopes, adapter state, and request-bound approvals remain with the host. They are absent from the frame. The Warehouse Governed test suite runs separately prepared source and decoded artifacts through the existing scenario with fresh fixture-owned host inputs.
+
+## Derivation report
+
+`splash emit-governed-vm <file.splash>` emits a main program report. To select the lookup tool, use `--tool read.splash:governed_read:stock`. The selector is the exact capture-relative path, owning module and declaration name. The command requires successful source verification, complete effect coverage, and an entry locator that can be represented exactly as UTF-8.
+
+The JSON report has schema version 1. Its `verification` object has the same fields and identity calculation as Go emission. Its `artifact` object contains the kind `splash-vm-governed-bytecode`, numeric `formatVersion` and `profile`, `selection`, byte `size`, prefixed SHA-256 `digest`, `artifactId`, and standard base64 `bytes`. The selection identifies the capture's relative `entry` and includes the checked `tool` object for a tool report.
+
+The artifact identity uses the prefix `splash-governed-vm-artifact-v1:sha256:`. Hash the prefix and the following fields in order. Each is UTF-8 preceded by its unsigned varint byte length.
+
+1. Verification identity and artifact kind.
+2. Format version and profile as decimal strings.
+3. Capture entry and either `main` or `tool`.
+4. For `tool`, declaration path, module and name in order.
+5. Artifact byte length as a decimal string and the prefixed byte digest.
+
+The protected builder must establish the compiler digest, integration commit and selected capture using its own trusted inputs. The report provides the bytes those checks bind. Admission to governed execution still requires protected evidence and invocation-time host authority.
