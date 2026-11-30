@@ -58,6 +58,21 @@ func TestReservationBatchReceiptExhaustionKeepsPriorStockAndReceipt(t *testing.T
 	}
 }
 
+func TestReservationBatchZeroRequestLeavesStockAndReceiptUnchanged(t *testing.T) {
+	opening := map[int64]int64{17: 10, 23: 5}
+	stock, err := NewReservationBatchStock(opening)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := stock.Reserve(ReservationBatchRequest{})
+	if err == nil || result != (ReservationBatchResult{}) {
+		t.Fatalf("zero request produced %+v, %v", result, err)
+	}
+	if quantities, receipt := stock.Snapshot(); !maps.Equal(quantities, opening) || receipt != (ReservationBatchReceipt{}) {
+		t.Fatalf("zero request left stock %v and receipt %+v", quantities, receipt)
+	}
+}
+
 func TestReservationBatchRuntimeChecksListOwnershipAndShape(t *testing.T) {
 	runtime, other := &Runtime{}, &Runtime{}
 	listKind := ir.ListKind(ir.Int)

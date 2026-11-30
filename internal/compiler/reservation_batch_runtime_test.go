@@ -149,7 +149,8 @@ func TestInventoryBatchDenialChecksEveryLineAndExactApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"uncovered second SKU", "different approval scope", "changed order", "changed quantity",
-		"missing approval", "zero approval", "missing clock", "zero clock", "expired approval", "different version", "different principal", "different invocation"} {
+		"missing approval", "zero approval", "missing clock", "zero clock", "expired approval", "zero expiry",
+		"different version", "different principal", "missing principal", "different invocation", "missing invocation"} {
 		t.Run(name, func(t *testing.T) {
 			stock := map[int64]int64{17: 10, 23: 9}
 			fixture, access, auth := newBatchFixture(t, stock, standardBatchLines())
@@ -175,16 +176,25 @@ func TestInventoryBatchDenialChecksEveryLineAndExactApproval(t *testing.T) {
 				deniedAccess.Clock = func() time.Time { return time.Time{} }
 			case "expired approval":
 				deniedAccess.Clock = func() time.Time { return auth.ExpiresAt }
+			case "zero expiry":
+				auth.ExpiresAt = time.Time{}
+				deniedAccess.Approval = vm.NewReservationBatchApproval(auth)
 			case "different version":
 				auth.Operation.Version++
 				deniedAccess.Approval = vm.NewReservationBatchApproval(auth)
 			case "different principal":
 				deniedAccess.Identity.Principal += "-other"
+			case "missing principal":
+				auth.Identity.Principal = ""
+				deniedAccess.Identity, deniedAccess.Approval = auth.Identity, vm.NewReservationBatchApproval(auth)
 			case "different invocation":
 				deniedAccess.Identity.Invocation += "-other"
+			case "missing invocation":
+				auth.Identity.Invocation = ""
+				deniedAccess.Identity, deniedAccess.Approval = auth.Identity, vm.NewReservationBatchApproval(auth)
 			}
 			fault := requireReservationError(t, deniedProgram.RunVMWithHost(io.Discard, batchLimits, vm.HostAccess{ReservationBatch: deniedAccess}), vm.HostOperationDenied, false)
-			if strings.Contains(fault.Detail, auth.Identity.Principal) || strings.Contains(fault.Detail, auth.Identity.Invocation) {
+			if strings.Contains(fault.Detail, access.Identity.Principal) || strings.Contains(fault.Detail, access.Identity.Invocation) {
 				t.Fatalf("denial exposed invocation identity: %v", fault)
 			}
 			requireBatchState(t, fixture, stock, vm.ReservationBatchReceipt{}, 0)
