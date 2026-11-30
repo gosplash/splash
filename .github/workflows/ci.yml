@@ -26,7 +26,7 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/warehouse-governed-oracle" ./examples/warehouse-governed
           env PATH= "$RUNNER_TEMP/warehouse-governed-oracle" "$PWD/examples/warehouse-governed"
       - name: Test public dependency attribution
-        run: python3 -B -m unittest discover -s benchmarks/compiler -p 'test_public_test_attribution.py'
+        run: python3 -B -m unittest discover -s benchmarks/compiler -p 'test_public_test_*.py'
       - name: Test protected review and native integration
         shell: bash
         run: |

@@ -1,0 +1,177 @@
+"""Acceptance tests for the public shadow proposal and scoring."""
+
+from copy import deepcopy
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from public_test_attribution import INVOICE_GRADER, INVOICE_REFERENCE, ROOT, build_report
+from public_shadow_experiment import NATIVE_MONITOR, SURVIVOR_PROBE, classify, expected_matches, measurements, replay_lane
+from public_test_shadow import propose
+
+INVOICE_IDS = ["invoice.splash-vm.reference", "invoice.splash-go.reference"]
+WAREHOUSE = "warehouse.vm2.oracle"
+GOVERNED = "warehouse.governed.oracle"
+TEST_IDS = INVOICE_IDS + [WAREHOUSE, GOVERNED]
+
+
+class PublicTestShadowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        scratch = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(scratch.cleanup)
+        cls.compiler = Path(scratch.name) / "splash"
+        subprocess.run(
+            ["go", "build", "-o", str(cls.compiler), "./cmd/splash"],
+            cwd=ROOT, check=True, timeout=120,
+        )
+        cls.baseline = build_report(ROOT, cls.compiler)
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.candidate = Path(scratch.name)
+        for path in {item["path"] for test in self.baseline["tests"] for item in test["inputs"]}:
+            target = self.candidate / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, target)
+
+    def edit(self, path, find, replacement):
+        source = self.candidate / path
+        original = source.read_text()
+        self.assertEqual(original.count(find), 1)
+        source.write_text(original.replace(find, replacement))
+
+    def proposal(self, changed_paths, **options):
+        return propose(ROOT, self.candidate, self.compiler, changed_paths, baseline=self.baseline, **options)
+
+    def test_body_edit_selects_invoice_roots_and_keeps_full_suite(self):
+        self.edit(INVOICE_REFERENCE, "+ 50", "+ 49")
+        report = self.proposal([INVOICE_REFERENCE])
+        self.assertEqual(report["rawSelected"], INVOICE_IDS)
+        self.assertEqual(report["effectiveSuite"], TEST_IDS)
+        self.assertTrue(report["fallback"]["required"])
+        for result in report["tests"][:2]:
+            reason, = result["reasons"]
+            self.assertEqual(reason["kind"], "checked_root_affected")
+            self.assertEqual(reason["root"], {
+                "path": "probe.splash", "module": "invoice_probe", "name": "main", "kind": "function",
+            })
+            self.assertEqual(reason["captures"], ["base", "candidate"])
+
+    def test_unattributed_file_has_no_raw_proposal_and_preserves_fallback(self):
+        outside = "benchmarks/ttcs/invoice/oracle/testdata/go/invoice.go"
+        report = self.proposal([outside])
+        self.assertEqual(report["rawSelected"], [])
+        self.assertEqual(report["effectiveSuite"], TEST_IDS)
+        self.assertEqual(report["outsideAttributedPaths"], [outside])
+        self.assertIn("changed_paths_outside_attribution", report["fallback"]["causes"])
+
+    def test_fixture_bytes_propose_the_test_without_source_impact(self):
+        fixture = "examples/warehouse-vm2/fixture.json"
+        self.edit(fixture, "[41, 4, 5]", "[41, 5, 5]")
+        report = self.proposal([fixture])
+        self.assertEqual(report["rawSelected"], [WAREHOUSE])
+        test = report["tests"][2]
+        reason, = test["reasons"]
+        self.assertEqual(reason["kind"], "declared_input_changed")
+        self.assertEqual(reason["path"], fixture)
+        self.assertNotEqual(reason["baseDigest"], reason["candidateDigest"])
+        self.assertEqual(test["captures"][0]["status"], "unchanged")
+
+    def test_truncated_impact_never_justifies_excluding_the_root(self):
+        self.edit(INVOICE_REFERENCE, "+ 50", "+ 49")
+        report = self.proposal([INVOICE_REFERENCE], limit=1)
+        self.assertEqual(report["rawSelected"], [])
+        self.assertIn("impact_projection_truncated", report["fallback"]["causes"])
+        self.assertEqual(report["effectiveSuite"], TEST_IDS)
+
+    def test_captured_identity_must_match_the_impact_replay(self):
+        self.edit(INVOICE_REFERENCE, "+ 50", "+ 49")
+        baseline = deepcopy(self.baseline)
+        for lane in baseline["tests"][:2]:
+            identity = lane["sourceCaptures"][0]["identity"]
+            identity["sourceId"] = "splash-source-v1:sha256:" + "f" * 64
+        report = propose(ROOT, self.candidate, self.compiler, [INVOICE_REFERENCE], baseline=baseline)
+        self.assertEqual(report["rawSelected"], [])
+        self.assertIn("impact_capture_identity_mismatch", report["fallback"]["causes"])
+
+    def test_changed_staged_bytes_cannot_supply_root_evidence(self):
+        self.edit(INVOICE_REFERENCE, "+ 50", "+ 49")
+        baseline = deepcopy(self.baseline)
+        for lane in baseline["tests"][:2]:
+            lane["generatedInputs"][0]["data"] = "YWJj"
+        report = propose(ROOT, self.candidate, self.compiler, [INVOICE_REFERENCE], baseline=baseline)
+        self.assertEqual(report["rawSelected"], [])
+        self.assertIn("unsupported_source_staging", report["fallback"]["causes"])
+
+    def test_changed_grader_is_visible_without_executing_candidate_python(self):
+        (self.candidate / INVOICE_GRADER).write_text("raise SystemExit('candidate harness was executed')\n")
+        report = self.proposal([INVOICE_GRADER])
+        self.assertEqual(report["rawSelected"], INVOICE_IDS)
+        for test in report["tests"][:2]:
+            self.assertEqual([r["kind"] for r in test["reasons"]], ["declared_input_changed"])
+            self.assertIn("generated_input_unavailable", test["gaps"])
+            evidence, = test["captures"]
+            self.assertEqual(evidence["candidateRoot"]["reason"], "public_grader_differs_from_trusted_copy")
+
+
+class ShadowScoringTest(unittest.TestCase):
+    def test_unexpected_behavioral_and_ambiguous_failures_remain_visible(self):
+        step = {"phase": "oracle", "fault": None, "exitCode": 1}
+        failures = [
+            (WAREHOUSE, "Warehouse VM 2.0 oracle: order 12 overships stock"),
+            (GOVERNED, "unexpected host oracle exit"),
+        ]
+        observed = [
+            ({"testId": test, "classification": classify(test, step, diagnostic, []),
+              "steps": [step], "oracleStarted": True}, diagnostic)
+            for test, diagnostic in failures
+        ]
+        self.assertEqual(expected_matches(observed, {"expectedFailureWitnesses": {}}), [GOVERNED, WAREHOUSE])
+        output = {
+            "fixture": "unexpected", "tests": [test for test, _ in observed],
+            "monitors": [{"testId": NATIVE_MONITOR, "classification": "behavioral_failure"}],
+            "probes": [{"testId": SURVIVOR_PROBE, "classification": "behavioral_failure"}],
+            "survivedFixedSuite": False,
+        }
+        proposal = {"rawSelected": [GOVERNED], "fallback": {"required": True, "causes": ["open_world_dependencies"]}}
+        result = measurements({"unexpected": {"proposal": proposal}}, [output])
+        self.assertEqual(result["failureRecall"], {
+            "numerator": 0, "denominator": 1, "value": 0.0, "availability": "partial_classification",
+            "escapedFailures": [{"fixture": "unexpected", "testId": WAREHOUSE}],
+        })
+        self.assertEqual(result["unclassifiedOracleFailures"], [
+            {"fixture": "unexpected", "testId": GOVERNED, "rawSelected": True},
+        ])
+        self.assertEqual(result["outsideAttributionOutcomeCounts"], {
+            NATIVE_MONITOR: {"behavioral_failure": 1}, SURVIVOR_PROBE: {"behavioral_failure": 1},
+        })
+
+    def test_zero_behavioral_failures_make_recall_unavailable(self):
+        result = measurements({}, [])
+        self.assertIsNone(result["failureRecall"]["value"])
+        self.assertEqual(result["failureRecall"]["availability"], "no_classified_behavioral_failures")
+
+    def test_oracle_spawn_failure_does_not_count_as_a_run(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch)
+            recipe = {"testId": WAREHOUSE, "commands": [{
+                "argv": [str(path / "missing-oracle")], "directory": ".", "environmentOverrides": {},
+            }]}
+            outcome, _ = replay_lane(recipe, path, {}, {}, path, "spawn", [])
+        self.assertEqual(outcome["steps"][0]["fault"], "spawn_error")
+        self.assertFalse(outcome["oracleStarted"])
+        self.assertEqual(outcome["classification"], "infrastructure_ungraded")
+
+    def test_source_indeterminate_requires_evidence_at_the_failure_boundary(self):
+        step = {"phase": "oracle", "fault": None, "exitCode": 2}
+        capture = {"candidateVerification": {"status": "indeterminate", "diagnosticCodes": []}}
+        self.assertEqual(classify(INVOICE_IDS[1], step, "source verification indeterminate", [capture]), "source_indeterminate")
+        self.assertEqual(classify(INVOICE_IDS[1], step, "go executable not found", [capture]), "infrastructure_ungraded")
+
+
+if __name__ == "__main__":
+    unittest.main()
