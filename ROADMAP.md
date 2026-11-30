@@ -105,6 +105,8 @@ Keep compiler, model, backend within each workload, shared tools, task instructi
 
 **Longer-term research direction:** evaluate software quality and the effectiveness of the entire engineering workflow, from recorded intent through verification, integration and deployment. Measure independently accepted outcomes, authority preservation, review and rework, maintainability, cost, coordination, and elapsed time. TTCS remains a task-level metric, not the overall objective. Investigate compiler-derived change impact, test selection, semantic review and integration evidence as ways to reduce human-oriented discovery and handoff overhead. Treat alternative review and merge workflows as experiments, not established product commitments. Compare with strong conventional tooling, including semantically augmented Go, before making language-level efficacy claims.
 
+The follow-up to Pilot 004 compares the evidence available during integration and measures independently accepted composition and verified sandbox deployment. [Concurrent integration study](docs/design/concurrent-integration-study.md)
+
 Compiler-directed change verification reports semantic impact and attributes public command-level test inputs. The closed pure-VM reference also compares hosted preparation and replay evidence under pinned policies. Selection and evidence applicability run in shadow mode, with full CI, replay and release verification still required. [Calibration and applicability evidence #96](https://github.com/gosplash/splash/pull/96)
 
 See [TTCS protocol](docs/design/time-to-correct-software.md), [semantic compiler interface](docs/design/semantic-compiler-interface.md) and [invoice benchmarks](benchmarks/ttcs/invoice/README.md).
