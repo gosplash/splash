@@ -1,7 +1,6 @@
 """Exercise durable reservation across separately launched, promoted VM workers."""
 
 import base64
-from contextlib import closing
 import hashlib
 import json
 import os
