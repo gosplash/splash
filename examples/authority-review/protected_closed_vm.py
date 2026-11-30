@@ -1,7 +1,8 @@
-"""Run the closed pure-VM shadow probe from reviewer-provisioned Git objects."""
+"""Produce protected closed pure-VM evidence from reviewer-provisioned Git objects."""
 
 import argparse
 import base64
+from functools import partial
 import os
 from pathlib import Path
 import re
@@ -36,6 +37,16 @@ WORKER_LIMIT = 64 * 1024 * 1024
 SOURCE_PREFIX = "splash-source-v1:sha256:"
 ANALYSIS_PREFIX = "splash-analysis-v1:sha256:"
 ANALYSIS_RULES_VERSION = re.compile(r"[!-~]{1,64}")
+PREPARATION_FIELDS = {
+    "schemaVersion", "caseId", "mode", "status", "reasons", "requiresReplay", "mandatory",
+    "oracleDigest", "measurement", "expectedExecutableDigest", "base", "candidate",
+}
+PREPARED_SIDE_FIELDS = {
+    "snapshotDigest", "inputs", "limits", "identity", "root", "sourceVerification", "effectComplete",
+    "diagnostics", "admission", "hostImports", "toolExports", "approvalGates", "approvalCapture",
+}
+MEASUREMENT_FIELDS = {"environmentDigest", "goVersion", "goos", "goarch"}
+MEASUREMENT_DIGESTS = {"harnessDigest", "compilerDigest", "runtimeDigest"}
 
 
 def digest(data):
@@ -141,7 +152,7 @@ def read_regular(path, limit):
         return data
 
 
-def execute_worker(executable, expected, image, base, candidate, output, mandatory):
+def execute_worker(executable, expected, image, base, candidate, output, mandatory, *, prepare_only=False):
     name = "splash-shadow-" + uuid4().hex
     uid, gid = os.getuid(), os.getgid()
     if uid == 0:
@@ -162,6 +173,8 @@ def execute_worker(executable, expected, image, base, candidate, output, mandato
     ]
     if mandatory:
         command.append("--mandatory")
+    if prepare_only:
+        command.append("--prepare-only")
     quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     succeeded = False
     try:
@@ -200,7 +213,7 @@ def capture_identity(source_digest, rules_version):
     return {"sourceId": source_id, "analysisId": ANALYSIS_PREFIX + sha256(analysis_manifest)}
 
 
-def verify_side(prepared, replay, snapshot, profile, limits_digest):
+def verify_prepared_side(prepared, snapshot, profile, limits_digest):
     source = snapshot["source"].get("digest")
     expected_digests = {"source": source, "oracle": digest(ORACLE), "limits": limits_digest, "outsideScope": None}
     rows = {}
@@ -217,28 +230,35 @@ def verify_side(prepared, replay, snapshot, profile, limits_digest):
             or limits != profile["limits"] or any(type(value) is not int for value in limits.values())):
         raise ValueError("staged input evidence mismatch")
 
-    status = replay["status"]
     if not source and (prepared["admission"] != "unavailable" or prepared.get("reason") != "source_unavailable"):
         raise ValueError("missing staged source must be reported unavailable")
     if prepared["admission"] == "unavailable":
-        if (status != "not_run" or not isinstance(prepared["reason"], str) or not prepared["reason"]
-                or replay["reason"] != prepared["reason"] or replay["outputBase64"] is not None
-                or replay["output"] != ""
-                or "bytecodeDigest" in prepared or "bytecodeDigest" in replay or "outputDigest" in replay):
-            raise ValueError("unavailable side reported an execution")
-        return {"status": status, "literalGrade": "unavailable", "reason": replay["reason"]}
+        if not isinstance(prepared["reason"], str) or not prepared["reason"] or "bytecodeDigest" in prepared:
+            raise ValueError("unavailable side has invalid preparation evidence")
+        return
 
-    identity = prepared["identity"]
-    bytecode = prepared["bytecodeDigest"]
     if (prepared["admission"] != "admitted" or not source or prepared["root"] != ROOT
             or prepared["sourceVerification"] != "verified" or prepared["effectComplete"] is not True
             or prepared["approvalCapture"] is not False
             or any(type(prepared[key]) is not int or prepared[key] != 0
                    for key in ("hostImports", "toolExports", "approvalGates"))
-            or identity != capture_identity(source, profile["analysisRulesVersion"])
-            or not matches(DIGEST, bytecode) or replay["bytecodeDigest"] != bytecode):
-        raise ValueError("prepared and replayed VM evidence differ")
+            or prepared["identity"] != capture_identity(source, profile["analysisRulesVersion"])
+            or not matches(DIGEST, prepared["bytecodeDigest"])):
+        raise ValueError("invalid prepared VM evidence")
 
+
+def verify_side(prepared, replay, snapshot, profile, limits_digest):
+    verify_prepared_side(prepared, snapshot, profile, limits_digest)
+    status = replay["status"]
+    if prepared["admission"] == "unavailable":
+        if (status != "not_run" or replay["reason"] != prepared["reason"] or replay["outputBase64"] is not None
+                or replay["output"] != "" or "bytecodeDigest" in replay or "outputDigest" in replay):
+            raise ValueError("unavailable side reported an execution")
+        return {"status": status, "literalGrade": "unavailable", "reason": replay["reason"]}
+
+    bytecode = prepared["bytecodeDigest"]
+    if replay["bytecodeDigest"] != bytecode:
+        raise ValueError("prepared and replayed VM evidence differ")
     encoded = replay["outputBase64"]
     if not isinstance(encoded, str) or len(encoded) > 4 * ((profile["limits"]["outputBytes"] + 2) // 3):
         raise ValueError("unexpected output size")
@@ -260,23 +280,28 @@ def verify_side(prepared, replay, snapshot, profile, limits_digest):
     return outcome
 
 
+def verify_worker_report(report, profile, mode, *, measured=True):
+    expected = profile["workerDigest"]
+    measurement = report["measurement"]
+    go_version = measurement["goVersion"]
+    if (type(report["schemaVersion"]) is not int or report["schemaVersion"] != 1 or report["caseId"] != CASE_ID
+            or report["mode"] != mode or report["requiresReplay"] is not True
+            or report["mandatory"] is not profile["mandatory"] or report["oracleDigest"] != digest(ORACLE)
+            or report["expectedExecutableDigest"] != expected
+            or (measured and any(measurement[key] != expected for key in MEASUREMENT_DIGESTS))
+            or measurement["goos"] != "linux" or measurement["goarch"] != "amd64"
+            or not isinstance(go_version, str) or not go_version.startswith("go")
+            or measurement["environmentDigest"] != digest(f"closed-vm-platform-v1\n{go_version}\nlinux\namd64".encode())):
+        raise ValueError("worker report identity mismatch")
+
+
 def check_ledgers(output, snapshots, profile, limits_digest):
     if not stat.S_ISDIR(output.lstat().st_mode):
         raise ValueError("expected worker output directory")
     data = {name: read_regular(output / name, LEDGER_LIMIT) for name in ("proposal.json", "replay.json")}
     proposal, replay = map(read_object, data.values())
-    expected = profile["workerDigest"]
-    measurement = proposal["measurement"]
-    go_version = measurement["goVersion"]
-    if (any(type(report["schemaVersion"]) is not int or report["schemaVersion"] != 1
-            or report["caseId"] != CASE_ID for report in (proposal, replay))
-            or proposal["mode"] != "shadow" or proposal["requiresReplay"] is not True
-            or proposal["mandatory"] is not profile["mandatory"] or proposal["oracleDigest"] != digest(ORACLE)
-            or proposal["expectedExecutableDigest"] != expected
-            or any(measurement[key] != expected for key in ("harnessDigest", "compilerDigest", "runtimeDigest"))
-            or measurement["goos"] != "linux" or measurement["goarch"] != "amd64"
-            or not isinstance(go_version, str) or not go_version.startswith("go")
-            or measurement["environmentDigest"] != digest(f"closed-vm-platform-v1\n{go_version}\nlinux\namd64".encode())
+    verify_worker_report(proposal, profile, "shadow")
+    if (type(replay["schemaVersion"]) is not int or replay["schemaVersion"] != 1 or replay["caseId"] != CASE_ID
             or replay["proposalDigest"] != digest(data["proposal.json"])
             or replay["proposalMatched"] is not True or replay["measurementMatched"] is not True):
         raise ValueError("proposal and replay identities differ")
@@ -310,15 +335,90 @@ def check_ledgers(output, snapshots, profile, limits_digest):
     return matched, data
 
 
+def check_preparation(output, snapshots, profile, limits_digest):
+    name = "preparation.json"
+    if not stat.S_ISDIR(output.lstat().st_mode) or {path.name for path in output.iterdir()} != {name}:
+        raise ValueError("unexpected preparation file inventory")
+    data = read_regular(output / name, LEDGER_LIMIT)
+    report = read_object(data)
+    measurement_fields = set(report["measurement"])
+    if set(report) != PREPARATION_FIELDS or measurement_fields not in (MEASUREMENT_FIELDS, MEASUREMENT_FIELDS | MEASUREMENT_DIGESTS):
+        raise ValueError("unexpected preparation fields")
+    measured = measurement_fields != MEASUREMENT_FIELDS
+    verify_worker_report(report, profile, "prepare_only", measured=measured)
+
+    reasons = []
+    for side in ("base", "candidate"):
+        snapshot = snapshots[side]
+        prepared = report[side]
+        verify_prepared_side(prepared, snapshot, profile, limits_digest)
+        admitted = prepared["admission"] == "admitted"
+        fields = PREPARED_SIDE_FIELDS | ({"bytecodeDigest"} if admitted else {"reason"})
+        if (set(prepared) != fields or not isinstance(prepared["diagnostics"], list)
+                or type(prepared["effectComplete"]) is not bool or type(prepared["approvalCapture"]) is not bool
+                or prepared["root"] not in (None, ROOT)
+                or any(type(prepared[key]) is not int or prepared[key] < 0
+                       for key in ("hostImports", "toolExports", "approvalGates"))):
+            raise ValueError("unexpected preparation snapshot shape")
+        if not admitted:
+            source = snapshot["source"].get("digest")
+            if (prepared["identity"] is not None
+                    and (not source or prepared["identity"] != capture_identity(source, profile["analysisRulesVersion"]))):
+                raise ValueError("unavailable snapshot identity did not match the captured source")
+            if source and prepared["reason"] == "source_unavailable":
+                raise ValueError("captured source reported unavailable")
+            reasons.append(f"{side}:{prepared['reason']}")
+        if profile["limits"] != LIMITS:
+            reasons.append(f"{side}:limits_outside_closed_profile")
+
+    if not measured:
+        reasons.append("executable_measurement_unavailable")
+    base, candidate = report["base"], report["candidate"]
+    if (not reasons and base["inputs"]["source"] == candidate["inputs"]["source"]
+            and (base["identity"] != candidate["identity"] or base["bytecodeDigest"] != candidate["bytecodeDigest"])):
+        reasons.append("capture_or_bytecode_identity_mismatch")
+    if isinstance(report["reasons"], list) and "executable_measurement_changed" in report["reasons"]:
+        # The worker remeasures itself after preparation. Reported instability can only force fallback.
+        reasons.append("executable_measurement_changed")
+    if report["reasons"] != reasons or report["status"] != ("fallback" if reasons else "prepared"):
+        raise ValueError("preparation status does not match the evidence")
+    return {
+        "status": "fallback" if reasons else "ready", "evidenceStatus": "matched",
+        "reasons": reasons, "workerPreparationDigest": digest(data),
+    }, {name: data}
+
+
+def read_worker(worker):
+    try:
+        return read_regular(worker, WORKER_LIMIT)
+    except (OSError, ValueError) as err:
+        raise ReviewFailure("worker_unavailable") from err
+
+
 def run_shadow(review_objects, revision, reviewer, objects, candidate, worker, output, *,
                run=None, runner=execute_worker):
+    return _run_closed_vm(review_objects, revision, reviewer, objects, candidate, worker, output,
+                         run=run, runner=runner, prepare_only=False)
+
+
+def run_preparation(review_objects, revision, reviewer, objects, candidate, worker, output, *,
+                    run=None, runner=None):
+    if runner is None:
+        runner = partial(execute_worker, prepare_only=True)
+    return _run_closed_vm(review_objects, revision, reviewer, objects, candidate, worker, output,
+                         run=run, runner=runner, prepare_only=True)
+
+
+def _run_closed_vm(review_objects, revision, reviewer, objects, candidate, worker, output, *,
+                  run, runner, prepare_only):
     if (not matches(REVIEW_REPOSITORY, reviewer) or not matches(COMMIT_ID, revision)
             or not matches(COMMIT_ID, candidate)
             or (run is not None and (set(run) != {"id", "attempt"}
                                      or any(type(value) is not int or value < 1 for value in run.values())))):
         raise ReviewFailure("invalid_shadow_identity")
+    output_exists = "preparation_output_exists" if prepare_only else "shadow_output_exists"
     if os.path.lexists(output):
-        raise ReviewFailure("shadow_output_exists")
+        raise ReviewFailure(output_exists)
     if captured_git(objects, "rev-parse", "--is-bare-repository") != b"true\n":
         raise ReviewFailure("candidate_objects_must_be_bare")
     profile, profile_digest = load_profile(review_objects, revision)
@@ -342,20 +442,22 @@ def run_shadow(review_objects, revision, reviewer, objects, candidate, worker, o
                     "image": profile["workerImage"], "platform": "linux/amd64", "launchAttempted": False,
                     "analysisRulesVersion": profile["analysisRulesVersion"]}
         receipt = {
-            "schemaVersion": 1, "caseId": CASE_ID, "mode": "shadow",
+            "schemaVersion": 1, "caseId": CASE_ID, "mode": "prepare_only" if prepare_only else "shadow",
             "review": {"repository": reviewer, "revision": revision, "profileDigest": profile_digest, "run": run},
             "candidateRepository": profile["candidateRepository"], "candidateRef": profile["candidateRef"],
             "snapshots": snapshots, "worker": identity, "oracleDigest": digest(ORACLE),
             "limits": profile["limits"], "limitsDigest": digest(limits), "mandatory": profile["mandatory"],
             "fullReplayRequired": True, "additionalSuites": "normal_ci_required",
-            "decision": "fallback", "evidenceStatus": "unavailable", "confirmedUnaffected": False,
+            "evidenceStatus": "unavailable",
         }
-        ledgers = {}
+        if prepare_only:
+            receipt["status"] = "unavailable"
+        else:
+            receipt.update(decision="fallback", confirmedUnaffected=False)
+
+        files = {}
         try:
-            try:
-                data = read_regular(worker, WORKER_LIMIT)
-            except (OSError, ValueError) as err:
-                raise ReviewFailure("worker_unavailable") from err
+            data = read_worker(worker)
             identity["measuredDigest"] = digest(data)
             if identity["measuredDigest"] != profile["workerDigest"]:
                 raise ReviewFailure("worker_digest_mismatch")
@@ -367,27 +469,33 @@ def run_shadow(review_objects, revision, reviewer, objects, candidate, worker, o
             identity["launchAttempted"] = True
             runner(executable, identity["measuredDigest"], identity["image"], base, head, evidence / "run",
                    profile["mandatory"])
+            if prepare_only and digest(read_worker(executable)) != identity["measuredDigest"]:
+                raise ReviewFailure("worker_digest_changed")
             try:
-                matched, ledgers = check_ledgers(evidence / "run", snapshots, profile, receipt["limitsDigest"])
+                check_evidence = check_preparation if prepare_only else check_ledgers
+                matched, files = check_evidence(evidence / "run", snapshots, profile, receipt["limitsDigest"])
             except (OSError, KeyError, TypeError, ValueError, RecursionError) as err:
-                raise ReviewFailure("invalid_worker_evidence") from err
+                reason = "invalid_worker_preparation" if prepare_only else "invalid_worker_evidence"
+                raise ReviewFailure(reason) from err
             receipt.update(matched)
         except ReviewFailure as err:
             receipt["reason"] = err.reason
-            receipt["replayOutcomes"] = {
-                side: {"status": "unavailable" if identity["launchAttempted"] else "not_run",
-                       "literalGrade": "unavailable"}
-                for side in snapshots
-            }
+            if not prepare_only:
+                receipt["replayOutcomes"] = {
+                    side: {"status": "unavailable" if identity["launchAttempted"] else "not_run",
+                           "literalGrade": "unavailable"}
+                    for side in snapshots
+                }
 
         with tempfile.TemporaryDirectory(prefix=".splash-shadow-", dir=output.parent) as temporary:
             bundle = Path(temporary) / "bundle"
             bundle.mkdir()
-            for name, data in ledgers.items():
+            for name, data in files.items():
                 (bundle / name).write_bytes(data)
-            (bundle / "shadow-receipt.json").write_bytes(canonical_json(receipt))
+            receipt_name = "preparation-receipt.json" if prepare_only else "shadow-receipt.json"
+            (bundle / receipt_name).write_bytes(canonical_json(receipt))
             if os.path.lexists(output):
-                raise ReviewFailure("shadow_output_exists")
+                raise ReviewFailure(output_exists)
             bundle.rename(output)
         return receipt
 
@@ -403,15 +511,18 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--run-id", type=int)
     parser.add_argument("--attempt", type=int)
+    parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     run = None
     if args.run_id is not None or args.attempt is not None:
         run = {"id": args.run_id, "attempt": args.attempt}
     try:
-        run_shadow(args.review_objects, args.review_revision, args.review_repository, args.objects,
-                   args.candidate, args.worker, args.output, run=run)
+        run_case = run_preparation if args.prepare_only else run_shadow
+        run_case(args.review_objects, args.review_revision, args.review_repository, args.objects,
+                 args.candidate, args.worker, args.output, run=run)
     except (OSError, ValueError, ReviewFailure) as err:
-        parser.exit(1, f"protected closed VM shadow: {err}\n")
+        mode = "preparation" if args.prepare_only else "shadow"
+        parser.exit(1, f"protected closed VM {mode}: {err}\n")
 
 
 if __name__ == "__main__":

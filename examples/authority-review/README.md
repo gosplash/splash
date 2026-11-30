@@ -174,6 +174,12 @@ The runner reads the protected profile from the specified Git revision. The cand
 
 `shadow-receipt.json` records the two commits and trees, staged inputs, protected profile and worker identities, and the independent literal grade alongside each execution outcome. For matched evidence the runner derives admitted source and analysis identities from the staged bytes and rules version, then binds the exact `proposal.json` and `replay.json` bytes. Supply `--run-id` and `--attempt` together to record caller-supplied provenance. A zero exit means the complete receipt bundle was published. Check its `evidenceStatus`, `decision`, and per-side replay status to distinguish a pass, failure, unavailable evidence, and `not_run`. When no worker attempt occurred, the receipt says so. An unavailable or mismatched worker or unverified ledger produces fallback and leaves no matched ledger attachments. An unaffected shadow proposal still requires fresh replay of both admitted sides. No receipt authorizes test skipping, promotion, or reuse of a prior result.
 
+### Prepare protected local evidence
+
+Add `--prepare-only` to the same local command with a pinned worker that supports preparation. It captures the same commits and staged inputs, validates both snapshots, and binds the worker report without replaying either side. The output contains `preparation-receipt.json` in `prepare_only` mode. With matched evidence it also contains the exact worker `preparation.json` bytes identified by `workerPreparationDigest`.
+
+A `ready` receipt means both staged sides passed the closed preparation checks with a stable pinned worker. A `fallback` receipt binds a verified report with a preparation issue, and an `unavailable` receipt records why the worker or its evidence could not be accepted. Preparation describes admission and captured inputs. Behavioral outcomes come from the ordinary shadow evidence bundle, and full replay, ordinary CI, and release verification remain required.
+
 ### Provision the shadow probe on GitHub Actions
 
 Install [.github/workflows/closed-vm-shadow.yml](.github/workflows/closed-vm-shadow.yml) and these reference modules at the corresponding paths in a separate reviewer repository:
