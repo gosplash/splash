@@ -40,10 +40,11 @@ class SplashVM private constructor(private val native: NativeCalls) {
         /** Maximum closed v1 artifact size in bytes, including the frame header. */
         const val MAX_CLOSED_ARTIFACT_BYTES = 256 * 1024
 
-        /** Opens the closed v1 dylib on macOS arm64. */
+        /** Opens the closed v1 shared library on macOS or Linux arm64. */
         fun open(library: Path): SplashVM {
-            require(System.getProperty("os.name") == "Mac OS X" && System.getProperty("os.arch") == "aarch64") {
-                "Splash Kotlin/JVM embedding requires macOS arm64"
+            val os = System.getProperty("os.name")
+            require((os == "Mac OS X" || os == "Linux") && System.getProperty("os.arch") == "aarch64") {
+                "Splash Kotlin/JVM embedding requires macOS or Linux arm64"
             }
             return SplashVM(NativeCalls(library.toAbsolutePath()))
         }
