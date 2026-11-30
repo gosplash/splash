@@ -98,13 +98,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "build":
-		out := strings.TrimSuffix(filepath.Base(file), ".splash")
-		for i := 3; i < len(os.Args)-1; i++ {
-			if os.Args[i] == "-o" {
-				out = os.Args[i+1]
-			}
-		}
-		if err := runBuild(file, out); err != nil {
+		if err := runBuildCommand(file, os.Args[3:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
