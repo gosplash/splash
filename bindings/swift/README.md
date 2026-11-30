@@ -43,6 +43,11 @@ xcrun devicectl device copy from --device "$DEVICE_UDID" \
   --source Documents/result.json --destination "$build_dir/device-$run_id.json" &&
 python3 -B bindings/swift/ios_device_conformance.py "$build_dir/splash" \
   grade "$build_dir/device-$run_id.json" --run-id "$run_id"
+```
+
+After grading, remove the test app.
+
+```sh
 xcrun devicectl device uninstall app --device "$DEVICE_UDID" "$PROBE_BUNDLE_ID"
 ```
 
