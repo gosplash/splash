@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from package_macos import extract_package
+from package_runtime import extract_package
 
 
 class RuntimePackageTests(unittest.TestCase):
@@ -56,6 +56,46 @@ class RuntimePackageTests(unittest.TestCase):
         package = extract_package(self.archive(), self.root / "extracted")
         self.assertEqual({p.relative_to(package).as_posix(): p.read_bytes()
                           for p in package.rglob("*") if p.is_file() and p.name != "manifest.json"}, self.payloads)
+
+    def prepare_linux_package(self):
+        self.payloads = {
+            "LICENSE": b"license",
+            "include/splash_vm.h": b"header",
+            "kotlin/SplashVM.jar": b"jar",
+            "lib/libsplash_vm.so": b"shared library",
+        }
+        self.manifest.pop("dylibMinimumMacOS")
+        self.manifest.update(
+            target="linux-arm64",
+            soRequiredGLIBC="2.34",
+            toolchains={
+                "go": "go1.26.3", "cc": "GCC 12", "libc": "glibc 2.36",
+                "javaVendor": "Eclipse Adoptium", "javaRuntime": "25.0.5.1+2-LTS", "kotlin": "2.4.21",
+            },
+            files={name: hashlib.sha256(data).hexdigest() for name, data in self.payloads.items()},
+        )
+
+    def test_extracts_linux_inventory(self):
+        self.prepare_linux_package()
+        package = extract_package(self.archive(), self.root / "extracted", "linux-arm64")
+        self.assertEqual((package / "lib/libsplash_vm.so").read_bytes(), self.payloads["lib/libsplash_vm.so"])
+        self.assertFalse((package / "swift").exists())
+
+    def test_linux_rejects_macos_target(self):
+        with self.assertRaisesRegex(ValueError, "unexpected archive inventory"):
+            extract_package(self.archive(), self.root / "extracted", "linux-arm64")
+
+    def test_linux_rejects_changed_library(self):
+        self.prepare_linux_package()
+        self.payloads["lib/libsplash_vm.so"] = b"altered library"
+        with self.assertRaisesRegex(ValueError, "digest mismatch.*libsplash_vm.so"):
+            extract_package(self.archive(), self.root / "extracted", "linux-arm64")
+
+    def test_linux_requires_glibc_metadata(self):
+        self.prepare_linux_package()
+        self.manifest["soRequiredGLIBC"] = "musl"
+        with self.assertRaisesRegex(ValueError, "invalid build metadata"):
+            extract_package(self.archive(), self.root / "extracted", "linux-arm64")
 
     def test_rejects_changed_library(self):
         self.payloads["lib/libsplash_vm.dylib"] = b"changed library"

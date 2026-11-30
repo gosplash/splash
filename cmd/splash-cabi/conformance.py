@@ -1,4 +1,4 @@
-"""Build and independently grade the native macOS arm64 closed C ABI."""
+"""Build and independently grade the closed C ABI on macOS arm64 or from a Linux arm64 runtime package."""
 
 import argparse
 import os
@@ -18,11 +18,13 @@ import embedding_oracle as oracle
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("splash", type=Path, help="path to the prebuilt Splash CLI")
-    parser.add_argument("--package-dir", type=Path, help="path to an extracted macOS arm64 runtime package")
+    parser.add_argument("--package-dir", type=Path, help="path to an extracted runtime package for this host")
     args = parser.parse_args()
     try:
-        if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
-            raise ValueError("native C conformance currently targets macOS arm64")
+        host = (platform.system(), platform.machine())
+        linux = host == ("Linux", "aarch64")
+        if host != ("Darwin", "arm64") and not (linux and args.package_dir):
+            raise ValueError("native C conformance requires macOS arm64 or a Linux arm64 runtime package")
         compiler = args.splash.resolve(strict=True)
         package = args.package_dir.resolve(strict=True) if args.package_dir else None
         with tempfile.TemporaryDirectory(prefix="splash-cabi-conformance-") as temporary:
@@ -30,7 +32,8 @@ def main():
             runtime = stage / "empty"
             runtime.mkdir()
             host_env = {
-                **os.environ, "CGO_ENABLED": "1", "GOTOOLCHAIN": "local", "GOOS": "darwin", "GOARCH": "arm64",
+                **os.environ, "CGO_ENABLED": "1", "GOTOOLCHAIN": "local",
+                "GOOS": "linux" if linux else "darwin", "GOARCH": "arm64",
                 "GOENV": "off", "GOFLAGS": "", "GOWORK": "off", "GOPROXY": "off", "GOSUMDB": "off",
             }
             if package is None:
@@ -44,11 +47,12 @@ def main():
                 )
             else:
                 includes = package / "include"
-                library = package / "lib/libsplash_vm.a"
+                library = package / ("lib/libsplash_vm.so" if linux else "lib/libsplash_vm.a")
+            cc = ["cc", "-pthread", f"-Wl,-rpath,{library.parent}"] if linux else ["xcrun", "clang"]
             for name in ("lifecycle", "consumer"):
                 oracle.successful(
                     oracle.execute(
-                        ["xcrun", "clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", includes,
+                        [*cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", includes,
                          PACKAGE / f"testdata/{name}.c", library, "-o", stage / name],
                         stage, env=host_env, timeout=60,
                     ), f"C {name} link",
