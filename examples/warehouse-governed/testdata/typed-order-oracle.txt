@@ -1,0 +1,6 @@
+warehouse-typed-order-v1
+opening stock [9 10 11]; receipt 0
+wrong order: no_dispatch unconsumed; handoffs 0; stock [9 10 11]; receipt 0
+first order: committed consumed; handoffs 1; stock [6 6 11]; receipt 1; ordered [{2307 3} {1412 4}]
+second order: committed consumed; handoffs 1; stock [5 4 11]; receipt 2; ordered [{1412 2} {2307 1}]
+live shortage: rejected consumed; handoffs 1; stock [5 4 11]; receipt 2; ordered [{2307 2} {1412 8}]
