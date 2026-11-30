@@ -1,0 +1,59 @@
+{
+  "compiler_revision": "298a7820754cfbd112fd3674d78090e6b4658270",
+  "compiler_sha256": "126a15cb8c1958046cacc926821687854ff813f49dcc24cd9194514468a1dfb2",
+  "toolchain": "go1.26.2",
+  "platform": "macOS-27.0.1-arm64-arm-64bit",
+  "cpu": "Apple M5",
+  "source_sha256": {
+    "fixture.splash": "3ffa927863bb33210f0e34398c597c8e517920d26137455e5efd00857ba1ac70",
+    "fulfillment.splash": "139cfa21a8d9c28e44ad95d22a4a88e471b403ef12bf9b54b115ac8718e0b88c",
+    "inventory.splash": "e3ac50f9ff00c50bc3d7ea93bec1197a4a2a8b2aa9a5e8e70dd5929e51ce923f",
+    "main.splash": "f07e685da8a3f921baa770d7fdf7d0c4f26804f82e37281f8d742290e66c50df",
+    "model.splash": "b199d92299ecf0be6b6778dda9655e811ea88491a5c5649de5166cc258822f30",
+    "pricing.splash": "3f3492d5aee1c6c698b36b824cc30285d38e6163faafe214076b15380920772a",
+    "report.splash": "630b131b0517bd896fc55587e26157046bce1489953ce81c071fec55776a69ba"
+  },
+  "stdout_bytes": 1396,
+  "stdout_sha256": "9a079e5c10e0f61da7c40d37b78290d3c9f24fa65b40fb460b025424cbe42ccf",
+  "method": "One priming run and fresh VM processes with inherited OS caches, empty PATH, and exact stdout verification on each run. Includes process startup, source analysis, lowering, execution, and output. Separate invocations vary one logical budget at a time.",
+  "samples_ns": [
+    4783750,
+    4760334,
+    4745417,
+    4381167,
+    4269458,
+    4388459,
+    4172625,
+    4050875,
+    4231542,
+    4083375,
+    4162167,
+    4070125,
+    4345792,
+    4081500,
+    4017792,
+    3996042,
+    4221000,
+    4089916,
+    4054375,
+    4128375,
+    4103958,
+    3992125,
+    4009833,
+    3909125
+  ],
+  "median_ns": 4116166.5,
+  "p95_ns": 4760334,
+  "range_ns": [
+    3909125,
+    4783750
+  ],
+  "aggregate_slots": {
+    "minimum_success": 813,
+    "last_failure": 812
+  },
+  "vm_instructions": {
+    "minimum_success": 25961,
+    "last_failure": 25960
+  }
+}

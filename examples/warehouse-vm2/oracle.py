@@ -5,11 +5,14 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
 HEADER = "warehouse-vm2-v1"
 LINE_STATES = {"filled", "partial", "backordered"}
 ERROR_KINDS = {"unknown_sku", "invalid_sku", "invalid_quantity", "invalid_unit_cents"}
+AGGREGATE_SLOTS = 813
+INSTRUCTIONS = 25_961
 
 
 class ReportReader:
@@ -73,6 +76,17 @@ def decode_report(data):
     return {"initial": initial, "orders": orders}
 
 
+def validate_fixture(fixture):
+    skus = set()
+    for sku, west, east in fixture["inventory"]:
+        if sku <= 0 or sku in skus or not 0 <= min(west, east) <= max(west, east) <= 1_000_000:
+            raise ValueError("opening stock requires distinct positive SKUs and bounded nonnegative quantities")
+        skus.add(sku)
+    order_ids = [order["id"] for order in fixture["orders"]]
+    if any(order_id <= 0 for order_id in order_ids) or len(set(order_ids)) != len(order_ids):
+        raise ValueError("the source fixture requires distinct positive order IDs")
+
+
 def check_conservation(fixture, report):
     if fixture["inventory"] != report["initial"]:
         raise ValueError("opening inventory differs from the fixture")
@@ -84,6 +98,9 @@ def check_conservation(fixture, report):
         if order_id != actual["id"]:
             raise ValueError(f"order {order_id} is missing or out of sequence")
         if "rejection" in actual:
+            _, line, sku = actual["rejection"]
+            if not 1 <= line <= len(source["lines"]) or source["lines"][line - 1][0] != sku:
+                raise ValueError(f"order {order_id} rejection does not identify a requested line")
             if actual["inventory"] != previous:
                 raise ValueError(f"order {order_id} changed inventory despite rejection")
             continue
@@ -119,9 +136,34 @@ def run_vm(compiler, entry, *flags):
     )
 
 
+def check_limits(compiler, entry, output):
+    cases = [
+        ("--max-aggregate-slots", AGGREGATE_SLOTS, output.removesuffix(b"end\n"),
+         b"SPLASH_VM_AGGREGATE_SLOT_LIMIT: aggregate construction needs 5 slots with 4 remaining"),
+        ("--max-instructions", INSTRUCTIONS, output, b"SPLASH_VM_INSTRUCTION_LIMIT"),
+    ]
+    for option, bound, denied_output, diagnostic in cases:
+        exact = run_vm(compiler, entry, option, str(bound))
+        if (exact.returncode, exact.stdout, exact.stderr) != (0, output, b""):
+            raise ValueError(f"{option} {bound} did not produce the full report")
+        denied = run_vm(compiler, entry, option, str(bound - 1))
+        if denied.returncode != 1 or denied.stdout != denied_output or diagnostic not in denied.stderr:
+            raise ValueError(f"{option} {bound - 1} returned an unexpected limit result")
+
+
+def check_malformed_source(compiler):
+    with tempfile.TemporaryDirectory() as temporary:
+        entry = Path(temporary) / "main.splash"
+        entry.write_text('module invalid\nfn main() { println(123) let units: Int = "invalid" }\n', encoding="utf-8")
+        result = run_vm(compiler, entry)
+    if result.returncode != 1 or result.stdout or b"cannot assign String to Int" not in result.stderr:
+        raise ValueError("malformed source did not fail type checking before output")
+
+
 def grade(compiler):
     fixture = json.loads((ROOT / "fixture.json").read_text(encoding="utf-8"))
     expected = json.loads((ROOT / "expected.json").read_text(encoding="utf-8"))
+    validate_fixture(fixture)
     entry = ROOT / "main.splash"
     first = run_vm(compiler, entry)
     if first.returncode or first.stderr:
@@ -133,6 +175,8 @@ def grade(compiler):
     repeat = run_vm(compiler, entry)
     if (repeat.returncode, repeat.stdout, repeat.stderr) != (0, first.stdout, b""):
         raise ValueError("repeated execution produced a different report")
+    check_limits(compiler, entry, first.stdout)
+    check_malformed_source(compiler)
     return len(report["orders"])
 
 
@@ -145,7 +189,7 @@ def main():
     except (ValueError, KeyError, OSError, subprocess.TimeoutExpired) as err:
         print(f"Warehouse VM 2.0 oracle: {err}", file=sys.stderr)
         return 1
-    print(f"Accepted {count} orders, stock conservation, and deterministic output with Go absent from PATH.")
+    print(f"Accepted {count} orders, conservation, deterministic output, and exact VM limits with Go absent from PATH.")
     return 0
 
 
