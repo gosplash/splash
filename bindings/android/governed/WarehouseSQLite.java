@@ -171,7 +171,7 @@ final class WarehouseSQLite {
 
     private static long[] decide(SQLiteDatabase db, byte[] issuer, byte[] issuanceId, long[] lines) throws JSONException {
         Map<Long, Long> totals = new LinkedHashMap<>();
-        for (int i = 0; i < lines.length; i += 2) {
+        for (int i = 0; i + 1 < lines.length; i += 2) {
             long sku = lines[i];
             long quantity = lines[i + 1];
             Long previous = totals.get(sku);
@@ -205,7 +205,7 @@ final class WarehouseSQLite {
             }
         }
         JSONArray receiptLines = new JSONArray();
-        for (int i = 0; i < lines.length; i += 2) {
+        for (int i = 0; i + 1 < lines.length; i += 2) {
             receiptLines.put(new JSONObject().put("sku", lines[i]).put("quantity", lines[i + 1]));
         }
         long receipt = lastReceipt + 1;
