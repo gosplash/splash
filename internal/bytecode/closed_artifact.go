@@ -29,48 +29,61 @@ const (
 	maxClosedFlowWork         = 1_000_000
 )
 
+type artifactProfile uint16
+
 // EncodeClosedApplication serializes validated closed bytecode. The frame
 // represents execution inputs; it carries no source verification or authority.
 func EncodeClosedApplication(program Program) ([]byte, error) {
 	if err := checkClosedApplicationBounds(program); err != nil {
 		return nil, err
 	}
+	return encodeArtifact(program, closedArtifactProfile)
+}
+
+func encodeArtifact(program Program, profile artifactProfile) ([]byte, error) {
 	budget := flowBudget{remaining: maxClosedFlowWork}
 	if err := validate(program, &budget); err != nil {
 		return nil, err
 	}
 
-	writer := closedWriter{data: make([]byte, closedHeaderSize)}
-	writer.u16(uint16(len(program.Records)))
-	for _, record := range program.Records {
-		writer.kinds(record.Fields)
-	}
-	writer.u16(uint16(len(program.Enums)))
-	for _, enum := range program.Enums {
-		writer.u16(uint16(enum.VariantCount))
-		for ordinal := range int(enum.VariantCount) {
-			writer.kind(enum.VariantPayload(ordinal))
-		}
-	}
-	writer.u16(uint16(len(program.Functions)))
-	writer.u16(uint16(program.Entry))
-	for _, fn := range program.Functions {
-		writer.kind(fn.Result)
-		writer.u16(uint16(len(fn.Params)))
-		writer.kinds(fn.Locals)
-		writer.u16(uint16(len(fn.Code)))
-		for _, instruction := range fn.Code {
-			writer.instruction(instruction)
-		}
+	writer := closedWriter{data: make([]byte, closedHeaderSize), profile: profile}
+	writer.program(program)
+	if profile == governedArtifactProfile {
+		writer.governedMetadata(program)
 	}
 	if writer.err != nil {
 		return nil, writer.err
 	}
 	copy(writer.data, closedArtifactMagic)
 	binary.LittleEndian.PutUint16(writer.data[4:6], closedArtifactVersion)
-	binary.LittleEndian.PutUint16(writer.data[6:8], closedArtifactProfile)
+	binary.LittleEndian.PutUint16(writer.data[6:8], uint16(profile))
 	binary.LittleEndian.PutUint32(writer.data[8:12], uint32(len(writer.data)-closedHeaderSize))
 	return writer.data, nil
+}
+
+func (w *closedWriter) program(program Program) {
+	w.u16(uint16(len(program.Records)))
+	for _, record := range program.Records {
+		w.kinds(record.Fields)
+	}
+	w.u16(uint16(len(program.Enums)))
+	for _, enum := range program.Enums {
+		w.u16(uint16(enum.VariantCount))
+		for ordinal := range int(enum.VariantCount) {
+			w.kind(enum.VariantPayload(ordinal))
+		}
+	}
+	w.u16(uint16(len(program.Functions)))
+	w.u16(uint16(program.Entry))
+	for _, fn := range program.Functions {
+		w.kind(fn.Result)
+		w.u16(uint16(len(fn.Params)))
+		w.kinds(fn.Locals)
+		w.u16(uint16(len(fn.Code)))
+		for _, instruction := range fn.Code {
+			w.instruction(instruction)
+		}
+	}
 }
 
 func checkClosedApplicationBounds(program Program) error {
@@ -78,6 +91,18 @@ func checkClosedApplicationBounds(program Program) error {
 		len(program.SourceApprovalGates) != 0 || program.SourceApprovalCapture != "" {
 		return fmt.Errorf("closed bytecode requires an application entry without governed metadata")
 	}
+	if err := checkArtifactTableBounds(program); err != nil {
+		return err
+	}
+	for _, fn := range program.Functions {
+		if fn.Tool != (ir.ToolDeclaration{}) || fn.SourceApproval != (ir.SourceDeclaration{}) {
+			return fmt.Errorf("closed bytecode function contains governed metadata")
+		}
+	}
+	return nil
+}
+
+func checkArtifactTableBounds(program Program) error {
 	if len(program.Composites) != 0 {
 		return fmt.Errorf("closed bytecode version 1 does not support extended composite types")
 	}
@@ -96,9 +121,6 @@ func checkClosedApplicationBounds(program Program) error {
 	}
 	var locals, code, textBytes int
 	for _, fn := range program.Functions {
-		if fn.Tool != (ir.ToolDeclaration{}) || fn.SourceApproval != (ir.SourceDeclaration{}) {
-			return fmt.Errorf("closed bytecode function contains governed metadata")
-		}
 		if len(fn.Locals) > min(maxClosedFunctionLocals, maxClosedLocals-locals) ||
 			len(fn.Code) > min(maxClosedFunctionCode, maxClosedCode-code) {
 			return fmt.Errorf("closed bytecode locals or instructions exceed profile limit")
@@ -123,6 +145,10 @@ func checkClosedApplicationBounds(program Program) error {
 // DecodeClosedApplication reads exactly one bounded frame and validates the
 // reconstructed bytecode, without interpreting any application instruction.
 func DecodeClosedApplication(source io.Reader) (Program, error) {
+	return decodeArtifact(source, closedArtifactProfile)
+}
+
+func decodeArtifact(source io.Reader, profile artifactProfile) (Program, error) {
 	var header [closedHeaderSize]byte
 	if _, err := io.ReadFull(source, header[:]); err != nil {
 		return Program{}, fmt.Errorf("read closed bytecode header: %w", err)
@@ -133,7 +159,7 @@ func DecodeClosedApplication(source io.Reader) (Program, error) {
 	if binary.LittleEndian.Uint16(header[4:6]) != closedArtifactVersion {
 		return Program{}, fmt.Errorf("unsupported closed bytecode version")
 	}
-	if binary.LittleEndian.Uint16(header[6:8]) != closedArtifactProfile {
+	if artifactProfile(binary.LittleEndian.Uint16(header[6:8])) != profile {
 		return Program{}, fmt.Errorf("unsupported closed bytecode profile")
 	}
 	size := binary.LittleEndian.Uint32(header[8:12])
@@ -152,8 +178,11 @@ func DecodeClosedApplication(source io.Reader) (Program, error) {
 		return Program{}, fmt.Errorf("check closed bytecode framing: %w", err)
 	}
 
-	reader := closedReader{data: payload}
+	reader := closedReader{data: payload, profile: profile}
 	program := reader.program()
+	if profile == governedArtifactProfile && reader.err == nil {
+		reader.governedMetadata(&program)
+	}
 	if reader.err != nil {
 		return Program{}, reader.err
 	}
@@ -223,8 +252,9 @@ var closedOpcodeWireID = func() [256]uint8 {
 }()
 
 type closedWriter struct {
-	data []byte
-	err  error
+	data    []byte
+	err     error
+	profile artifactProfile
 }
 
 // Reserve on demand so a valid small frame does not allocate the full limit.
@@ -289,6 +319,11 @@ func (w *closedWriter) kinds(types []ir.Kind) {
 }
 
 func (w *closedWriter) instruction(instruction Instruction) {
+	if w.profile == governedArtifactProfile && instruction.Op == HostCall {
+		w.u8(wireHostCall)
+		w.u16(uint16(instruction.Index))
+		return
+	}
 	id := closedOpcodeWireID[instruction.Op]
 	if id == 0 {
 		w.err = fmt.Errorf("unsupported closed bytecode opcode %d", instruction.Op)
@@ -324,8 +359,9 @@ func (w *closedWriter) instruction(instruction Instruction) {
 }
 
 type closedReader struct {
-	data []byte
-	err  error
+	data    []byte
+	err     error
+	profile artifactProfile
 }
 
 func (r *closedReader) take(size int) []byte {
@@ -417,6 +453,9 @@ func (r *closedReader) program() Program {
 	}
 	functions := int(r.u16())
 	program.Entry = int(r.u16())
+	if r.profile == governedArtifactProfile && program.Entry == governedToolEntry {
+		program.Entry = -1
+	}
 	program.Functions = make([]Function, r.checkCount(functions, maxClosedFunctions, 8, "function"))
 	var locals, instructions int
 	for i := range program.Functions {
@@ -455,6 +494,9 @@ func (r *closedReader) instruction() Instruction {
 	id := r.u8()
 	if r.err != nil {
 		return Instruction{}
+	}
+	if r.profile == governedArtifactProfile && id == wireHostCall {
+		return Instruction{Op: HostCall, Index: int(r.u16())}
 	}
 	if id == 0 || int(id) >= len(closedInstructions) || closedInstructions[id].op == 0 {
 		r.err = fmt.Errorf("unknown closed bytecode opcode %d", id)
