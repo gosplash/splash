@@ -15,8 +15,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go test ./...
-      - run: python3 -B -m unittest discover -s examples/authority-review -p test_protected_review.py
-      - name: Test the protected native build
+      - name: Test protected review and native integration
         shell: bash
         run: |
           set -euo pipefail
@@ -25,7 +24,7 @@ jobs:
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
             --url "$(jq -er '.goArchiveUrl | strings' "$profile")" --output "$archive"
           SPLASH_TEST_GO_ARCHIVE="$archive" \
-            python3 -B -m unittest discover -s examples/authority-review -p test_protected_build.py -v
+            python3 -B -m unittest discover -s examples/authority-review -p 'test_protected_*.py' -v
 
   build:
     name: Build

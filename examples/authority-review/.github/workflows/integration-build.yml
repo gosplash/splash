@@ -1,0 +1,66 @@
+name: Protected Splash integration build
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Expected full commit SHA at the configured integration branch tip
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  integration-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the protected review revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Review and build the integration revision
+        shell: bash
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          REVIEW_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/$REVIEW_DEFAULT_BRANCH" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          policy="$(git show "$GITHUB_SHA:policy.json")"
+          baseline="$(jq -er '.baselineCommit | strings' <<< "$policy")"
+          repository="$(jq -er '.candidateRepository | strings' <<< "$policy")"
+          verifier_url="$(jq -er '.verifierUrl | strings' <<< "$policy")"
+          go_url="$(git show "$GITHUB_SHA:native-build.json" | jq -er '.goArchiveUrl | strings')"
+          candidate_ref="$(git show "$GITHUB_SHA:integration.json" | jq -er '.candidateRef | strings')"
+          [[ "$baseline" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$repository" =~ ^https://github\.com/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]
+          [[ "$verifier_url" == https://* && "$go_url" == https://* ]]
+          [[ "$candidate_ref" == refs/heads/* ]]
+          git check-ref-format "$candidate_ref"
+          build_dir="$(mktemp -d "$RUNNER_TEMP/splash-integration.XXXXXX")"
+          git init --bare "$build_dir/objects.git"
+          git --git-dir="$build_dir/objects.git" fetch --no-tags --depth=1 \
+            "$repository" "$baseline" "$candidate_ref:refs/splash/integration"
+          [[ "$(git --git-dir="$build_dir/objects.git" rev-parse --verify refs/splash/integration)" == "$CANDIDATE_SHA" ]]
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --url "$verifier_url" --output "$build_dir/verifier"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --url "$go_url" --output "$build_dir/go.tar.gz"
+          python3 -B protected_integration.py \
+            --review-objects "$(git rev-parse --absolute-git-dir)" --review-revision "$GITHUB_SHA" \
+            --review-repository "$GITHUB_REPOSITORY" --objects "$build_dir/objects.git" \
+            --candidate "$CANDIDATE_SHA" --verifier "$build_dir/verifier" --go-archive "$build_dir/go.tar.gz" \
+            --output "$RUNNER_TEMP/splash-integration-build"
+
+      - name: Store the linked integration bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: splash-integration-build
+          path: ${{ runner.temp }}/splash-integration-build/
+          if-no-files-found: error
