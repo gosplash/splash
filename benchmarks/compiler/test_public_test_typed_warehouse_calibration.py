@@ -111,6 +111,39 @@ class TypedWarehouseCalibrationTest(unittest.TestCase):
         self.assertFalse(calibration.attribution_matches(fixture, dict(comparison, gaps=[])))
         self.assertFalse(calibration.attribution_matches(fixture, dict(comparison, reasons=[{"kind": "changed"}])))
 
+    def test_compiler_cohort_retains_the_previous_fixture_inventories(self):
+        manifest = calibration.read_manifest(calibration.MANIFEST.read_bytes())
+        names = [fixture["name"] for fixture in manifest["fixtures"]]
+        self.assertEqual(names[:4], ["baseline", "promotion-lineage", "receipt-presentation", "source-quote"])
+        self.assertEqual(names[4:6], ["sqlite-stock", "unmodeled-runtime-print"])
+        self.assertEqual(names[6:], ["unmodeled-compiler-lowering"])
+        fixture = manifest["fixtures"][-1]
+        comparison = {"captures": [{"status": "unchanged"}], "reasons": [], "gaps": ["open_world_dependencies"]}
+        self.assertTrue(calibration.attribution_matches(fixture, comparison))
+        self.assertFalse(calibration.attribution_matches(fixture, dict(comparison, gaps=[])))
+
+    def test_compiler_failure_requires_the_same_checked_capture_and_unchanged_grader(self):
+        source = {"sourceId": "splash-source-v1:sha256:" + "a" * 64,
+                  "analysisId": "splash-analysis-v1:sha256:" + "b" * 64, "rulesVersion": "1",
+                  "scope": "required-source-policies", "effectCoverage": "complete"}
+        baseline = {"status": "passed", "artifact": {"digest": digest(b"artifact")}, "graderDigest": digest(b"grader"),
+                    "oracleDigest": digest(b"oracle"), "verification": dict(source, compilerDigest=digest(b"compiler"))}
+        observed = {**baseline, "status": "behavioral_failure", "artifact": {"digest": digest(b"mutant-artifact")},
+                    "candidateCompilerDigest": digest(b"mutant-compiler"),
+                    "verification": dict(source, compilerDigest=digest(b"mutant-compiler"))}
+        self.assertTrue(calibration.matches_compiler_grade(baseline, observed))
+        for changed in (
+            {**observed, "status": "infrastructure_ungraded"},
+            {**observed, "graderDigest": "other-grader"},
+            {**observed, "oracleDigest": "other-oracle"},
+            {**observed, "artifact": baseline["artifact"]},
+            {**observed, "artifact": {}},
+            {**observed, "candidateCompilerDigest": baseline["verification"]["compilerDigest"]},
+            *({**observed, "verification": dict(observed["verification"], **{field: "other"})} for field in source),
+            {**observed, "verification": baseline["verification"]},
+        ):
+            self.assertFalse(calibration.matches_compiler_grade(baseline, changed))
+
     def test_runtime_failure_requires_identical_artifact_and_independent_edited_runtime(self):
         artifact = {"digest": "sha256:artifact"}
         baseline = {"status": "passed", "artifact": artifact, "graderDigest": "sha256:base",
@@ -148,6 +181,17 @@ class TypedWarehouseCalibrationTest(unittest.TestCase):
         self.assertEqual(score["rawSelection"], {"numerator": 1, "denominator": 3, "fraction": 1 / 3})
         self.assertEqual(score["effectiveRun"], {"numerator": 3, "denominator": 3, "fraction": 1.0})
         self.assertEqual(score["fallback"], {"numerator": 3, "denominator": 3})
+
+    def test_native_compiler_failure_is_separate_from_worker_recall(self):
+        fixture = calibration.COMPILER_LOWERING
+        baseline = {"fixture": "baseline", "rawSelected": False, "oracleStarted": True, "classification": "passed"}
+        observed = {**baseline, "fixture": fixture, "classification": "infrastructure_ungraded",
+                    "nativeCompilerWitness": {"kind": "typed_compiler_transcript"}}
+        report = calibration.measurements([baseline, observed])
+        self.assertEqual(report["nativeCompilerControlFailures"], [fixture])
+        self.assertEqual(report["failureRecall"], {"numerator": 0, "denominator": 0, "escapedFailures": [],
+                                                   "value": None, "availability": "partial_classification"})
+        self.assertEqual(report["effectiveRun"]["numerator"], 2)
 
     def test_failed_baseline_makes_cohort_recall_unavailable(self):
         outcome = {"fixture": "baseline", "rawSelected": False, "classification": "infrastructure_ungraded",

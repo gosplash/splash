@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from public_shadow_experiment import run_command
-from public_test_attribution import WAREHOUSE_HOST, canonical_identity, digest, manifest_identity
+from public_test_attribution import WAREHOUSE_HOST, canonical_identity, digest, manifest_identity, sha_id
 from public_typed_warehouse_shadow import ENTRY, REPLAY_ENV, SELECTOR
 
 
@@ -38,9 +38,13 @@ def native_grade_status(step, stdout, stderr, transcript):
     return "unclassified_oracle_failure"
 
 
+def promotion_setup_failed(step, stdout, diagnostics):
+    return (step["phase"] == "oracle" and step["fault"] is None and step["exitCode"] == 1
+            and not stdout and PROMOTION_ERROR.search(diagnostics) is not None)
+
+
 def transcript_failure_witness(step, stdout, diagnostics, grade_status, *, kind="typed_quote_transcript"):
-    if (grade_status == "behavioral_failure" and step["phase"] == "oracle" and step["fault"] is None
-            and step["exitCode"] == 1 and not stdout and PROMOTION_ERROR.search(diagnostics)):
+    if grade_status == "behavioral_failure" and promotion_setup_failed(step, stdout, diagnostics):
         return {"kind": kind, "expected": "matches_literal_oracle",
                 "observed": "first_order_output_mismatch"}
     return None
@@ -125,10 +129,14 @@ def grade_capture(compiler, compiler_digest, grader, grader_digest, transcript, 
     if len(captures) != 1:
         return {**result, "reason": "checked_capture_unavailable"}
     selector = ":".join(TOOL[key] for key in ("path", "module", "name"))
+    if digest(compiler.read_bytes()) != compiler_digest:
+        raise ValueError("native emission compiler changed before replay")
     emission, diagnostics = run_command(
         [compiler, "emit-governed-vm", ENTRY, "--batch-tool", selector], candidate / WAREHOUSE_HOST,
         {**os.environ, **REPLAY_ENV}, output, f"{name}.native-emit", phase="native_emission",
     )
+    if digest(compiler.read_bytes()) != compiler_digest:
+        raise ValueError("native emission compiler changed during replay")
     result["emissionStep"] = emission
     if emission["fault"] is not None or emission["exitCode"] != 0 or diagnostics:
         return {**result, "reason": "verified_emission_unavailable"}
@@ -166,3 +174,57 @@ def matches_runtime_grade(baseline, observed):
             and baseline["oracleDigest"] == observed.get("oracleDigest")
             and observed.get("graderDigest") is not None
             and baseline["graderDigest"] != observed["graderDigest"])
+
+
+def build_compiler(snapshot, compiler, output):
+    step, _ = run_command(
+        ["go", "build", "-trimpath", "-buildvcs=false", "-o", str(compiler), "./cmd/splash"],
+        snapshot, {**os.environ, **REPLAY_ENV, "CGO_ENABLED": "0"}, output, f"{snapshot.name}.compiler-build",
+        phase="native_compiler_build",
+    )
+    return step
+
+
+def grade_compiler_control(compiler, compiler_digest, grader, grader_digest, transcript, candidate, captures, output, work):
+    """Build and replay the edited compiler with the unchanged native grader."""
+    build_dir = work / f"{candidate.name}-compiler"
+    build_dir.mkdir()
+    candidate_compiler = build_dir / ("splash" + compiler.suffix)
+    build = build_compiler(candidate, candidate_compiler, output)
+    evidence = {"buildStep": build}
+    if build["fault"] is not None or build["exitCode"] != 0 or not candidate_compiler.is_file():
+        return {**evidence, "status": "infrastructure_ungraded", "reason": "candidate_compiler_build_failed"}
+    candidate_digest = digest(candidate_compiler.read_bytes())
+    evidence["candidateCompilerDigest"] = candidate_digest
+    if candidate_digest == compiler_digest:
+        return {**evidence, "status": "infrastructure_ungraded", "reason": "candidate_compiler_unchanged"}
+    grade = grade_capture(candidate_compiler, candidate_digest, grader, grader_digest, transcript,
+                          candidate, captures, output, work)
+    if digest(compiler.read_bytes()) != compiler_digest:
+        raise ValueError("baseline compiler changed during native replay")
+    return {**grade, **evidence}
+
+
+def matches_compiler_grade(baseline, observed):
+    """Require fresh bytecode from a distinct compiler for the same checked capture."""
+    try:
+        if baseline["status"] != "passed" or observed["status"] != "behavioral_failure":
+            return False
+        if any(not sha_id(baseline[key], "sha256:") or baseline[key] != observed[key]
+               for key in ("graderDigest", "oracleDigest")):
+            return False
+        before, after = baseline["verification"], observed["verification"]
+        identity = canonical_identity({"identity": before})
+        if identity is None or identity != canonical_identity({"identity": after}):
+            return False
+        if any(not isinstance(before[key], str) or not before[key] or before[key] != after[key]
+               for key in ("rulesVersion", "scope", "effectCoverage")):
+            return False
+        baseline_compiler, candidate_compiler = before["compilerDigest"], after["compilerDigest"]
+        baseline_artifact, candidate_artifact = baseline["artifact"]["digest"], observed["artifact"]["digest"]
+        return (all(sha_id(value, "sha256:") for value in
+                    (baseline_compiler, candidate_compiler, baseline_artifact, candidate_artifact))
+                and candidate_compiler == observed["candidateCompilerDigest"]
+                and baseline_compiler != candidate_compiler and baseline_artifact != candidate_artifact)
+    except (KeyError, TypeError):
+        return False

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "baselineCommit": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
   "fixtures": [
     {
@@ -72,6 +72,21 @@
       },
       "expectedWitness": {
         "kind": "typed_runtime_transcript",
+        "expected": "matches_literal_oracle",
+        "observed": "first_order_output_mismatch"
+      }
+    },
+    {
+      "name": "unmodeled-compiler-lowering",
+      "edit": {
+        "path": "internal/compiler/internal/lowering/vm.go",
+        "beforeDigest": "sha256:434d1dd7522e5460a1db7091a6675fa27c777e66cdf0666fbdf8fa7fab0b37cf",
+        "afterDigest": "sha256:bf8149cc089f32dfe0673112e95b4c02ef0f81a72608a9098bc011e70c0b7fe7",
+        "find": "op.Op, op.Text = ir.Const, e.Value\n",
+        "replace": "op.Op, op.Text = ir.Const, e.Value + \"!\"\n"
+      },
+      "expectedWitness": {
+        "kind": "typed_compiler_transcript",
         "expected": "matches_literal_oracle",
         "observed": "first_order_output_mismatch"
       }

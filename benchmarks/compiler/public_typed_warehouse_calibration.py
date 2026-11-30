@@ -15,8 +15,8 @@ from public_shadow_experiment import HARNESS_FILES, save_json, snapshot_digest, 
 from public_test_attribution import ROOT, WAREHOUSE_HOST, digest
 from public_test_shadow import proposal_for_lane, require_exact_root_capability
 from public_typed_warehouse_grading import (
-    ORACLE, SOURCE_QUOTE, TOOL, build_grader, grade_capture, grade_runtime_control, matches_runtime_grade,
-    read_log, transcript_failure_witness,
+    ORACLE, SOURCE_QUOTE, TOOL, build_compiler, build_grader, grade_capture, grade_compiler_control, grade_runtime_control,
+    matches_compiler_grade, matches_runtime_grade, promotion_setup_failed, read_log, transcript_failure_witness,
 )
 from public_typed_warehouse_shadow import ADAPTER, ARCHIVE_PATHS, TEST_ID, WORKER, run_typed_command, typed_lane
 
@@ -29,7 +29,10 @@ REFERENCE_PATHS = {
     SOURCE_QUOTE: f"{WAREHOUSE_HOST}/fulfillment.splash",
 }
 RUNTIME_PRINT = "unmodeled-runtime-print"
-FIXTURE_PATHS = {**REFERENCE_PATHS, "sqlite-stock": ADAPTER, RUNTIME_PRINT: "internal/vm/vm.go"}
+COMPILER_LOWERING = "unmodeled-compiler-lowering"
+EXPANDED_PATHS = {**REFERENCE_PATHS, "sqlite-stock": ADAPTER, RUNTIME_PRINT: "internal/vm/vm.go"}
+COMPILER_PATHS = {**EXPANDED_PATHS, COMPILER_LOWERING: "internal/compiler/internal/lowering/vm.go"}
+COHORT_PATHS = {"reference": REFERENCE_PATHS, "expanded": EXPANDED_PATHS, "compiler": COMPILER_PATHS}
 HARNESS = (*HARNESS_FILES, "public_typed_warehouse_shadow.py", "public_typed_warehouse_grading.py", Path(__file__).name)
 
 TEST_METHODS = {
@@ -112,7 +115,7 @@ def measurements(outcomes):
     raw = sum(row["rawSelected"] for row in outcomes)
     ran = sum(row["oracleStarted"] for row in outcomes)
     eligible = len(outcomes)
-    return {
+    report = {
         "failureRecall": {
             "numerator": selected, "denominator": len(failures), "escapedFailures": escaped,
             "value": selected / len(failures) if availability == "available" else None,
@@ -127,12 +130,16 @@ def measurements(outcomes):
             for row in outcomes
         ),
     }
+    compiler_controls = [row["fixture"] for row in outcomes if "nativeCompilerWitness" in row]
+    if any(row["fixture"] == COMPILER_LOWERING for row in outcomes):
+        report["nativeCompilerControlFailures"] = compiler_controls
+    return report
 
 
 def read_manifest(data):
     manifest = json.loads(data)
     fixtures = manifest["fixtures"]
-    paths = {1: REFERENCE_PATHS, 2: FIXTURE_PATHS}.get(manifest["schemaVersion"])
+    paths = {1: REFERENCE_PATHS, 2: EXPANDED_PATHS, 3: COMPILER_PATHS}.get(manifest["schemaVersion"])
     if paths is None or [fixture["name"] for fixture in fixtures] != list(paths):
         raise ValueError("invalid typed calibration fixture manifest")
     for fixture in fixtures:
@@ -174,7 +181,7 @@ def attribution_matches(fixture, comparison):
                 }])
     if [capture["status"] for capture in comparison["captures"]] != ["unchanged"]:
         return False
-    if fixture.get("name") == RUNTIME_PRINT:
+    if fixture.get("name") in (RUNTIME_PRINT, COMPILER_LOWERING):
         return not comparison["reasons"] and comparison["gaps"] == ["open_world_dependencies"]
     edit = fixture["edit"]
     if edit is None:
@@ -187,6 +194,8 @@ def attribution_matches(fixture, comparison):
 
 def expectation_matches(fixture, outcome):
     expected = fixture["expectedWitness"]
+    if fixture["name"] == COMPILER_LOWERING:
+        return outcome.get("nativeCompilerWitness") == expected and outcome["promotionSetupFailed"]
     if expected is None:
         return outcome["classification"] == "passed"
     return outcome["classification"] == "behavioral_failure" and bool(outcome["witnesses"]) and all(
@@ -203,9 +212,11 @@ def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST, cohort="e
     manifest = read_manifest(data)
     identity = harness_identity(data)
     fixtures = manifest["fixtures"]
-    if cohort == "reference":
-        fixtures = fixtures[:len(REFERENCE_PATHS)]
-    expanded = len(fixtures) > len(REFERENCE_PATHS)
+    if cohort == "compiler" and len(fixtures) != len(COMPILER_PATHS):
+        raise ValueError("the compiler cohort requires a compiler-control manifest")
+    fixtures = fixtures[:len(COHORT_PATHS[cohort])]
+    names = {fixture["name"] for fixture in fixtures}
+    cohort_name = "compiler" if COMPILER_LOWERING in names else "expanded" if RUNTIME_PRINT in names else "reference"
     revision = manifest["baselineCommit"]
     with tempfile.TemporaryDirectory(prefix="splash-typed-calibration-") as temp:
         work = Path(temp).resolve()
@@ -244,23 +255,26 @@ def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST, cohort="e
         output.mkdir(parents=True)
         proposal_file = output / "proposals.json"
         protocol = {
-            "testId": TEST_ID, "cohort": "expanded" if expanded else "reference",
+            "testId": TEST_ID, "cohort": cohort_name,
             "baselineCommit": revision, "publicArchivePaths": list(ARCHIVE_PATHS),
             "inspectionCompilerDigest": compiler_digest, "rootEvidence": "exact", "impactLimit": 100,
             "requiresFullSuite": True, "requiresReplay": True, "evidenceReuse": "unsupported",
             "nativeGrade": {
-                "fixtures": ["baseline", SOURCE_QUOTE, RUNTIME_PRINT] if expanded else ["baseline", SOURCE_QUOTE],
-                "graderFromFixture": [RUNTIME_PRINT] if expanded else [],
+                "fixtures": [name for name in ("baseline", SOURCE_QUOTE, RUNTIME_PRINT, COMPILER_LOWERING) if name in names],
+                "graderFromFixture": [RUNTIME_PRINT] if RUNTIME_PRINT in names else [],
                 "oracle": ORACLE, "tool": TOOL, "profile": 3,
             },
             **identity,
         }
+        if COMPILER_LOWERING in names:
+            protocol["nativeGrade"]["compilerFromFixture"] = ["baseline", COMPILER_LOWERING]
         save_json(proposal_file, {"schemaVersion": 1, "mode": "typed_warehouse_calibration", "protocol": protocol,
                                   "recipe": recipe, "fixtures": proposals})
         proposal_digest = digest(proposal_file.read_bytes())
         outcomes = []
         grader = work / ("native-grader" + compiler.suffix)
         grader_digest = None
+        replay_compiler, replay_digest = trusted_compiler, compiler_digest
         transcript = b""
         for fixture in fixtures:
             name = fixture["name"]
@@ -288,22 +302,47 @@ def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST, cohort="e
                     if build["fault"] is None and build["exitCode"] == 0 and grader.is_file():
                         grader_digest = digest(grader.read_bytes())
                         transcript = (base / ORACLE).read_bytes()
-                        outcome["nativeGrading"] = grade_capture(
-                            trusted_compiler, compiler_digest, grader, grader_digest, transcript,
-                            candidate, captures, output, work,
+                        if COMPILER_LOWERING in names:
+                            replay_compiler = work / ("baseline-compiler" + compiler.suffix)
+                            compiler_build = build_compiler(base, replay_compiler, output)
+                            outcome["nativeCompilerBuild"] = compiler_build
+                            if (compiler_build["fault"] is None and compiler_build["exitCode"] == 0
+                                    and replay_compiler.is_file()):
+                                replay_digest = digest(replay_compiler.read_bytes())
+                            else:
+                                replay_digest = None
+                        outcome["nativeGrading"] = (
+                            grade_capture(replay_compiler, replay_digest, grader, grader_digest, transcript,
+                                          candidate, captures, output, work)
+                            if replay_digest is not None else
+                            {"status": "infrastructure_ungraded", "reason": "baseline_compiler_build_failed"}
                         )
                     else:
                         outcome["nativeGrading"] = {"status": "infrastructure_ungraded", "reason": "native_grader_build_failed"}
                     if outcome["nativeGrading"]["status"] != "passed":
                         outcome["classification"] = "infrastructure_ungraded"
+                elif name == COMPILER_LOWERING:
+                    grade = grade_compiler_control(replay_compiler, replay_digest, grader, grader_digest, transcript,
+                                                   candidate, captures, output, work)
+                    outcome["nativeGrading"] = grade
+                    outcome["promotionSetupFailed"] = promotion_setup_failed(
+                        step, read_log(step, output, "stdout"), diagnostics,
+                    )
+                    # The worker records only a generic setup error. The matched
+                    # native replay has its own independently observed failure.
+                    if matches_compiler_grade(outcomes[0]["nativeGrading"], grade):
+                        outcome["nativeCompilerWitness"] = {
+                            "kind": "typed_compiler_transcript", "expected": "matches_literal_oracle",
+                            "observed": "first_order_output_mismatch",
+                        }
                 elif name in (SOURCE_QUOTE, RUNTIME_PRINT):
                     if name == RUNTIME_PRINT:
-                        grade = grade_runtime_control(trusted_compiler, compiler_digest, compiler.suffix, transcript,
+                        grade = grade_runtime_control(replay_compiler, replay_digest, compiler.suffix, transcript,
                                                       candidate, captures, output, work)
                         grade_status = grade["status"] if matches_runtime_grade(outcomes[0]["nativeGrading"], grade) else None
                         kind = "typed_runtime_transcript"
                     else:
-                        grade = grade_capture(trusted_compiler, compiler_digest, grader, grader_digest, transcript,
+                        grade = grade_capture(replay_compiler, replay_digest, grader, grader_digest, transcript,
                                               candidate, captures, output, work)
                         grade_status, kind = grade["status"], "typed_quote_transcript"
                     outcome["nativeGrading"] = grade
@@ -334,8 +373,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--splash", type=Path, required=True, help="trusted built compiler with exact impact root support")
     parser.add_argument("--output", type=Path, required=True, help="new evidence directory outside the checkout")
-    parser.add_argument("--cohort", choices=("reference", "expanded"), default="expanded",
-                        help="replay the original four fixtures or the expanded six")
+    parser.add_argument("--cohort", choices=tuple(COHORT_PATHS), default="expanded",
+                        help="replay the original four, expanded six or compiler seven fixtures")
     args = parser.parse_args(argv)
     try:
         report = run_calibration(ROOT, args.splash, args.output, cohort=args.cohort)
