@@ -22,7 +22,10 @@ sys.path.insert(0, str(REPO / "examples/warehouse-vm2"))
 
 import embedding_oracle as oracle
 
-TARGET = "arm64-apple-ios15.0-simulator"
+PROBE_TARGETS = {
+    "iphonesimulator": ("arm64-apple-ios15.0-simulator", "iPhoneSimulator", "iOS simulator"),
+    "iphoneos": ("arm64-apple-ios15.0", "iPhoneOS", "iPhoneOS probe"),
+}
 RESULT_LIMIT = 1024 * 1024
 BUNDLE_PREFIX = "dev.gosplash.local.simconformance."
 
@@ -42,13 +45,14 @@ def booted_ios(device):
     raise ValueError("requested device must be an available, already booted iOS simulator")
 
 
-def build_app(stage, app, bundle):
-    sdk = host_command(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], stage).decode().strip()
-    cc = stage / "clang-simulator"
+def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
+    target, platform_name, _ = PROBE_TARGETS[sdk_name]
+    sdk = host_command(["xcrun", "--sdk", sdk_name, "--show-sdk-path"], stage).decode().strip()
+    cc = stage / "clang-ios"
     cc.write_text(
         '#!/bin/sh\n'
-        f'exec /usr/bin/xcrun --sdk iphonesimulator clang -target {TARGET} '
-        '-isysroot "$SPLASH_SIMULATOR_SDK" "$@"\n',
+        f'exec /usr/bin/xcrun --sdk {sdk_name} clang -target {target} '
+        '-isysroot "$SPLASH_IOS_SDK" "$@"\n',
         encoding="utf-8",
     )
     cc.chmod(0o700)
@@ -62,7 +66,7 @@ def build_app(stage, app, bundle):
     library = stage / "libsplash_vm.a"
     env = {
         **os.environ, "CGO_ENABLED": "1", "GOOS": "ios", "GOARCH": "arm64", "CC": str(cc),
-        "SPLASH_SIMULATOR_SDK": sdk, "GOTOOLCHAIN": "local", "GOENV": "off", "GOFLAGS": "",
+        "SPLASH_IOS_SDK": sdk, "GOTOOLCHAIN": "local", "GOENV": "off", "GOFLAGS": "",
         "GOWORK": "off", "GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off",
     }
     host_command(
@@ -70,7 +74,7 @@ def build_app(stage, app, bundle):
         REPO, env=env, timeout=120,
     )
     swift = [
-        "xcrun", "--sdk", "iphonesimulator", "swiftc", "-sdk", sdk, "-target", TARGET,
+        "xcrun", "--sdk", sdk_name, "swiftc", "-sdk", sdk, "-target", target,
         "-swift-version", "6", "-warnings-as-errors", "-parse-as-library", "-I", module,
     ]
     binding = stage / "SplashVM.o"
@@ -86,8 +90,8 @@ def build_app(stage, app, bundle):
     info = {
         "CFBundleIdentifier": bundle, "CFBundleExecutable": "VMProbe", "CFBundleName": "Splash VM Probe",
         "CFBundleDisplayName": "Splash VM Probe", "CFBundlePackageType": "APPL", "CFBundleVersion": "1",
-        "CFBundleShortVersionString": "1.0", "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
-        "DTPlatformName": "iphonesimulator", "MinimumOSVersion": "15.0", "UIDeviceFamily": [1, 2],
+        "CFBundleShortVersionString": "1.0", "CFBundleSupportedPlatforms": [platform_name],
+        "DTPlatformName": sdk_name, "MinimumOSVersion": "15.0", "UIDeviceFamily": [1, 2],
         "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False}, "UILaunchScreen": {},
     }
     (app / "Info.plist").write_bytes(plistlib.dumps(info))
@@ -157,7 +161,7 @@ def read_bounded(path, limit):
     with path.open("rb") as stream:
         data = stream.read(limit + 1)
     if len(data) > limit:
-        raise ValueError(f"simulator {path.name} exceeds the evidence size limit")
+        raise ValueError(f"{path.name} exceeds the evidence size limit")
     return data
 
 
@@ -191,21 +195,26 @@ def simulator_probe(device, app, bundle, stage):
         print(f"Removed temporary simulator app {bundle}")
 
 
-def verify_result(raw, expected, grader, invoice_cases):
+def verify_result(raw, expected, grader, invoice_cases, *, sdk_name="iphonesimulator", run_id=None):
+    _, _, label = PROBE_TARGETS[sdk_name]
     rows = json.loads(raw)
     if not isinstance(rows, list) or len(rows) != len(expected):
-        raise ValueError("incorrect simulator evidence count")
+        raise ValueError(f"incorrect {label} evidence count")
     outputs = {}
     for row in rows:
+        if not isinstance(row, dict) or row.get("target") != sdk_name:
+            raise ValueError(f"evidence target does not match {label}")
+        if run_id is not None and row.get("runID") != run_id:
+            raise ValueError(f"evidence run ID does not match the current {label} launch")
         name = row["name"]
         if name not in expected or name in outputs:
-            raise ValueError("unexpected or repeated simulator evidence name")
+            raise ValueError(f"unexpected or repeated {label} evidence name")
         reference, status, code, detail = expected[name]
         output = base64.b64decode(row["output"], validate=True)
         if type(row["status"]) is not int or (row["status"], row.get("code"), output) != (status, code, reference):
-            raise ValueError(f"simulator {name} returned incorrect output or typed status")
+            raise ValueError(f"{label} {name} returned incorrect output or typed status")
         if detail and detail not in row.get("detail", ""):
-            raise ValueError(f"simulator {name} returned the wrong diagnostic")
+            raise ValueError(f"{label} {name} returned the wrong diagnostic")
         outputs[name] = output
 
     warehouse = outputs["warehouse"]
@@ -215,8 +224,8 @@ def verify_result(raw, expected, grader, invoice_cases):
     report = oracle.warehouse.decode_report(warehouse)
     oracle.warehouse.check_conservation(fixture, report)
     if report != want:
-        raise ValueError("simulator Warehouse differs from the literal order expectations")
-    print(f"iOS simulator passed all {len(report['orders'])} Warehouse orders, exact limits, cancellation, and profile refusal")
+        raise ValueError(f"{label} Warehouse differs from the literal order expectations")
+    print(f"{label} passed all {len(report['orders'])} Warehouse orders, exact limits, cancellation, and profile refusal")
     print(f"Warehouse SHA-256 {hashlib.sha256(warehouse).hexdigest()} ({len(warehouse)} bytes)")
     for name in ("reference", "edited", "rounding"):
         mismatch = grader.output_mismatch(outputs[f"invoice-{name}"].decode("ascii").splitlines(), invoice_cases)
@@ -224,9 +233,9 @@ def verify_result(raw, expected, grader, invoice_cases):
             if not mismatch or not mismatch.startswith("half-cent rounds up:"):
                 raise ValueError("invoice rounding control did not fail independent grading")
         elif mismatch is not None:
-            raise ValueError(f"simulator invoice {name} differs from the independent oracle ({mismatch})")
+            raise ValueError(f"{label} invoice {name} differs from the independent oracle ({mismatch})")
         status = "rejected as expected" if name == "rounding" else "passed"
-        print(f"iOS simulator invoice {name} {status} ({len(invoice_cases)} public cases)")
+        print(f"{label} invoice {name} {status} ({len(invoice_cases)} public cases)")
 
 
 def interrupt(*_):

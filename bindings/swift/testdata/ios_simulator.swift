@@ -12,6 +12,12 @@ struct ProbeCase: Decodable {
 }
 
 struct ProbeResult: Encodable {
+    #if targetEnvironment(simulator)
+    let target = "iphonesimulator"
+    #else
+    let target = "iphoneos"
+    #endif
+    let runID = ProcessInfo.processInfo.environment["SPLASH_PROBE_RUN_ID"]
     let name: String
     let status: UInt32
     let code: String?
