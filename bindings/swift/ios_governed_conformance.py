@@ -16,7 +16,7 @@ import time
 import uuid
 
 from ios_simulator_conformance import (
-    PACKAGE, REPO, booted_ios, build_runtime_archive, host_command, interrupt, read_bounded, write_probe_info,
+    PACKAGE, PROBE_TARGETS, REPO, booted_ios, build_runtime_archive, host_command, interrupt, read_bounded, write_probe_info,
 )
 
 sys.path.insert(0, str(REPO / "cmd/splash-cabi"))
@@ -24,21 +24,45 @@ from warehouse_conformance import mobile_cases, stage_mobile_fixtures as stage_f
 
 BUNDLE_PREFIX = "dev.gosplash.local.warehouseconformance."
 REPORT_LIMIT = 8192
+XCFRAMEWORK_SLICES = {"iphoneos": "ios-arm64", "iphonesimulator": "ios-arm64-simulator"}
 
 
-def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
-    module = stage / "warehouse-module"
-    module.mkdir()
-    header = REPO / "cmd/splash-cabi/splash_warehouse.h"
-    (module / "module.modulemap").write_text(
-        f"module SplashWarehouseABI {{ header {json.dumps(str(header), ensure_ascii=False)} export * }}\n",
-        encoding="utf-8",
-    )
-    library = stage / "libsplash_warehouse.a"
-    # Go's cgo cache must distinguish the simulator and device variants of GOOS=ios.
-    swift = build_runtime_archive(
-        stage, library, sdk_name, "splash_c_abi,splash_warehouse_c_abi", build_cache=stage / f"go-cache-{sdk_name}",
-    )
+def packaged_slice(xcframework, sdk_name):
+    root = xcframework.absolute()
+    slice_dir = root / XCFRAMEWORK_SLICES[sdk_name]
+    headers = slice_dir / "Headers"
+    library = slice_dir / "libsplash_warehouse.a"
+    directories = (root, slice_dir, headers)
+    files = (root / "Info.plist", library, headers / "splash_warehouse.h", headers / "module.modulemap")
+    for directory in directories:
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError(f"expected an XCFramework directory at {directory}")
+    for member in files:
+        if member.is_symlink() or not member.is_file():
+            raise ValueError(f"expected a regular XCFramework file at {member}")
+    return headers, library
+
+
+def build_app(stage, app, bundle, *, sdk_name="iphonesimulator", xcframework=None):
+    if xcframework is None:
+        module = stage / "warehouse-module"
+        module.mkdir()
+        header = REPO / "cmd/splash-cabi/splash_warehouse.h"
+        (module / "module.modulemap").write_text(
+            f"module SplashWarehouseABI {{ header {json.dumps(str(header), ensure_ascii=False)} export * }}\n",
+            encoding="utf-8",
+        )
+        library = stage / "libsplash_warehouse.a"
+        # Go's cgo cache must distinguish the simulator and device variants of GOOS=ios.
+        swift = build_runtime_archive(
+            stage, library, sdk_name, "splash_c_abi,splash_warehouse_c_abi", build_cache=stage / f"go-cache-{sdk_name}",
+        )
+    else:
+        module, library = packaged_slice(xcframework, sdk_name)
+        target, _, _ = PROBE_TARGETS[sdk_name]
+        sdk = host_command(["xcrun", "--sdk", sdk_name, "--show-sdk-path"], stage).decode().strip()
+        swift = ["xcrun", "--sdk", sdk_name, "swiftc", "-sdk", sdk, "-target", target,
+                 "-swift-version", "6", "-warnings-as-errors", "-parse-as-library"]
     executable = app / "WarehouseProbe"
     host_command(
         [*swift, "-I", module, PACKAGE / "testdata/WarehouseIOS.swift", PACKAGE / "testdata/WarehouseSQLite.swift",
@@ -46,7 +70,9 @@ def build_app(stage, app, bundle, *, sdk_name="iphonesimulator"):
     )
     expected = {"iphonesimulator": "IOSSIMULATOR", "iphoneos": "IOS"}[sdk_name]
     commands = host_command(["xcrun", "vtool", "-show-build", executable], stage).decode()
-    if re.search(rf"(?m)^\s+platform {expected}\s*$", commands) is None:
+    loads = re.findall(r"(?m)^[ \t]+cmd[ \t]+(LC_\w+)[ \t]*$", commands)
+    platforms = re.findall(r"(?m)^[ \t]+platform[ \t]+([A-Z]+)[ \t]*$", commands)
+    if loads != ["LC_BUILD_VERSION"] or platforms != [expected]:
         raise ValueError(f"linked governed probe does not target {sdk_name}")
     write_probe_info(app, bundle, sdk_name, executable.name, "Splash Warehouse Probe")
 
@@ -104,6 +130,7 @@ def simulator_probe(device, stage, app, bundle, fixtures, issued):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", type=uuid.UUID, required=True, help="UUID of an already booted iOS simulator")
+    parser.add_argument("--xcframework", type=Path, help="verified and extracted Warehouse XCFramework")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     try:
@@ -116,7 +143,12 @@ def main():
             bundle = BUNDLE_PREFIX + uuid.uuid4().hex
             app = stage / "WarehouseProbe.app"
             app.mkdir()
-            build_app(stage, app, bundle)
+            if args.xcframework is not None:
+                device_app = stage / "DeviceWarehouseProbe.app"
+                device_app.mkdir()
+                build_app(stage, device_app, bundle, sdk_name="iphoneos", xcframework=args.xcframework)
+                print("Linked iPhoneOS receiver from the packaged ios-arm64 slice", flush=True)
+            build_app(stage, app, bundle, xcframework=args.xcframework)
             fixtures = stage / "fixtures"
             issued = stage_fixtures(stage, fixtures)
             host_command(["/usr/bin/codesign", "--sign", "-", app], stage)
