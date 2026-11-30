@@ -36,9 +36,9 @@ The runtime roadmap is organized around complete, independently graded applicati
 
 ### 1. Warehouse VM 2.0 — independent application execution
 
-**Status:** In progress. Aggregate composition and allocation accounting have landed; typed variants, failures and the complete application remain.
+**Status** In progress. The VM supports aggregate composition and allocation accounting, unit and one-payload enums, exhaustive matching, and checked Result construction and propagation. The complete application is the next acceptance milestone.
 
-- Finish VM enums, exhaustive matching and typed result values and propagation in bounded slices. Define recoverable failures separately from arithmetic faults, authorization failures and exhausted budgets.
+- Keep recoverable Result propagation, arithmetic faults, authorization failures and exhausted budgets independently tested.
 - Complete the multi-line, multi-SKU, multi-warehouse application using the existing shared pricing and allocation rules, typed lookup failures, explicit fulfillment states and deterministic structured output.
 - Specify supported aggregate shapes precisely. Lists of optionals, nested optional wrappers, optional member access and maps should be introduced only where needed and with independent conformance. Define map key equality and iteration order before adding maps.
 - Bound aggregate traversal, serialization and input decoding separately from allocation accounting. Preserve nominal identity, immutable ownership and structural sharing; avoid recursively copying shared values.
