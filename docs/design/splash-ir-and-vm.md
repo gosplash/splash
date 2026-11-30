@@ -124,6 +124,31 @@ Use the `splash_vm_v1_` symbols. The application owns its decoded snapshot, and 
 
 The caller provides valid, live C memory for the borrowed artifact span and each output pointer. The header specifies alignment, disjoint storage, synchronization, and result ownership. Each result holds allocator-owned output and diagnostics until `splash_vm_v1_result_dispose`, even after all handles have been released. Stable status codes distinguish cancellation and VM faults. Fault results include the Go VM code text and execution counters. Run the conformance command to check lifecycle and failure controls and to grade the native C consumer against the existing Warehouse and public invoice oracles.
 
+### Closed Swift embedding
+
+On macOS arm64, compile the `SplashVM` Swift module against the v1 C header and link the same C archive into the client. With Swift 6 and the `build_dir` from the C example, stage a Clang module map and build the reference consumer.
+
+```sh
+mkdir "$build_dir/swift"
+cp cmd/splash-cabi/splash_vm.h "$build_dir/swift/splash_vm.h"
+cat > "$build_dir/swift/module.modulemap" <<'EOF'
+module CSplashVM [system] { header "splash_vm.h" export * }
+EOF
+xcrun swiftc -swift-version 6 -parse-as-library -I "$build_dir/swift" \
+  -emit-module -emit-module-path "$build_dir/swift/SplashVM.swiftmodule" \
+  -emit-object -module-name SplashVM bindings/swift/SplashVM.swift \
+  -o "$build_dir/swift/SplashVM.o"
+xcrun swiftc -swift-version 6 -parse-as-library -I "$build_dir/swift" \
+  bindings/swift/testdata/consumer.swift "$build_dir/swift/SplashVM.o" \
+  "$build_dir/libsplash_vm.a" -o "$build_dir/swift/consumer"
+(cd "$build_dir/runtime" && env PATH= "$build_dir/swift/consumer" "$build_dir/warehouse.spb")
+python3 -B bindings/swift/conformance.py "$build_dir/splash"
+```
+
+Import `SplashVM` in the client. Create a `ClosedApplication` from artifact `Data`, instantiate with `Limits.defaults` or explicit limits, and pass a fresh `Invocation` to each synchronous `Instance.run`. Class references own the native handles. The application can be released after instantiation. An invocation can signal cancellation from another thread. An overlapping run returns `.busy` and leaves its fresh token available.
+
+`RunResult` returns Swift-owned `Data` and an optional `Failure`. Inspect the output even if the run fails or is canceled. The failure carries a stable `Status` and the VM code and counters when available. The conformance command checks native lifetime and error behavior and reuses the Warehouse and invoice oracles in an empty directory with an empty `PATH`. iOS device and simulator execution and Kotlin/JVM each require separate runtime validation.
+
 ## Admission, authority and runtime evidence
 
 VM-001 admitted one parameterless `main` and resolved builtin `println` calls on string literals. VM-002 extends admission to top-level named functions in one unannotated, import-free module, with `Int`, `Bool`, and `String` values and `Void` results. The supported forms are literals, local bindings, `if` and `else`, returns, resolved named calls, builtin `println`, integer arithmetic and ordering, integer and boolean equality, and boolean negation. A statement following a termination in the same block is outside this subset. The application entry has no parameters and can omit its result annotation or spell it `Void`. Use the implicit result spelling `fn main()` for Go differential tests because the Go backend fails to generate the required return when `main` has an explicit `Void` result. Loops, records, and module imports remain outside the subset. The internal entry point runs the existing source checks and validates admitted source forms explicitly before lowering. Reject unknown semantic facts, unresolved calls, unsupported syntax, and policy-bearing annotations or operations. A rejected VM input yields a diagnostic without silently changing targets.
