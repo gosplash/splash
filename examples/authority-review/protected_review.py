@@ -142,8 +142,10 @@ def write_snapshot(objects, tree, destination, source_root):
             output.write(git(objects, "cat-file", "blob", object_id))
 
 
-def invoke(verifier, *args):
+def invoke(verifier, *args, failure_reason=None):
     complete = subprocess.run([verifier, *args], stdin=subprocess.DEVNULL, capture_output=True)
+    if complete.returncode and failure_reason is not None:
+        raise ReviewFailure(failure_reason)
     try:
         result = json.loads(complete.stdout, object_pairs_hook=unique_object)
     except ValueError as err:
@@ -153,14 +155,18 @@ def invoke(verifier, *args):
     return complete.returncode, result
 
 
-def check(verifier, entry, side):
+def check_capture(verifier, entry, side):
     status, result = invoke(verifier, "check", entry, "--json")
     if status or result.get("schemaVersion") != 1 or result.get("verdict") != "verified":
         raise ReviewFailure("unverified_capture", side=side, check=result)
     identity = result.get("identity")
     if not isinstance(identity, dict) or not matches(ANALYSIS_ID, identity.get("analysisId")):
         raise ReviewFailure("invalid_verifier_result")
-    return identity["analysisId"]
+    return result
+
+
+def check(verifier, entry, side):
+    return check_capture(verifier, entry, side)["identity"]["analysisId"]
 
 
 def check_complete_result(result, contract, contract_bytes):
@@ -249,6 +255,19 @@ def verify_review_signature(request, signature, signers):
     }
 
 
+def review_source_trees(objects, policy, candidate):
+    baseline_tree = commit_tree(objects, policy["baselineCommit"])
+    candidate_tree = commit_tree(objects, candidate)
+    source_root, entry = policy["sourceRoot"], policy["entry"]
+    outside = sorted(name for name in baseline_tree.keys() | candidate_tree.keys()
+                     if baseline_tree.get(name) != candidate_tree.get(name) and not is_source(source_root, name))
+    if outside:
+        raise ReviewFailure("out_of_scope_change", paths=outside)
+    if entry not in baseline_tree or entry not in candidate_tree:
+        raise ReviewFailure("missing_entry")
+    return baseline_tree, candidate_tree
+
+
 def evaluate(policy_path, objects, candidate, binary, *, request_path=None, signature=None, signers=None):
     report = {"schemaVersion": 1, "verdict": "indeterminate"}
     try:
@@ -264,15 +283,8 @@ def evaluate(policy_path, objects, candidate, binary, *, request_path=None, sign
         if digest != policy["verifierSha256"]:
             raise ReviewFailure("verifier_digest_mismatch")
         report["verifierSha256"] = digest
-        baseline_tree = commit_tree(objects, policy["baselineCommit"])
-        candidate_tree = commit_tree(objects, candidate)
+        baseline_tree, candidate_tree = review_source_trees(objects, policy, candidate)
         source_root, entry = policy["sourceRoot"], policy["entry"]
-        outside = sorted(name for name in baseline_tree.keys() | candidate_tree.keys()
-                         if baseline_tree.get(name) != candidate_tree.get(name) and not is_source(source_root, name))
-        if outside:
-            raise ReviewFailure("out_of_scope_change", paths=outside)
-        if entry not in baseline_tree or entry not in candidate_tree:
-            raise ReviewFailure("missing_entry")
 
         with TemporaryDirectory(prefix="splash-authority-review-") as temporary:
             workspace = Path(temporary)

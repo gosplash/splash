@@ -53,3 +53,29 @@ The fixture builds the current Splash binary, creates disposable Git repositorie
 The reference workflow from Splash revision `f278901` ran from a protected default branch in a separate GitHub repository. It reviewed a synthetic application with a v2 module contract and a digest-pinned Linux verifier. The preserving edit and exact signed candidate passed. The unsigned authority change required review. An unavailable scope, candidate-supplied metadata, a non-default dispatch, reuse of a signature against a new commit with identical source, and fresh review after key revocation all failed closed.
 
 The validation checked each uploaded artifact against its downloaded bytes and matched the authorized run to its exact historical review revision. The manifest identifies that revision, the current revoked signer policy, and the digest and run URL of each available artifact. One administrator operated both fixture repositories and used a disposable signing key. [Hosted evidence manifest](https://github.com/gosplash/splash-authority-review-fixture/blob/bf720338d95d7b16399d343e06d89b30ad693d40/hosted-auth003-evidence.json) · [Verifier build](https://github.com/gosplash/splash-authority-candidate-fixture/releases/tag/auth003-verifier-fixture-f278901)
+
+## Build a native executable from the verified capture
+
+The optional **Protected Splash native build** workflow produces build evidence for an exact candidate commit. Install `protected_build.py` and `.github/workflows/native-build.yml` alongside the review workflow. Copy `native-build.example.json` to `native-build.json` on the protected default branch. The profile pins an independently approved Linux amd64 Go archive by SHA-256 and specifies its expected Go version. The archive must support `go telemetry off`. The builder runs it against a private configuration directory before invoking the toolchain. The protected source policy pins a Linux amd64 Splash binary that supports `splash emit ENTRY --json --executable`. Dispatch from the protected branch with the same full commit SHA as the authority review.
+
+The builder materializes the candidate's regular Splash blobs from Git. It checks the entry closure and matches the executable Go report to the checked source and independently measured verifier digest. It compiles the exact reported UTF-8 bytes with the pinned Go toolchain. The fixed recipe uses an empty dependency set beyond that toolchain's standard library, a fixed `go.mod`, no cgo, no Go workspace, no dependency downloads and no toolchain switching. The candidate executable is stored without running it.
+
+The `splash-native-build` artifact includes four files.
+
+| File | Contents |
+| --- | --- |
+| `main.go` | Exact generated Go bytes compiled |
+| `go.mod` | Fixed native build module |
+| `splash-app` | Linux amd64 executable |
+| `build-receipt.json` | Versioned derivation evidence for the executable |
+
+The receipt records the candidate repository and commit, entry, source policy and build profile digests, captured Splash analysis and verification identities, exact generated Go identity, Go archive and version, telemetry mode, build environment and flags, and executable SHA-256 and byte length. `receiptId` hashes the receipt without that field, using compact ASCII JSON with sorted keys and one trailing line feed. Archive and policy digests are lowercase hex. File digests use the `sha256:` prefix.
+
+Use the authenticated workflow run in the protected repository and match its checkout revision, candidate, uploaded artifact identity and digest to the intended build. The GitHub download archive may discard executable permissions. Restore execute permission only when staging digest-checked bytes for the authorized release. The receipt itself is unsigned. It records source verification and build derivation. Authority preservation or authorization, current signer policy, and release eligibility require separate evidence. The reference trusts the selected workflow, runner, verifier and Go toolchain. Byte-for-byte reproducibility across runners is outside this profile's contract.
+
+On Linux amd64, point `SPLASH_TEST_GO_ARCHIVE` at the downloaded archive pinned in `native-build.example.json` and run this from Splash's repository root.
+
+```sh
+SPLASH_TEST_GO_ARCHIVE=/path/to/go.tar.gz \
+  python3 -B -m unittest discover -s examples/authority-review -p test_protected_build.py -v
+```
