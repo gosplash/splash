@@ -77,7 +77,31 @@ Each invocation starts a monotonic dispatch counter at zero shared across all fr
 
 The version 1 `.spb` closed application artifact persists canonical runtime types, constants, function signatures and code in a bounded format. Its loader validates instruction operands, types and control flow. The format omits source locations, so relocated builds produce the same bytes and runtime diagnostics preserve codes and details without source locations. A future policy-bearing profile needs typed host imports and authenticated compiler evidence or trusted reanalysis bound to the exact artifact. [Closed application artifact format](../../internal/bytecode/closed-artifact.md)
 
-`RunMain` invokes the declared entry point. Internal `Invoke(functionID, arguments)` checks the supplied arguments against the selected function signature and starts a fresh invocation under the configured limits. The function ID is local to the compiled program. A published export contract, library-only source admission, ABI and embedding surface remain future work. `splash test` and `splash trace` can follow deterministic adapters. Native targets such as `arm64-macos` and `x86_64-linux` are later product decisions. They require an ABI, runtime and artifact-format strategy and independent target conformance.
+`RunMain` invokes the declared entry point. Internal `Invoke(functionID, arguments)` checks the supplied arguments against the selected function signature and starts a fresh invocation under the configured limits. The function ID is local to the compiled program. A published typed export contract, library-only source admission, and ABI remain future work. `splash test` and `splash trace` can follow deterministic adapters. Native targets such as `arm64-macos` and `x86_64-linux` are later product decisions. They require an ABI, runtime and artifact-format strategy and independent target conformance.
+
+### Closed Go embedding
+
+Import `gosplash.dev/splash/vm` to execute a closed v1 artifact in a Go process. `LoadClosed` validates one complete frame and owns the decoded program. Keep the input slice unchanged during the call. After it returns, the caller can reuse the slice. The loader establishes structure and types. Artifact provenance belongs to the surrounding delivery process.
+
+```go
+func runClosed(ctx context.Context, artifact []byte) ([]byte, error) {
+    app, err := vm.LoadClosed(artifact)
+    if err != nil {
+        return nil, err
+    }
+    instance, err := app.Instantiate(vm.DefaultLimits())
+    if err != nil {
+        return nil, err
+    }
+    return instance.Run(ctx)
+}
+```
+
+Load the application once and keep the instance for repeated runs. Each instance owns a runtime snapshot and invokes the zero-argument `main` with fresh limits and no host grants. Instances live as long as their Go references. A loaded application can instantiate independent runtimes concurrently. Each instance accepts one active invocation, including calls through copies of its handle. An overlapping call reports `vm.ErrInstanceBusy`.
+
+`DefaultLimits()` grants one million dispatched instructions, 256 active frames including `main`, one million logical aggregate slots, and 128 KiB of output per invocation. Set each limit explicitly when supplying a `Limits` value. Zero grants zero units. Negative frame or output limits return `vm.ErrInvalidLimits`. Invocation limits bound these resources within the VM. Process isolation is a separate host control.
+
+`Run` returns caller-owned bytes on success or failure. The output limit counts all bytes, including newlines, and rejects a write in full if it would exceed the limit. Earlier writes remain available. Cancellation is cooperative and returns the context's standard cancellation or deadline error when observed. Execution faults can be inspected with `errors.As` and `*vm.Error`, which carries the code, diagnostic detail, dispatched instruction count, and frame depth.
 
 ## Admission, authority and runtime evidence
 

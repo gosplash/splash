@@ -73,6 +73,8 @@ Build a closed VM application once and run it from the portable `.spb` file:
 
 The build verifies the source and its imports. The runner validates the artifact before execution and uses the same instruction, frame, and aggregate limits as source execution, with an additional 128 KiB output limit. Version 1 supports a closed subset of pure applications and omits source locations from runtime diagnostics. `splash build` defaults to the Go-backed native build. [Closed application artifact format](internal/bytecode/closed-artifact.md)
 
+Go applications can load the same closed artifact with `gosplash.dev/splash/vm`. Instances run `main` with explicit limits, cooperative cancellation, and caller-owned output. [Closed Go embedding](docs/design/splash-ir-and-vm.md#closed-go-embedding)
+
 The project is experimental. Mainline capabilities may be ahead of the latest published release.
 
 ## A fast feedback loop
