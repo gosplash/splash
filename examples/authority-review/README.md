@@ -47,3 +47,9 @@ python3 -B -m unittest discover -s examples/authority-review -p test_protected_r
 ```
 
 The fixture builds the current Splash binary, creates disposable Git repositories and signing keys, and invokes the same local evaluator used by the workflow. It covers changes to candidate-side review inputs, stale imported source, a preserving edit, and rejection of missing or contradictory comparison evidence. It also checks that a signed review decision applies to the exact comparison and candidate and that unrecognized signing keys are refused.
+
+## Hosted validation
+
+The reference workflow from Splash revision `f278901` ran from a protected default branch in a separate GitHub repository. It reviewed a synthetic application with a v2 module contract and a digest-pinned Linux verifier. The preserving edit and exact signed candidate passed. The unsigned authority change required review. An unavailable scope, candidate-supplied metadata, a non-default dispatch, reuse of a signature against a new commit with identical source, and fresh review after key revocation all failed closed.
+
+The validation checked each uploaded artifact against its downloaded bytes and matched the authorized run to its exact historical review revision. The manifest identifies that revision, the current revoked signer policy, and the digest and run URL of each available artifact. One administrator operated both fixture repositories and used a disposable signing key. [Hosted evidence manifest](https://github.com/gosplash/splash-authority-review-fixture/blob/bf720338d95d7b16399d343e06d89b30ad693d40/hosted-auth003-evidence.json) · [Verifier build](https://github.com/gosplash/splash-authority-candidate-fixture/releases/tag/auth003-verifier-fixture-f278901)
