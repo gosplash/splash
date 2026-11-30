@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"strconv"
+	"unicode/utf8"
 
 	"gosplash.dev/splash/internal/bytecode"
 )
@@ -41,6 +42,9 @@ func (v *VerifiedProgram) EmitGovernedVMWithProvenance(compilerDigest [sha256.Si
 	}
 
 	selection := GovernedVMSelection{Entry: v.verified.sourcePath(v.verified.entryPath)}
+	if !utf8.ValidString(selection.Entry) {
+		return GovernedVMArtifact{}, VerificationProvenance{}, errors.New("governed artifact capture entry is not valid UTF-8")
+	}
 	var raw []byte
 	var err error
 	if tool == nil {

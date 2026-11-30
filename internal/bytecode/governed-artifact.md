@@ -25,7 +25,7 @@ Role bindings, per-invocation scopes, adapter state, and request-bound approvals
 
 ## Derivation report
 
-`splash emit-governed-vm <file.splash>` emits a main program report. To select the lookup tool, use `--tool read.splash:governed_read:stock`. The selector is the exact capture-relative path, owning module and declaration name. The command requires successful source verification and complete effect coverage for the capture.
+`splash emit-governed-vm <file.splash>` emits a main program report. To select the lookup tool, use `--tool read.splash:governed_read:stock`. The selector is the exact capture-relative path, owning module and declaration name. The command requires successful source verification, complete effect coverage, and an entry locator that can be represented exactly as UTF-8.
 
 The JSON report has schema version 1. Its `verification` object has the same fields and identity calculation as Go emission. Its `artifact` object contains the kind `splash-vm-governed-bytecode`, numeric `formatVersion` and `profile`, `selection`, byte `size`, prefixed SHA-256 `digest`, `artifactId`, and standard base64 `bytes`. The selection identifies the capture's relative `entry` and includes the checked `tool` object for a tool report.
 

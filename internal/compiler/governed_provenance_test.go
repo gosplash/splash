@@ -148,3 +148,43 @@ func independentGovernedID(prefix string, fields ...string) string {
 	}
 	return fmt.Sprintf("%s%x", prefix, digest.Sum(nil))
 }
+
+func TestGovernedVMProvenanceRequiresUTF8CaptureEntry(t *testing.T) {
+	fixture := "../../examples/warehouse-governed"
+	dir := filepath.Join(t.TempDir(), "warehouse")
+	if err := os.CopyFS(dir, os.DirFS(fixture)); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "commit.splash"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte("pinned verifier"))
+	for _, test := range []struct {
+		label, name string
+		valid       bool
+	}{
+		{"valid Unicode", "commit-倉庫.splash", true},
+		{"invalid UTF-8", "commit-\xff.splash", false},
+	} {
+		t.Run(test.label, func(t *testing.T) {
+			path := filepath.Join(dir, test.name)
+			if err := os.WriteFile(path, content, 0600); err != nil {
+				if !test.valid {
+					t.Skipf("filesystem does not accept the non-UTF-8 filename: %v", err)
+				}
+				t.Fatal(err)
+			}
+			verified := verify(t, analyze(t, path))
+			artifact, evidence, err := verified.EmitGovernedVMWithProvenance(digest, nil)
+			if test.valid {
+				if err != nil || artifact.Selection.Entry != test.name {
+					t.Fatalf("Unicode entry was not preserved: %+v, %v", artifact.Selection, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "entry is not valid UTF-8") ||
+				artifact.Bytes != nil || evidence != (compiler.VerificationProvenance{}) {
+				t.Fatalf("non-UTF-8 entry produced evidence: %v", err)
+			}
+		})
+	}
+}
