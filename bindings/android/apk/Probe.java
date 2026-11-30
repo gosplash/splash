@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.os.Bundle;
 import android.util.Base64;
+import dev.gosplash.android.ClosedVm;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -14,29 +15,10 @@ import java.nio.charset.StandardCharsets;
 public final class Probe extends Instrumentation {
     // Match SPLASH_VM_V1_MAX_CLOSED_ARTIFACT_BYTES in splash_vm.h.
     private static final int MAX_ARTIFACT_BYTES = 256 * 1024;
-    private static final int INSTRUCTIONS = 1;
-    private static final int AGGREGATE_SLOTS = 2;
-    private static final int OUTPUT_BYTES = 4;
 
     private Bundle arguments;
 
-    private static final class Result {
-        final int exit;
-        final byte[] output;
-        final byte[] diagnostic;
-
-        Result(int exit, byte[] output, byte[] diagnostic) {
-            this.exit = exit;
-            this.output = output;
-            this.diagnostic = diagnostic;
-        }
-    }
-
-    private static native Result runNative(
-        byte[] artifact, int overrides, long instructions, long aggregateSlots,
-        long outputBytes, boolean canceled);
-
-    private static native int lifecycleNative(byte[] readyPath, byte[] governedPath);
+    private static native int runLifecycleNative(byte[] readyPath, byte[] governedPath);
 
     @Override
     public void onCreate(Bundle arguments) {
@@ -58,16 +40,19 @@ public final class Probe extends Instrumentation {
             if (!"run".equals(mode) && !"lifecycle".equals(mode)) {
                 throw new IllegalArgumentException("invalid mode");
             }
-            System.loadLibrary("splash_vm");
-            System.loadLibrary("splash_probe");
             File fixtures = getTargetContext().getFilesDir();
             if (fixtures == null) {
                 throw new IOException("missing app fixture directory");
             }
-            Result result = "run".equals(mode) ? run(fixtures) : lifecycle(fixtures);
-            response.putString("splash_result", nonce + ":" + result.exit + ":"
-                + Base64.encodeToString(result.output, Base64.NO_WRAP) + ":"
-                + Base64.encodeToString(result.diagnostic, Base64.NO_WRAP));
+            if ("run".equals(mode)) {
+                ClosedVm.Result result = run(fixtures);
+                response.putString("splash_result", nonce + ":" + result.exitCode() + ":"
+                    + Base64.encodeToString(result.output(), Base64.NO_WRAP) + ":"
+                    + Base64.encodeToString(result.diagnostic(), Base64.NO_WRAP));
+            } else {
+                lifecycle(fixtures);
+                response.putString("splash_result", nonce + ":0::");
+            }
             status = Activity.RESULT_OK;
         } catch (Exception | LinkageError error) {
             response.putString("stream", "Splash probe failed (" + error + ")\n");
@@ -75,36 +60,39 @@ public final class Probe extends Instrumentation {
         finish(status, response);
     }
 
-    private Result run(File fixtures) throws IOException {
+    private ClosedVm.Result run(File fixtures) throws IOException {
         String instructions = arguments.getString("instructions");
         String aggregateSlots = arguments.getString("aggregate_slots");
+        String frames = arguments.getString("frames");
         String outputBytes = arguments.getString("output_bytes");
         String canceled = arguments.getString("canceled");
         if (canceled != null && !"true".equals(canceled)) {
             throw new IllegalArgumentException("invalid canceled flag");
         }
-        int overrides = (instructions == null ? 0 : INSTRUCTIONS)
-            | (aggregateSlots == null ? 0 : AGGREGATE_SLOTS)
-            | (outputBytes == null ? 0 : OUTPUT_BYTES);
-        long instructionLimit = parseLimit(instructions, "instructions");
-        long aggregateLimit = parseLimit(aggregateSlots, "aggregate_slots");
-        long outputLimit = parseLimit(outputBytes, "output_bytes");
-        Result result = runNative(
-            readArtifact(new File(fixtures, "current.spb")), overrides,
-            instructionLimit, aggregateLimit, outputLimit, canceled != null);
-        if (result == null) {
-            throw new IllegalStateException("native VM run returned no result");
+        ClosedVm.Limits limits = ClosedVm.Limits.defaults();
+        if (instructions != null) {
+            limits = limits.withInstructions(parseLimit(instructions, "instructions"));
         }
-        return result;
+        if (aggregateSlots != null) {
+            limits = limits.withAggregateSlots(parseLimit(aggregateSlots, "aggregate_slots"));
+        }
+        if (frames != null) {
+            limits = limits.withFrames(parseLimit(frames, "frames"));
+        }
+        if (outputBytes != null) {
+            limits = limits.withOutputBytes(parseLimit(outputBytes, "output_bytes"));
+        }
+        return ClosedVm.run(readArtifact(new File(fixtures, "current.spb")), limits, canceled != null);
     }
 
-    private static Result lifecycle(File fixtures) throws IOException {
+    private static void lifecycle(File fixtures) throws IOException {
         byte[] readyPath = fixturePath(fixtures, "ready.spb");
         byte[] governedPath = fixturePath(fixtures, "governed.spb");
-        if (lifecycleNative(readyPath, governedPath) != 0) {
+        System.loadLibrary("splash_vm");
+        System.loadLibrary("splash_probe");
+        if (runLifecycleNative(readyPath, governedPath) != 0) {
             throw new IllegalStateException("native lifecycle did not complete");
         }
-        return new Result(0, new byte[0], new byte[0]);
     }
 
     private static byte[] fixturePath(File fixtures, String name) throws IOException {
@@ -136,9 +124,6 @@ public final class Probe extends Instrumentation {
     }
 
     private static long parseLimit(String value, String name) {
-        if (value == null) {
-            return 0;
-        }
         if (!value.matches("[0-9]+")) {
             throw new IllegalArgumentException("invalid " + name);
         }

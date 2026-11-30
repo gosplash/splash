@@ -124,7 +124,7 @@ def check_target(elf):
         raise ValueError("expected an Android arm64 executable that links libsplash_vm.so")
 
 
-def build_library(ndk_bin, stage):
+def android_toolchain(ndk_bin):
     # Keep the target wrapper's original name for Clang's target selection.
     cc = ndk_bin / f"aarch64-linux-android{MIN_API}-clang"
     if not cc.is_file() or not os.access(cc, os.X_OK):
@@ -135,6 +135,11 @@ def build_library(ndk_bin, stage):
         "GOENV": "off", "GOFLAGS": "", "GOWORK": "off", "GOTOOLCHAIN": "local",
         "GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off",
     }
+    return cc, env
+
+
+def build_library(ndk_bin, stage):
+    cc, env = android_toolchain(ndk_bin)
     oracle.successful(
         oracle.execute(
             ["go", "build", "-trimpath", "-tags=splash_c_abi", "-buildmode=c-shared", "-o", stage / LIBRARY,

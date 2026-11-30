@@ -52,13 +52,16 @@ class ReceiptTest(unittest.TestCase):
 class RunArgumentsTest(unittest.TestCase):
     def test_exact_limits_and_cancellation_mapping(self):
         self.assertEqual(
-            run_arguments(["--pre-canceled", "--max-instructions", "0", "--max-output-bytes", "18446744073709551615"]),
-            ["-e", "canceled", "true", "-e", "instructions", "0", "-e", "output_bytes", "18446744073709551615"],
+            run_arguments(["--pre-canceled", "--max-instructions", "18446744073709551615",
+                           "--max-output-bytes", "9223372036854775807", "--max-frames", "0"]),
+            ["-e", "canceled", "true", "-e", "instructions", "18446744073709551615",
+             "-e", "output_bytes", "9223372036854775807", "-e", "frames", "0"],
         )
 
     def test_malformed_limits_fail_closed(self):
         for arguments in (["--unknown", "3"], ["--max-instructions"], ["--max-output-bytes", "-1"],
-                          ["--max-aggregate-slots", "18446744073709551616"]):
+                          ["--max-aggregate-slots", "18446744073709551616"],
+                          ["--max-output-bytes", "9223372036854775808"]):
             with self.subTest(arguments=arguments):
                 with self.assertRaises(ValueError):
                     run_arguments(arguments)
