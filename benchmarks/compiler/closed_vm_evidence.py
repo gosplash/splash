@@ -50,6 +50,25 @@ def stage(directory, contents):
             (directory / name).write_bytes(data)
 
 
+def output_inside_checkout(output, checkout):
+    return output.is_relative_to(checkout) or any(
+        ancestor.is_dir() and ancestor.samefile(checkout) for ancestor in output.parents
+    )
+
+
+def check_replay_output(control, side, prepared, result):
+    if result["status"] == "not_run":
+        return
+    raw = base64.b64decode(result["outputBase64"], validate=True)
+    if result["outputDigest"] != digest(raw) or result["bytecodeDigest"] != prepared["bytecodeDigest"]:
+        raise ValueError(f"{control}: replay bytes differ from the recorded {side} evidence")
+    if result["status"] == "passed" and raw != ORACLE:
+        raise ValueError(f"{control}: {side} output differs from the literal oracle")
+    if control == "runtime-output-mismatch" and side == "candidate":
+        if raw != b"41\n" or result.get("reason") != "literal_oracle_mismatch":
+            raise ValueError(f"{control}: candidate output did not establish the expected mismatch")
+
+
 def run(splash, output):
     measured = digest(splash.read_bytes())
     controls = []
@@ -79,12 +98,7 @@ def run(splash, output):
             ):
                 raise ValueError(f"{name}: closed-VM control differed from the expected outcome")
             for side in ("base", "candidate"):
-                result = replay[side]
-                if result["status"] == "not_run":
-                    continue
-                raw = base64.b64decode(result["outputBase64"], validate=True)
-                if result["outputDigest"] != digest(raw) or result["bytecodeDigest"] != proposal[side]["bytecodeDigest"]:
-                    raise ValueError(f"{name}: replay bytes differ from the recorded {side} evidence")
+                check_replay_output(name, side, proposal[side], replay[side])
             controls.append({
                 "control": name, "decision": decision, "candidateReplay": status,
                 "proposalDigest": replay["proposalDigest"], "evidence": name,
@@ -106,7 +120,7 @@ def main():
     args = parser.parse_args()
     try:
         splash, output = args.splash.resolve(strict=True), args.output.resolve()
-        if not splash.is_file() or output.is_relative_to(ROOT):
+        if not splash.is_file() or output_inside_checkout(output, ROOT):
             raise ValueError("use a regular Splash executable and an output directory outside the checkout")
         output.mkdir()
         summary = run(splash, output)

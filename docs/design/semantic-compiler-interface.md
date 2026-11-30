@@ -423,7 +423,7 @@ python3 -B benchmarks/compiler/closed_vm_evidence.py \
   --output /absolute/path/to/a/new/evidence-directory
 ```
 
-The launcher measures the executable independently and calls the prebuilt binary with an empty `PATH`. The individual command is `splash closed-vm-evidence BASE_DIR CANDIDATE_DIR OUTPUT_DIR [--mandatory] [--expected-executable-digest SHA256]`. The caller selects trusted fixture roots and an output parent under their control. The output directory must be new and outside both fixtures. The operating system resolves the fixture roots’ parent directories. The worker treats symlinks in the roots’ final components or in declared input paths as unavailable evidence. Once each fixture root is opened, `os.Root` confines input reads to that directory.
+The launcher measures the executable independently and calls the prebuilt binary with an empty `PATH`. The individual command is `splash closed-vm-evidence BASE_DIR CANDIDATE_DIR OUTPUT_DIR [--mandatory] [--expected-executable-digest SHA256]`. The caller selects trusted fixture roots and an output parent under their control. The output directory must be new and outside both fixtures, including alternate filesystem spellings of the same directory. The operating system resolves the fixture roots’ parent directories. The worker treats symlinks in the roots’ final components or in declared input paths as unavailable evidence. Once each fixture root is opened, `os.Root` confines input reads to that directory.
 
 Each fixture has the following observed paths.
 

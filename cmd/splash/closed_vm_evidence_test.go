@@ -242,3 +242,28 @@ func TestClosedVMEvidenceDetectsEditedProposalAndOutputWithinFixture(t *testing.
 		t.Fatal("an edited published proposal must not confirm a replay")
 	}
 }
+
+func TestClosedVMEvidenceRejectsFixtureDirectoryAliases(t *testing.T) {
+	parent := t.TempDir()
+	base := filepath.Join(parent, "FixtureBase")
+	if err := os.Mkdir(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(parent, "fixturebase")
+	info, err := os.Stat(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliased, err := os.Stat(alias)
+	if err != nil || !os.SameFile(info, aliased) {
+		t.Skip("fixture filesystem distinguishes case")
+	}
+	output := filepath.Join(alias, "new-evidence")
+	err = runClosedVMEvidenceCommand([]string{base, t.TempDir(), output})
+	if err == nil || !strings.Contains(err.Error(), "outside both fixture directories") {
+		t.Fatalf("output should remain outside a differently spelled fixture: %v", err)
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Fatalf("evidence directory should not exist: %v", err)
+	}
+}

@@ -402,6 +402,8 @@ func closedVMOutputPath(base, candidate, output string) (string, error) {
 		return "", fmt.Errorf("resolve evidence directory parent: %w", err)
 	}
 	output = filepath.Join(parent, filepath.Base(output))
+	overlap := errors.New("evidence directory must be outside both fixture directories")
+	var fixtures []os.FileInfo
 	for _, input := range []string{base, candidate} {
 		path, err := filepath.Abs(input)
 		if err != nil {
@@ -412,7 +414,26 @@ func closedVMOutputPath(base, candidate, output string) (string, error) {
 		}
 		relative, err := filepath.Rel(path, output)
 		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return "", errors.New("evidence directory must be outside both fixture directories")
+			return "", overlap
+		}
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			fixtures = append(fixtures, info)
+		}
+	}
+	// Path spelling can differ for the same directory on case-insensitive
+	// filesystems. Compare the actual ancestors before creating any files.
+	for ancestor := parent; ; ancestor = filepath.Dir(ancestor) {
+		info, err := os.Stat(ancestor)
+		if err != nil {
+			return "", fmt.Errorf("inspect evidence directory ancestor: %w", err)
+		}
+		for _, fixture := range fixtures {
+			if os.SameFile(info, fixture) {
+				return "", overlap
+			}
+		}
+		if filepath.Dir(ancestor) == ancestor {
+			break
 		}
 	}
 	return output, nil
