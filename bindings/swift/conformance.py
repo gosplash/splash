@@ -16,31 +16,37 @@ sys.path.insert(0, str(REPO / "examples/warehouse-vm2"))
 import embedding_oracle as oracle
 
 
-def build_clients(stage):
-    includes = stage / "include"
-    includes.mkdir()
-    header = REPO / "cmd/splash-cabi/splash_vm.h"
-    (includes / "module.modulemap").write_text(
-        f"module CSplashVM [system] {{ header {json.dumps(str(header), ensure_ascii=False)} export * }}\n",
-        encoding="utf-8",
-    )
-    library = stage / "libsplash_vm.a"
+def build_clients(stage, package=None):
     host_env = {
         **os.environ, "CGO_ENABLED": "1", "GOTOOLCHAIN": "local", "GOOS": "darwin", "GOARCH": "arm64",
         "GOENV": "off", "GOFLAGS": "", "GOWORK": "off", "GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off",
     }
-    oracle.successful(
-        oracle.execute(
-            ["go", "build", "-tags=splash_c_abi", "-buildmode=c-archive", "-o", library, "./cmd/splash-cabi"],
-            REPO, env=host_env, timeout=120,
-        ), "C archive build",
-    )
+    if package is None:
+        wrapper = PACKAGE / "SplashVM.swift"
+        includes = stage / "include"
+        includes.mkdir()
+        header = REPO / "cmd/splash-cabi/splash_vm.h"
+        (includes / "module.modulemap").write_text(
+            f"module CSplashVM [system] {{ header {json.dumps(str(header), ensure_ascii=False)} export * }}\n",
+            encoding="utf-8",
+        )
+        library = stage / "libsplash_vm.a"
+        oracle.successful(
+            oracle.execute(
+                ["go", "build", "-tags=splash_c_abi", "-buildmode=c-archive", "-o", library, "./cmd/splash-cabi"],
+                REPO, env=host_env, timeout=120,
+            ), "C archive build",
+        )
+    else:
+        includes = package / "include"
+        library = package / "lib/libsplash_vm.a"
+        wrapper = package / "swift/SplashVM.swift"
     swift = ["xcrun", "swiftc", "-swift-version", "6", "-warnings-as-errors", "-parse-as-library", "-I", includes]
     binding = stage / "SplashVM.o"
     oracle.successful(
         oracle.execute(
             [*swift, "-emit-module", "-emit-module-path", stage / "SplashVM.swiftmodule", "-emit-object",
-             "-module-name", "SplashVM", PACKAGE / "SplashVM.swift", "-o", binding],
+             "-module-name", "SplashVM", wrapper, "-o", binding],
             stage, env=host_env, timeout=120,
         ), "Swift module build",
     )
@@ -56,16 +62,18 @@ def build_clients(stage):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("splash", type=Path, help="path to the prebuilt Splash CLI")
+    parser.add_argument("--package-dir", type=Path, help="path to an extracted macOS arm64 runtime package")
     args = parser.parse_args()
     try:
         if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
             raise ValueError("native Swift conformance targets macOS arm64")
         compiler = args.splash.resolve(strict=True)
+        package = args.package_dir.resolve(strict=True) if args.package_dir else None
         with tempfile.TemporaryDirectory(prefix="splash-swift-conformance-") as temporary:
             stage = Path(temporary)
             runtime = stage / "empty"
             runtime.mkdir()
-            build_clients(stage)
+            build_clients(stage, package)
             source = stage / "ready.splash"
             source.write_text('module ready\nfn main() { println("ready") }\n', encoding="utf-8")
             ready = stage / "ready.spb"

@@ -105,7 +105,7 @@ Load the application once and keep the instance for repeated runs. Each instance
 
 ### Closed C ABI v1
 
-The opt-in C library uses the same closed Go API to load v1 artifacts and run `main`. The first validated host is macOS arm64. Build with Go and the local C toolchain, and include the checked-in [v1 header](../../cmd/splash-cabi/splash_vm.h) from the C caller.
+The [macOS arm64 runtime package](../../bindings/README.md) bundles the closed C ABI, Swift wrapper source, and Kotlin/JVM binding. The opt-in C library uses the same closed Go API to load v1 artifacts and run `main`. The first validated host is macOS arm64. Build with Go and the local C toolchain, and include the checked-in [v1 header](../../cmd/splash-cabi/splash_vm.h) from the C caller.
 
 ```sh
 build_dir=$(mktemp -d)

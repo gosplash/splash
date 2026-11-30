@@ -33,6 +33,8 @@ jobs:
           python3 -B -m unittest discover -s examples/warehouse-durable-reservation -v
       - name: Test public dependency attribution
         run: python3 -B -m unittest discover -s benchmarks/compiler -p 'test_public_test_*.py'
+      - name: Test closed runtime package integrity
+        run: python3 -B -m unittest discover -s bindings -p test_package_macos.py
       - name: Test protected review and native integration
         shell: bash
         run: |

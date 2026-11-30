@@ -18,30 +18,37 @@ import embedding_oracle as oracle
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("splash", type=Path, help="path to the prebuilt Splash CLI")
+    parser.add_argument("--package-dir", type=Path, help="path to an extracted macOS arm64 runtime package")
     args = parser.parse_args()
     try:
         if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
             raise ValueError("native C conformance currently targets macOS arm64")
         compiler = args.splash.resolve(strict=True)
+        package = args.package_dir.resolve(strict=True) if args.package_dir else None
         with tempfile.TemporaryDirectory(prefix="splash-cabi-conformance-") as temporary:
             stage = Path(temporary)
             runtime = stage / "empty"
             runtime.mkdir()
-            library = stage / "libsplash_vm.a"
             host_env = {
                 **os.environ, "CGO_ENABLED": "1", "GOTOOLCHAIN": "local", "GOOS": "darwin", "GOARCH": "arm64",
                 "GOENV": "off", "GOFLAGS": "", "GOWORK": "off", "GOPROXY": "off", "GOSUMDB": "off",
             }
-            oracle.successful(
-                oracle.execute(
-                    ["go", "build", "-tags=splash_c_abi", "-buildmode=c-archive", "-o", library, "./cmd/splash-cabi"],
-                    REPO, env=host_env, timeout=120,
-                ), "C archive build",
-            )
+            if package is None:
+                includes = PACKAGE
+                library = stage / "libsplash_vm.a"
+                oracle.successful(
+                    oracle.execute(
+                        ["go", "build", "-tags=splash_c_abi", "-buildmode=c-archive", "-o", library, "./cmd/splash-cabi"],
+                        REPO, env=host_env, timeout=120,
+                    ), "C archive build",
+                )
+            else:
+                includes = package / "include"
+                library = package / "lib/libsplash_vm.a"
             for name in ("lifecycle", "consumer"):
                 oracle.successful(
                     oracle.execute(
-                        ["xcrun", "clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", PACKAGE,
+                        ["xcrun", "clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", includes,
                          PACKAGE / f"testdata/{name}.c", library, "-o", stage / name],
                         stage, env=host_env, timeout=60,
                     ), f"C {name} link",
