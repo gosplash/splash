@@ -14,7 +14,7 @@ from protected_review import ReviewFailure, canonical_json
 from protected_warehouse_admission_input import (
     collect_warehouse_admission_input, collect_warehouse_typed_order_admission_input,
 )
-from test_protected_governed_build import FIXTURE, sha256
+from test_protected_governed_build import FIXTURE, REPO, sha256
 from test_protected_hosted_warehouse_promotion import HostedWarehousePromotionFixture
 from test_protected_warehouse_staging import TRANSCRIPT
 
@@ -191,6 +191,21 @@ class WarehouseAdmissionInputTests(HostedWarehousePromotionFixture):
         self.assertNotEqual(raw.receipt_sha256, result.receipt_sha256)
         self.assertEqual(raw.receipt_sha256, sha256(files[fields["hostedReceipt"]]))
         self.assertEqual(base64.b64decode(json.loads(raw.envelope)["hostedReceipt"]), files[fields["hostedReceipt"]])
+
+    def test_typed_collector_output_admits_the_exact_go_runtime(self):
+        policy, provider, files = self.promotion_fixture(typed_order=True)
+        result = collect_warehouse_typed_order_admission_input(policy, 71, 81, 91, provider=provider)
+        worker = self.root / "typed-admission-worker"
+        subprocess.run([
+            "go", "build", "-trimpath", "-o", worker, "./examples/warehouse-governed/testdata/typed-admission-worker",
+        ], cwd=REPO, check=True)
+        artifact_digest = sha256(files["commit.spb"])
+        expected = f"commit\n{result.receipt_sha256}\n{artifact_digest}\n".encode("ascii")
+        with TemporaryDirectory(dir=self.root) as empty:
+            for pin, code, stdout in ((result.receipt_sha256, 0, expected), ("0" * 64, 1, b"")):
+                admitted = subprocess.run([worker, pin], input=result.envelope, capture_output=True,
+                                          env={"PATH": ""}, cwd=empty, check=False, timeout=10)
+                self.assertEqual((admitted.returncode, admitted.stdout), (code, stdout), admitted.stderr)
 
     def test_typed_order_rejects_other_policy_origin_and_archive_shapes(self):
         policy, provider, files = self.promotion_fixture(typed_order=True)
