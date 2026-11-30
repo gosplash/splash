@@ -34,8 +34,8 @@ private fun testLayout(path: Path) {
     val kotlinValues = listOf(JAVA_INT.byteSize(), JAVA_LONG.byteSize(), ADDRESS.byteSize()) +
         fields(NativeLayout.limits, "instructions", "frames", "aggregate_slots", "output_bytes") +
         fields(NativeLayout.result, "output", "output_len", "code", "detail", "instruction_count", "frame_depth") +
-        statuses.map { it.rawValue.toLong() }
-    check(kotlinValues == cValues) { "FFM layouts or statuses differ from splash_vm.h" }
+        statuses.map { it.rawValue.toLong() } + SplashVM.MAX_CLOSED_ARTIFACT_BYTES.toLong()
+    check(kotlinValues == cValues) { "FFM layouts, statuses or artifact cap differ from splash_vm.h" }
 }
 
 private fun testVersion(path: Path) {
@@ -43,6 +43,14 @@ private fun testVersion(path: Path) {
     check(failure is IllegalArgumentException && failure.message?.contains("version 2") == true) {
         "an incompatible library was accepted or reported the wrong version"
     }
+}
+
+private fun testLoadSpanBound(path: Path) {
+    val probe = SplashVM.open(path)
+    // The probe returns INVALID_ARTIFACT whenever Kotlin reaches application_load.
+    expectFailure(Status.INVALID_ARTIFACT) { probe.load(ByteArray(SplashVM.MAX_CLOSED_ARTIFACT_BYTES)).close() }
+    expectFailure(Status.INVALID_ARGUMENT) { probe.load(ByteArray(SplashVM.MAX_CLOSED_ARTIFACT_BYTES + 1)).close() }
+    expectFailure(Status.INVALID_ARGUMENT) { probe.load(byteArrayOf()).close() }
 }
 
 private fun testDetachedOutput(vm: SplashVM, artifact: ByteArray) {
@@ -166,19 +174,20 @@ private fun testLiveCancellation(vm: SplashVM) {
 }
 
 fun main(args: Array<String>) {
-    check(args.size == 5)
+    check(args.size == 6)
     val library = Path.of(args[0])
     val readyArtifact = Files.readAllBytes(Path.of(args[1]))
     val governedArtifact = Files.readAllBytes(Path.of(args[2]))
     val vm = SplashVM.open(library)
     testLayout(Path.of(args[3]))
     testVersion(Path.of(args[4]))
+    testLoadSpanBound(Path.of(args[5]))
     testDetachedOutput(vm, readyArtifact)
     testLimits(vm, readyArtifact)
     testCancellationAndReuse(vm, readyArtifact, library)
     testLiveCancellation(vm)
     expectFailure(Status.INVALID_ARGUMENT) { vm.load(byteArrayOf()).close() }
-    expectFailure(Status.INVALID_ARGUMENT) { vm.load(ByteArray(256 * 1024 + 1)).close() }
+    expectFailure(Status.INVALID_ARGUMENT) { vm.load(ByteArray(SplashVM.MAX_CLOSED_ARTIFACT_BYTES + 1)).close() }
     expectFailure(Status.INVALID_ARTIFACT) { vm.load(byteArrayOf(0)).close() }
     val rejected = expectFailure(Status.INVALID_ARTIFACT) { vm.load(governedArtifact).close() }
     check(rejected.detail?.contains("unsupported closed bytecode profile") == true)

@@ -83,12 +83,17 @@ internal class NativeCalls(path: Path) {
         )
     }
 
-    fun load(artifact: ByteArray): NativeHandle = withResult { arena, result ->
+    fun load(artifact: ByteArray): NativeHandle {
+        if (artifact.isEmpty() || artifact.size > SplashVM.MAX_CLOSED_ARTIFACT_BYTES) {
+            throw Failure(Status.INVALID_ARGUMENT, detail = "artifact requires a nonempty span within the closed artifact byte limit")
+        }
         val size = artifact.size.toLong()
-        val span = if (size == 0L) MemorySegment.NULL else arena.allocate(size).copyFrom(MemorySegment.ofArray(artifact))
-        val out = arena.allocate(JAVA_LONG)
-        requireSuccess(load.invokeWithArguments(span, size, out, result), result)
-        NativeHandle(this, out.get(JAVA_LONG, 0))
+        return withResult { arena, result ->
+            val span = arena.allocate(size).copyFrom(MemorySegment.ofArray(artifact))
+            val out = arena.allocate(JAVA_LONG)
+            requireSuccess(load.invokeWithArguments(span, size, out, result), result)
+            NativeHandle(this, out.get(JAVA_LONG, 0))
+        }
     }
 
     fun instantiate(application: Long, limits: Limits): NativeHandle = withResult { arena, result ->

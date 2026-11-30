@@ -22,6 +22,9 @@ import (
 
 var handles registry
 
+// Keep the C span limit equal to the bytecode decoder limit.
+var _ [bytecode.MaxClosedApplicationBytes]struct{} = [C.SPLASH_VM_V1_MAX_CLOSED_ARTIFACT_BYTES]struct{}{}
+
 func main() {}
 
 //export splash_vm_v1_abi_version

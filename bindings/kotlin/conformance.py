@@ -63,7 +63,11 @@ def build_clients(stage, java_home, kotlinc):
     )
 
     clang = ["xcrun", "clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", REPO / "cmd/splash-cabi"]
-    for name, flags, target in (("layout", [], "layout"), ("wrong_version", ["-dynamiclib"], "wrong_version.dylib")):
+    for name, flags, target in (
+        ("layout", [], "layout"),
+        ("wrong_version", ["-dynamiclib"], "wrong_version.dylib"),
+        ("load_probe", ["-dynamiclib"], "load_probe.dylib"),
+    ):
         oracle.successful(
             oracle.execute(
                 [*clang, *flags, PACKAGE / f"testdata/{name}.c", "-o", stage / target],
@@ -93,7 +97,8 @@ def build_clients(stage, java_home, kotlinc):
                 stage, env=host_env, timeout=120,
             ), f"Kotlin {name} build",
         )
-        command = [java, *NATIVE_ACCESS, "-cp", f"{jar}{os.pathsep}{binding}", main, library]
+        jvm_limits = ["-Xmx64m"] if name == "Consumer" else []
+        command = [java, *jvm_limits, *NATIVE_ACCESS, "-cp", f"{jar}{os.pathsep}{binding}", main, library]
         launcher = stage / name.lower()
         launcher.write_text(f'#!/bin/sh\nexec {shlex.join(map(str, command))} "$@"\n', encoding="utf-8")
         launcher.chmod(0o700)
@@ -119,12 +124,19 @@ def main():
             source.write_text('module ready\nfn main() { println("ready") }\n', encoding="utf-8")
             ready = stage / "ready.spb"
             oracle.build_closed(compiler, source, ready, stage)
+            oversized = stage / "oversized.spb"
+            with oversized.open("wb") as stream:
+                stream.truncate(128 * 1024 * 1024)
+            oracle.rejected(
+                oracle.execute([stage / "consumer", oversized], runtime),
+                "Kotlin bounded artifact read", b"", b"closed artifact byte limit",
+            )
             oracle.grade_warehouse(compiler, stage / "consumer", stage, runtime)
             oracle.grade_invoice(compiler, stage / "consumer", stage, runtime)
             oracle.successful(
                 oracle.execute(
                     [stage / "lifecycle", ready, stage / "governed.spb", stage / "layout.txt",
-                     stage / "wrong_version.dylib"],
+                     stage / "wrong_version.dylib", stage / "load_probe.dylib"],
                     runtime,
                 ), "native Kotlin/JVM lifecycle",
             )

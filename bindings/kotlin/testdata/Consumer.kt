@@ -36,7 +36,9 @@ private fun execute(args: Array<String>) {
         }
     }
 
-    val bytes = Files.readAllBytes(Path.of(args.last()))
+    val bytes = Files.newInputStream(Path.of(args.last())).use {
+        it.readNBytes(SplashVM.MAX_CLOSED_ARTIFACT_BYTES + 1)
+    }
     vm.load(bytes).use { it.instantiate(limits) }.use { instance ->
         vm.invocation().use { invocation ->
             if (canceled) invocation.cancel()

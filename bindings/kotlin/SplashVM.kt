@@ -37,6 +37,9 @@ class RunResult internal constructor(val output: ByteArray, val failure: Failure
 /** Loads closed artifacts and creates invocations using one process-lifetime native library. */
 class SplashVM private constructor(private val native: NativeCalls) {
     companion object {
+        /** Maximum closed v1 artifact size in bytes, including the frame header. */
+        const val MAX_CLOSED_ARTIFACT_BYTES = 256 * 1024
+
         /** Opens the closed v1 dylib on macOS arm64. */
         fun open(library: Path): SplashVM {
             require(System.getProperty("os.name") == "Mac OS X" && System.getProperty("os.arch") == "aarch64") {
@@ -48,7 +51,7 @@ class SplashVM private constructor(private val native: NativeCalls) {
 
     fun defaultLimits(): Limits = native.defaultLimits()
 
-    /** The application owns a validated snapshot after this call returns. */
+    /** The application owns a validated snapshot. Empty or oversized input yields INVALID_ARGUMENT. */
     fun load(artifact: ByteArray): ClosedApplication = ClosedApplication(native.load(artifact))
 
     fun invocation(): Invocation = Invocation(native.invocation())

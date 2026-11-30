@@ -177,7 +177,9 @@ Open the library with `dev.gosplash.vm.SplashVM.open(Path)` and use one `SplashV
 
 `Instance.run` accepts one token from the same `SplashVM`. An accepted run consumes its token. `Status.BUSY` leaves a fresh token available, and `Invocation.cancel()` can signal from another thread. Read `RunResult.output` even when `RunResult.failure` is set. Output and diagnostics are copied into Kotlin storage before C result disposal. Because output is a JVM byte array, configure an output limit that fits the client’s memory budget.
 
-The conformance command checks the FFM layouts and status values against the C header, checks native handle and fault behavior, and replays the public Warehouse and invoice oracles with an empty runtime directory and `PATH`. This profile covers macOS arm64 desktop JVM. Android, Kotlin/Native, and physical iOS have separate toolchain and runtime requirements.
+`load` rejects empty or oversized input with `Status.INVALID_ARGUMENT` before allocating a native span. `SplashVM.MAX_CLOSED_ARTIFACT_BYTES` includes the frame header, and the reference runner reads at most one byte beyond that limit to detect oversized files.
+
+The conformance command checks the FFM layouts, status values, and artifact cap against the C header, checks native handle and fault behavior, and replays the public Warehouse and invoice oracles with an empty runtime directory and `PATH`. This profile covers macOS arm64 desktop JVM. Android, Kotlin/Native, and physical iOS have separate toolchain and runtime requirements.
 
 ## Admission, authority and runtime evidence
 
