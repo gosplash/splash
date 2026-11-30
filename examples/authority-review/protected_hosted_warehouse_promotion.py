@@ -63,11 +63,14 @@ def pin_selectors(selectors):
     return pinned
 
 
+def promotion_review_policy(policy, common):
+    return dict(common, reviewRepository=policy["promotionRepository"], reviewRepositoryId=policy["promotionRepositoryId"],
+                reviewBranch=policy["promotionBranch"], reviewRevision=policy["promotionRevision"])
+
+
 def check_promotion_state(provider, policy, common):
-    promotion = dict(common, reviewRepository=policy["promotionRepository"], reviewRepositoryId=policy["promotionRepositoryId"],
-                     reviewBranch=policy["promotionBranch"], reviewRevision=policy["promotionRevision"])
     try:
-        current = current_candidate(provider, promotion)
+        current = current_candidate(provider, promotion_review_policy(policy, common))
     except ReviewFailure as err:
         if err.reason == "review_revision_mismatch":
             raise ReviewFailure("promotion_revision_mismatch") from err
