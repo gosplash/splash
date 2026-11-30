@@ -302,3 +302,92 @@ func TestGovernedWarehouseBatchToolKeepsDurableOutcomeAcrossCancellation(t *test
 		})
 	}
 }
+
+type committedOutputFault struct {
+	failed bool
+}
+
+func (writer *committedOutputFault) Write(data []byte) (int, error) {
+	if string(data) == "committed\n" {
+		writer.failed = true
+		return 0, errors.New("synthetic output sink failure")
+	}
+	return len(data), nil
+}
+
+func TestGovernedWarehouseBatchToolReportsStoreDecisionIndependently(t *testing.T) {
+	verified := verify(t, analyze(t, filepath.Join("..", "..", "examples", "warehouse-governed", commitOrderDeclaration.Path)))
+	artifact, err := verified.EmitGovernedVMBatchTool(commitOrderDeclaration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := vm.DurableReservationTarget{
+		ReceiptDigest: sha256.Sum256([]byte("review fixture")), Role: "commit", ArtifactDigest: sha256.Sum256(artifact),
+	}
+	order := [2]vm.ReservationRequest{{SKU: 2307, Quantity: 3}, {SKU: 1412, Quantity: 4}}
+	request := batchRequest(t, order[:]...)
+	scope, err := vm.NewReservationBatchScope([]int64{1412, 2307})
+	if err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(t *testing.T, output io.Writer, decision vm.DurableReservationBatchDisposition) (vm.ReservationBatchToolResult, vm.DurableReservationBatchDisposition, error) {
+		t.Helper()
+		runtime, err := vm.NewPromotedReservationBatchToolRuntime(
+			artifact, ir.ToolDeclaration(commitOrderDeclaration), output, commitOrderLimits, target.ReceiptDigest, target.ArtifactDigest,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity := vm.InvocationIdentity{Principal: "warehouse-supervisor", Invocation: t.Name()}
+		issuance := vm.DurableReservationBatchRequest{
+			Issuer: "review-issuer", IssuanceID: t.Name(), Target: target,
+			Authorization: vm.ReservationBatchAuthorization{
+				Operation: hostops.InventoryReserveBatch().Contract, Request: request, Scope: scope, Identity: identity,
+				ExpiresAt: time.Unix(2_000_000_000, 0),
+			},
+		}
+		ctx := t.Context()
+		calls := 0
+		app, disposition, err := runtime.InvokeReservationBatchToolContext(ctx, order, vm.DurableReservationBatchAccess{
+			Issuance: issuance, Identity: identity, Scope: scope,
+			Reserve: func(ctxIn context.Context, got vm.DurableReservationBatchRequest) (vm.DurableReservationBatchReply, error) {
+				calls++
+				if ctxIn != ctx || got.BindingDigest() != issuance.BindingDigest() {
+					t.Fatal("store did not receive the independently issued request and invocation context")
+				}
+				return vm.DurableReservationBatchReply{RequestDigest: got.BindingDigest(), DurableReservationBatchDisposition: decision}, nil
+			},
+		})
+		if calls != 1 {
+			t.Fatalf("expected exactly one store handoff, got %d: %v", calls, err)
+		}
+		return app, disposition, err
+	}
+
+	t.Run("live stock rejection", func(t *testing.T) {
+		var output bytes.Buffer
+		want := vm.DurableReservationBatchDisposition{
+			State: vm.BatchRejected, Consumption: vm.DurableConsumed,
+			Result: vm.ReservationBatchResult{Outcome: vm.ReservationInsufficientStock},
+		}
+		app, got, err := invoke(t, &output, want)
+		if err != nil || app != (vm.ReservationBatchToolResult{}) || got != want || !strings.HasSuffix(output.String(), "no_commit\n") {
+			t.Fatalf("application %+v, durable disposition %+v, error %v, output %q", app, got, err, &output)
+		}
+	})
+
+	t.Run("output fault after commit", func(t *testing.T) {
+		output := new(committedOutputFault)
+		want := vm.DurableReservationBatchDisposition{
+			State: vm.BatchCommitted, Consumption: vm.DurableConsumed,
+			Result: vm.ReservationBatchResult{
+				Outcome: vm.ReservationCommitted, Receipt: vm.ReservationBatchReceipt{ID: 89, Request: request},
+			},
+		}
+		app, got, err := invoke(t, output, want)
+		requireBatchContextFault(t, err, vm.OutputError, false)
+		if app != (vm.ReservationBatchToolResult{}) || got != want || !output.failed {
+			t.Fatalf("application %+v, durable disposition %+v, output fault %t", app, got, output.failed)
+		}
+	})
+}
