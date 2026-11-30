@@ -174,6 +174,8 @@ class ProtectedPreparationTests(unittest.TestCase):
             ("wrong executable", lambda path, data: data["measurement"].update(compilerDigest=shadow.digest(b"other"))),
             ("execution assertion", lambda path, data: data.update(confirmedUnaffected=True)),
             ("nested execution assertion", lambda path, data: data["candidate"].update(output="42\n")),
+            ("untyped diagnostic", lambda path, data: data["candidate"].update(diagnostics=["fixture diagnostic"])),
+            ("missing diagnostic fields", lambda path, data: data["candidate"].update(diagnostics=[{"code": "TYPE_ERROR"}])),
         ):
             with self.subTest(name=name):
                 self.output = self.fixture.root / name
@@ -199,6 +201,28 @@ class ProtectedPreparationTests(unittest.TestCase):
 
         self.assert_unavailable(self.prepare(runner=runner), "invalid_worker_preparation")
 
+    def test_missing_source_requires_unanalyzed_snapshot(self):
+        self.fixture.candidate_source.unlink()
+        self.provision()
+        for field, value in (
+            ("sourceVerification", "verified"),
+            ("effectComplete", True),
+            ("root", {"path": "main.splash", "module": "verification_probe", "name": "main"}),
+            ("diagnostics", [{"code": "TYPE_ERROR", "phase": "type", "severity": "error", "message": "fixture"}]),
+            ("hostImports", 1),
+        ):
+            with self.subTest(field=field):
+                self.output = self.fixture.root / field
+
+                def runner(*args):
+                    simulate_preparation(*args)
+                    report = args[-2] / PREPARATION
+                    data = json.loads(report.read_bytes())
+                    data["candidate"][field] = value
+                    shadow.write_json(report, data)
+
+                self.assert_unavailable(self.prepare(runner=runner), "invalid_worker_preparation")
+
     def test_copied_executable_must_still_match_before_publication(self):
         self.provision()
 
@@ -216,6 +240,8 @@ class ProtectedPreparationTests(unittest.TestCase):
             ("fault", FAULT, shadow.LIMITS, "ready", "failed", None),
             ("missing", None, shadow.LIMITS, "fallback", "not_run", "candidate:source_unavailable"),
             ("import", IMPORT, shadow.LIMITS, "fallback", "not_run", "candidate:source_imports_outside_closed_scope"),
+            ("diagnostic", b"module verification_probe\nfn main() { println( }\n", shadow.LIMITS,
+             "fallback", "not_run", "candidate:source_analysis_failed"),
             ("tight", shadow.SOURCE, {**shadow.LIMITS, "outputBytes": 1}, "fallback", "failed",
              "candidate:limits_outside_closed_profile"),
         ):
@@ -236,6 +262,10 @@ class ProtectedPreparationTests(unittest.TestCase):
                 self.assertEqual(replayed["replayOutcomes"]["candidate"]["status"], replay_status)
                 if reason is not None:
                     self.assertIn(reason, report["reasons"])
+                if name == "diagnostic":
+                    diagnostics = prepared["candidate"]["diagnostics"]
+                    self.assertTrue(diagnostics)
+                    self.assertTrue(all(isinstance(item["code"], str) for item in diagnostics))
 
 
 if __name__ == "__main__":

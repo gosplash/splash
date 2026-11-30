@@ -47,6 +47,7 @@ PREPARED_SIDE_FIELDS = {
 }
 MEASUREMENT_FIELDS = {"environmentDigest", "goVersion", "goos", "goarch"}
 MEASUREMENT_DIGESTS = {"harnessDigest", "compilerDigest", "runtimeDigest"}
+DIAGNOSTIC_REQUIRED_FIELDS = ("code", "phase", "severity", "message")
 
 
 def digest(data):
@@ -354,7 +355,13 @@ def check_preparation(output, snapshots, profile, limits_digest):
         verify_prepared_side(prepared, snapshot, profile, limits_digest)
         admitted = prepared["admission"] == "admitted"
         fields = PREPARED_SIDE_FIELDS | ({"bytecodeDigest"} if admitted else {"reason"})
-        if (set(prepared) != fields or not isinstance(prepared["diagnostics"], list)
+        diagnostics = prepared["diagnostics"]
+        verification = prepared["sourceVerification"]
+        if (set(prepared) != fields or not isinstance(diagnostics, list)
+                or any(not isinstance(diagnostic, dict)
+                       or any(not isinstance(diagnostic.get(field), str) for field in DIAGNOSTIC_REQUIRED_FIELDS)
+                       for diagnostic in diagnostics)
+                or verification not in ("unavailable", "verified", "indeterminate", "rejected")
                 or type(prepared["effectComplete"]) is not bool or type(prepared["approvalCapture"]) is not bool
                 or prepared["root"] not in (None, ROOT)
                 or any(type(prepared[key]) is not int or prepared[key] < 0
@@ -362,6 +369,10 @@ def check_preparation(output, snapshots, profile, limits_digest):
             raise ValueError("unexpected preparation snapshot shape")
         if not admitted:
             source = snapshot["source"].get("digest")
+            if not source and (verification != "unavailable" or diagnostics or prepared["effectComplete"]
+                               or prepared["root"] is not None or prepared["approvalCapture"]
+                               or any(prepared[key] for key in ("hostImports", "toolExports", "approvalGates"))):
+                raise ValueError("missing source reported analyzed facts")
             if (prepared["identity"] is not None
                     and (not source or prepared["identity"] != capture_identity(source, profile["analysisRulesVersion"]))):
                 raise ValueError("unavailable snapshot identity did not match the captured source")
