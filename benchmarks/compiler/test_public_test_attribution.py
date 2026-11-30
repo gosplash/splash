@@ -176,14 +176,19 @@ class PublicTestAttributionTest(unittest.TestCase):
         entry = repo / entry_path
         unlisted = entry.with_name("unlisted.splash")
         entry.rename(unlisted)
-        entry.symlink_to(unlisted.name)
-        report, _ = self.report(repo=repo)
-        warehouse = lane(report, VM_WAREHOUSE)
-        declared = next(row for row in warehouse["inputs"] if row["path"] == entry_path.as_posix())
-        self.assertEqual(declared["status"], "unavailable")
-        self.assertNotIn("digest", declared)
-        capture, = warehouse["sourceCaptures"]
-        self.assertEqual(capture["root"]["status"], "unavailable")
+        for target in (unlisted.name, entry.name):
+            with self.subTest(target=target):
+                entry.symlink_to(target)
+                try:
+                    report, _ = self.report(repo=repo)
+                    warehouse = lane(report, VM_WAREHOUSE)
+                    declared = next(row for row in warehouse["inputs"] if row["path"] == entry_path.as_posix())
+                    self.assertEqual(declared["status"], "unavailable")
+                    self.assertNotIn("digest", declared)
+                    capture, = warehouse["sourceCaptures"]
+                    self.assertEqual(capture["root"]["status"], "unavailable")
+                finally:
+                    entry.unlink()
 
     def test_emission_provenance_fields_and_manifests_agree(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -49,7 +49,7 @@ def input_records(repo, roles):
             if resolved != source or not resolved.is_file():
                 raise ValueError("declared input is not a regular file at its configured public path")
             data = resolved.read_bytes()
-        except (OSError, ValueError):
+        except (OSError, RuntimeError, ValueError):
             record["status"] = "unavailable"
         else:
             record.update(status="available", digest=digest(data))
