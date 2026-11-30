@@ -440,13 +440,14 @@ func closedVMNamedPath(path string) (string, error) {
 	return filepath.Join(parent, leaf), nil
 }
 
+var errClosedVMOutputOverlap = errors.New("evidence directory must be outside both fixture directories")
+
 func closedVMOutputPath(base, candidate, output string) (string, error) {
 	output, err := closedVMNamedPath(output)
 	if err != nil {
 		return "", err
 	}
 	parent := filepath.Dir(output)
-	overlap := errors.New("evidence directory must be outside both fixture directories")
 	var fixtures []os.FileInfo
 	for _, input := range []string{base, candidate} {
 		if info, err := os.Stat(trimClosedVMSeparators(input)); err == nil && info.IsDir() {
@@ -464,7 +465,7 @@ func closedVMOutputPath(base, candidate, output string) (string, error) {
 		}
 		relative, err := filepath.Rel(path, output)
 		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return "", overlap
+			return "", errClosedVMOutputOverlap
 		}
 	}
 	// Path spelling can differ for the same directory on case-insensitive
@@ -476,7 +477,7 @@ func closedVMOutputPath(base, candidate, output string) (string, error) {
 		}
 		for _, fixture := range fixtures {
 			if os.SameFile(info, fixture) {
-				return "", overlap
+				return "", errClosedVMOutputOverlap
 			}
 		}
 		if filepath.Dir(ancestor) == ancestor {
@@ -523,6 +524,22 @@ func runClosedVMEvidenceCommand(args []string) error {
 	root, err := os.OpenRoot(output)
 	if err != nil {
 		return fmt.Errorf("open evidence directory: %w", err)
+	}
+	created, err := root.Stat(".")
+	if err != nil {
+		return errors.Join(fmt.Errorf("inspect created evidence directory: %w", err), root.Close())
+	}
+	// A previously absent fixture can alias the new output directory under
+	// filesystem naming rules. Check both input paths before writing evidence.
+	for _, input := range args[:2] {
+		if actual, err := os.Stat(trimClosedVMSeparators(input)); err == nil && os.SameFile(actual, created) {
+			closeErr := root.Close()
+			if current, err := os.Lstat(output); err == nil && os.SameFile(current, created) {
+				// Remove only our empty directory. Never remove fixture contents.
+				return errors.Join(errClosedVMOutputOverlap, closeErr, os.Remove(output))
+			}
+			return errors.Join(errClosedVMOutputOverlap, closeErr)
+		}
 	}
 	defer root.Close()
 	measurement := measureClosedVM()

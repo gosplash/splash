@@ -316,3 +316,23 @@ func TestClosedVMEvidenceLimitsRequireExactUniqueFields(t *testing.T) {
 		}
 	}
 }
+
+func TestClosedVMEvidenceDoesNotCreateAnAbsentFixtureByAlias(t *testing.T) {
+	parent := t.TempDir()
+	probe := filepath.Join(parent, "CaseProbe")
+	if err := os.Mkdir(probe, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "caseprobe")); err != nil {
+		t.Skip("fixture filesystem distinguishes case")
+	}
+	candidate := filepath.Join(parent, "MissingFixture")
+	output := filepath.Join(parent, "missingfixture")
+	err := runClosedVMEvidenceCommand([]string{testClosedVMDir(t, closedVMFixture, "42\n", closedVMFixtureLimits, ""), candidate, output})
+	if err == nil || !strings.Contains(err.Error(), "outside both fixture directories") {
+		t.Fatalf("output must not create the selected fixture: %v", err)
+	}
+	if _, err := os.Lstat(candidate); !os.IsNotExist(err) {
+		t.Fatalf("the requested fixture should still be absent: %v", err)
+	}
+}
