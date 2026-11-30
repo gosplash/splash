@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import struct
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,11 @@ from test_protected_build import NativeBuildFixture, sha256
 
 ORACLE_IMAGE = "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3"
 ORACLE_CASE = {"args": [], "stdin": "", "stdout": "17\n"}
+
+
+def elf_fixture(machine=62):
+    identification = b"\x7fELF\x02\x01\x01" + bytes(9)
+    return identification + struct.pack("<HHI", 2, machine, 1) + bytes(40)
 
 
 class FixtureProvider:
@@ -86,7 +92,7 @@ class ProtectedPromotionTests(NativeBuildFixture):
              "user.email=reviewer@example.test", *args], stderr=subprocess.PIPE, text=True,
         ).strip()
 
-    def record_bundle(self, authorized=False):
+    def record_bundle(self, authorized=False, *, executable=None, artifact_kind="go-native-executable"):
         if authorized:
             self.entry.write_text(self.entry.read_text() + "fn receiving() needs DB.write {}\n")
             self.candidate = self.commit()
@@ -131,7 +137,7 @@ class ProtectedPromotionTests(NativeBuildFixture):
         source_artifact = emission["artifact"]
         (self.bundle / "main.go").write_bytes(source_artifact.pop("source").encode())
         (self.bundle / "go.mod").write_bytes(GO_MODULE)
-        self.executable = b"known build fixture executable\n"
+        self.executable = elf_fixture() if executable is None else executable
         (self.bundle / "splash-app").write_bytes(self.executable)
         policy, policy_digest = load_policy(self.policy_path)
         profile, profile_digest = load_profile(self.profile_path)
@@ -146,7 +152,7 @@ class ProtectedPromotionTests(NativeBuildFixture):
                 "flags": list(GO_BUILD_FLAGS), "environment": GO_ENV,
             },
             "artifact": {
-                "name": "splash-app", "kind": "go-native-executable", "size": len(self.executable),
+                "name": "splash-app", "kind": artifact_kind, "size": len(self.executable),
                 "digest": "sha256:" + sha256(self.executable),
             },
         }
@@ -296,6 +302,24 @@ class ProtectedPromotionTests(NativeBuildFixture):
         self.record_bundle()
         self.rewrite_native_receipt(lambda receipt: receipt["build"].update(goArchiveSha256="0" * 64))
         self.assert_rejected("native_bundle_mismatch")
+
+    def test_authenticated_bundle_with_incorrect_native_target_is_rejected(self):
+        self.record_bundle(executable=elf_fixture(machine=183))
+        self.assert_rejected("native_target_mismatch")
+
+    def test_authenticated_bundle_with_incorrect_artifact_kind_is_rejected(self):
+        self.record_bundle(artifact_kind="splash-bytecode")
+        self.assert_rejected("native_bundle_mismatch")
+
+    def test_executable_replaced_during_grading_is_not_staged(self):
+        self.record_bundle()
+
+        def grade_and_replace(executable, image, cases):
+            self.grade(executable, image, cases)
+            executable.chmod(0o755)
+            executable.write_bytes(elf_fixture() + b"replacement")
+
+        self.assert_rejected("graded_binary_mismatch", grade_and_replace, grading_calls=1)
 
     def test_failed_grade_and_advanced_candidate_leave_no_output(self):
         self.record_bundle()
