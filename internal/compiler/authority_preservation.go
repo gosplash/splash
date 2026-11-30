@@ -107,8 +107,8 @@ func validAnalysisID(id string) bool {
 	return err == nil
 }
 
-// EvaluateAuthorityPreservation accepts only fresh, verified captures matching
-// the contract. Incomplete evidence takes precedence over a known change.
+// EvaluateAuthorityPreservation checks the verified snapshots against the
+// contract. Incomplete evidence takes precedence over a known change.
 func EvaluateAuthorityPreservation(base, head *VerifiedProgram, contract *AuthorityPreservationContract) (AuthorityPreservationResult, error) {
 	result := AuthorityPreservationResult{
 		Verdict: AuthorityIndeterminate, Properties: []AuthorityPreservationProperty{},
