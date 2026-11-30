@@ -26,6 +26,7 @@ class AndroidEmulator:
         self.serial = serial
         self.stage = stage
         self.directory = None
+        self.api = None
 
     def run(self, *args):
         return oracle.execute([self.adb, "-s", self.serial, *args], self.stage, env=os.environ, timeout=45)
@@ -66,7 +67,8 @@ class AndroidEmulator:
         architecture = oracle.successful(self.shell("/system/bin/uname", "-m"), "Android architecture")
         if architecture.strip() != b"aarch64":
             raise ValueError("selected emulator must run Android arm64")
-        return int(api)
+        self.api = int(api)
+        return self.api
 
     def __enter__(self):
         raw = oracle.successful(
@@ -97,10 +99,20 @@ class AndroidEmulator:
         command = shlex.join([f"{self.directory}/{program}", *args])
         return f"cd {directory} && PATH='' LD_LIBRARY_PATH={directory} {command}"
 
+    def run_program(self, program, args, label):
+        result = self.completed(self.program_command(program, args), label)
+        if self.api in (24, 25):
+            # Android 7.x warns about the PIE flag on the executable and then loads it.
+            warning = (
+                f"WARNING: linker: {self.directory}/{program}: unsupported flags DT_FLAGS_1=0x8000001\n"
+            ).encode("ascii")
+            result.stderr = result.stderr.removeprefix(warning)
+        return result
+
     def embedded(self, command, _cwd):
         program, *options, artifact = command
         self.upload(artifact, "current.spb")
-        return self.completed(self.program_command(program, [*options, "current.spb"]), "Android embedded run")
+        return self.run_program(program, [*options, "current.spb"], "Android embedded run")
 
 
 def check_target(elf):
@@ -174,7 +186,9 @@ def grade(compiler, adb, serial, ndk_bin):
             oracle.grade_invoice(compiler, "consumer", stage, runtime, run_embedded=device.embedded)
             for name in ("ready.spb", "governed.spb"):
                 device.upload(stage / name, name)
-            device.confirm(device.program_command("lifecycle", ["ready.spb", "governed.spb"]), "Android C ABI lifecycle")
+            label = "Android C ABI lifecycle"
+            if oracle.successful(device.run_program("lifecycle", ["ready.spb", "governed.spb"], label), label):
+                raise ValueError(f"{label} produced unexpected output")
     print(f"Android arm64 API {api} passed native C ABI lifecycle and both public oracles with an empty runtime PATH")
 
 

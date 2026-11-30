@@ -85,6 +85,27 @@ class EmulatorTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "offline"):
                 self.device.upload(Path("/tmp/source"), "current.spb")
 
+    def test_old_bionic_removes_only_its_known_executable_advisory(self):
+        self.device.directory = "/data/local/tmp/splash-android.Abcd1234"
+        warning = (
+            b"WARNING: linker: /data/local/tmp/splash-android.Abcd1234/consumer: "
+            b"unsupported flags DT_FLAGS_1=0x8000001\n"
+        )
+        actual = b"SPLASH_VM_OUTPUT_LIMIT\n"
+        for api, diagnostic, expected in (
+            (24, warning + actual, actual),
+            (25, warning + warning + actual, warning + actual),
+            (24, warning.replace(b"consumer", b"lifecycle") + actual,
+             warning.replace(b"consumer", b"lifecycle") + actual),
+            (36, warning + actual, warning + actual),
+        ):
+            with self.subTest(api=api, diagnostic=diagnostic):
+                self.device.api = api
+                reply = subprocess.CompletedProcess([], 1, b"partial\n", diagnostic)
+                with patch.object(self.device, "completed", return_value=reply):
+                    result = self.device.run_program("consumer", ["current.spb"], "embedded")
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b"partial\n", expected))
+
     def test_remote_directory_must_match_expected_root(self):
         for path in (b"/data/local/tmp\n", b"/data/local/tmp/splash-android.abc/../x\n"):
             with self.subTest(path=path):
