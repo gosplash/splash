@@ -412,6 +412,36 @@ The primary recall denominator consists of classified behavioral failures observ
 
 Replay with `--limit 1` to verify exact root membership when the general impact list is truncated. In the CV-003 control, the one-row list omitted both Invoice callers and reduced measured raw recall from 6/6 to 4/6. Exact membership addresses that projection gap. Source-graph uncertainty and open-world execution evidence still require fallback, and all four public lanes remain required. The public fixture families cover body-only arithmetic, removed and rebound calls, record layout and VM limits, fixture-only changes, detached synthetic state, source-policy rejection, an outside-attribution command, and a surviving mutant detected by the separate sentinel.
 
+## Local closed pure-VM shadow evidence
+
+The closed lane exercises one controlled whole-program verification obligation. The rest of the public suite keeps its full-run requirements. Build a compiler from a trusted checkout, then run the independent launcher to stage the fixed public controls and retain matched evidence.
+
+```sh
+go build -trimpath -o /absolute/path/to/splash ./cmd/splash
+python3 -B benchmarks/compiler/closed_vm_evidence.py \
+  --splash /absolute/path/to/splash \
+  --output /absolute/path/to/a/new/evidence-directory
+```
+
+The launcher measures the executable independently and calls the prebuilt binary with an empty `PATH`. The individual command is `splash closed-vm-evidence BASE_DIR CANDIDATE_DIR OUTPUT_DIR [--mandatory] [--expected-executable-digest SHA256]`. The caller selects trusted fixture roots and an output parent under their control. The output directory must be new and outside both fixtures. The operating system resolves the fixture roots’ parent directories. The worker treats symlinks in the roots’ final components or in declared input paths as unavailable evidence. Once each fixture root is opened, `os.Root` confines input reads to that directory.
+
+Each fixture has the following observed paths.
+
+| Path | Role and limits |
+| --- | --- |
+| `main.splash` | The only compiler source input, at most 64 KiB. The checked root is `verification_probe.main`. |
+| `oracle.txt` | Declared oracle bytes, at most 4 KiB. The harness independently expects `42\n`. Changed or missing bytes require fallback while an admitted program still replays against the literal result. |
+| `limits.json` | Explicit execution configuration, at most 4 KiB. The supported positive profile is `{"instructions":100,"frames":4,"aggregateSlots":16,"outputBytes":32}`. Lower limits can replay under fallback. Larger, missing, and invalid limits prevent admission. |
+| `unrelated.splash` | Optional supplemental context, at most 64 KiB. It contributes only to the local input snapshot digest. |
+
+The compiler uses its ordinary parser, loader, checker, and identity rules over a private copy of the allowed source bytes. The loader denies unlisted reads, including when a real file is present on disk. The closed profile rejects every source import, including unused built-in modules. The worker verifies and lowers the whole program, checks the lowered entry and effect evidence, and rejects host imports, tool exports, and source approval metadata. The VM validates the bytecode snapshot it executes. Both sides replay that prepared artifact with empty host access and the specified VM and output limits. The source size bound applies at capture. Instruction, frame, aggregate, and output limits apply after source analysis.
+
+The command saves `proposal.json` before replay. It records the local observed snapshot and declared input digests, canonical source and analysis IDs, checked root, admission, bytecode digest, limits, and executable and platform measurements. The snapshot digest covers the four declared observations. It is separate from the compiler capture identity and any repository identity. The harness, compiler, and runtime roles share one observed executable. Go version, OS, and architecture describe the measured platform scope. The bytecode hash identifies the local structured bytecode snapshot. These measurements are local evidence for the stated run.
+
+The proposal is `unaffected` only for identical closed inputs and matched admission and artifact evidence. Any changed source byte requires replay, including an edit to an unused declaration. Changed or unavailable oracle, limits, executable pin, or admission evidence results in fallback. A mandatory obligation requires the lane even when its inputs match. The supplemental context remains outside compilation, replay, and the oracle. Every admitted side executes after the proposal is published, including when the proposal calls for fallback. Unavailable preparation is recorded as `not_run`.
+
+The worker checks the published proposal before replay and again before reporting confirmation. `replay.json` binds the proposal digest and records each execution and its bytecode and output digests. `output` is display text. `outputBase64` preserves the exact bytes, including data that is invalid UTF-8. `confirmedUnaffected` requires fresh passing executions, matching outputs, and stable published proposal and executable measurements. The result is a local shadow observation. CI and release gates still run in full. Protected staging, runtime verification, and authenticated evidence remain separate work.
+
 ## Snapshot and artifact provenance
 
 Check, inspect, and dependency reports expose `identity.sourceId` and `identity.analysisId` for one successful capture. The analysis computes them lazily from captured data.
