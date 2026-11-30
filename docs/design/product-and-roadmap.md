@@ -1,5 +1,7 @@
 # Proposed product and roadmap evolution
 
+**Historical review draft (November 2026).** The public [README](../../README.md) and [roadmap](../../ROADMAP.md) supersede this document for current positioning and capability status. The proposals and original rationale below are retained.
+
 Review draft for PRD, roadmap, README, specification, website and whitepaper changes. Public messaging establishes why Splash exists. Adoption depends on what a developer can reproduce. Engineering and research milestones establish the evidence for each public claim. The [repository assessment](repository-assessment.md) records current evidence and the [engineering plan](engineering-plan.md) sequences the work.
 
 The kickoff adopts the headline and corrects the README and website introduction. The broader adoption rollout and successor whitepaper remain proposals. The original April whitepaper text is preserved. [Architecture decision](../decisions/2026-11-26-analyzed-program-and-verification.md)

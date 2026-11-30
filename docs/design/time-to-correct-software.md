@@ -2,7 +2,7 @@
 
 Proposed experimental protocol. Time to Correct Software (TTCS) measures how long a fixed autonomous coding system takes to reach an independently accepted revision under a defined deadline and token budget. Cost to Correct Software (CTCS) measures the corresponding economic cost. Both apply to language and tooling research independently of Splash. Traditional compiler and runtime benchmarks describe the toolchain and artifact. TTCS and CTCS describe the effort of producing the artifact. Measure ordinary engineering and security-sensitive work separately. The [repository baseline](repository-assessment.md#validation-and-performance) provides component measurements. Agent efficacy remains an open question.
 
-Track B starts with the [supported subset](supported-subset.md) and [pilot harness design](ttcs-harness.md) while compiler soundness work proceeds. The harness, sealed fixtures and comparative trials remain to be built and run.
+The initial Track B plan starts with the [supported subset](supported-subset.md) and [pilot harness design](ttcs-harness.md). See the [research program](https://gosplash.dev/research/) for completed pilots and their limitations. TTCS and CTCS are task-level experimental metrics; the wider architecture is evaluated by software quality and engineering workflow outcomes, including verification, integration, reliability, and delivery.
 
 ## Language-independent harness
 

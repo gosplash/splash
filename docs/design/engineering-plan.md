@@ -1,5 +1,7 @@
 # Prioritized engineering plan
 
+**Kickoff plan (November 2026).** This records the initial implementation sequence, not a live status tracker. See the [roadmap](../../ROADMAP.md) for current capability gates and evidence; retain this plan for its original acceptance criteria and rationale.
+
 Implementation kickoff for typed backend and control-plane applications. The [audit baseline](repository-assessment.md) records pre-kickoff evidence, and the [architecture decision](../decisions/2026-11-26-analyzed-program-and-verification.md) records the selected direction and language decisions still under review.
 
 ## Implementation dependency map
