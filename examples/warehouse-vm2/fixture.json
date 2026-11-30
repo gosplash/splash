@@ -1,0 +1,16 @@
+{
+  "inventory": [[41, 4, 5], [73, 2, 6], [101, 1, 2]],
+  "orders": [
+    {"id": 11, "allow_partial": true, "lines": [[41, 3, 450], [73, 3, 2000], [41, 4, 450]]},
+    {"id": 12, "allow_partial": true, "lines": [[41, 4, 400], [555, 1, 250]]},
+    {"id": 13, "allow_partial": false, "lines": [[41, 3, 1000], [101, 1, 200]]},
+    {"id": 14, "allow_partial": true, "lines": [[41, 4, 2500], [73, 2, 2499]]},
+    {"id": 15, "allow_partial": true, "lines": [[41, 1, 100], [73, 2, 5000]]},
+    {"id": 16, "allow_partial": true, "lines": []},
+    {"id": 17, "allow_partial": true, "lines": [[101, 1, 100], [73, 0, 100]]},
+    {"id": 18, "allow_partial": true, "lines": [[101, 3, 1000], [73, 1, 1000]]},
+    {"id": 19, "allow_partial": false, "lines": [[0, 1, 100]]},
+    {"id": 20, "allow_partial": false, "lines": [[73, 1, 0]]},
+    {"id": 21, "allow_partial": true, "lines": [[41, 2, 1000]]}
+  ]
+}
