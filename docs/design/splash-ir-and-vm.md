@@ -186,6 +186,12 @@ The runtime and bound adapters remain trusted. Source verification establishes m
 
 Make deterministic execution under deterministic host inputs a design objective. Use a virtual clock, seeded randomness, in-memory state, scripted HTTP and AI responses, and request-bound test approval. A controlled scheduler can follow defined concurrency semantics. Capture reproducible execution events and consider replay when the host contracts define what must be recorded. Runtime evidence should link back to static contracts for repair without exposing classified payloads or secrets.
 
+### Internal cooperative cancellation
+
+`vm.Runtime.RunMainContext` launches the zero-argument `main` with empty host grants. It checks for cancellation before entry work and before each instruction dispatch. An observed cancellation returns the original `context.Canceled` or `context.DeadlineExceeded` error and consumes no budget for the next instruction. A nil context reports `SPLASH_VM_INVALID_INVOCATION`. Instruction, frame, and aggregate limits still apply. A running instruction can finish or report its ordinary VM fault before the next cancellation check.
+
+Cancellation belongs to one invocation. Output already written remains visible, and a synchronous writer must return before the VM can observe cancellation again. A caller that needs bounded blocking must supply a cooperating writer. The context-aware launch supplies no inventory binding or source approval. Governed adapters keep their existing invocation interfaces.
+
 ## Cross-platform execution and contracts
 
 Treat portable business logic and data contracts as IR requirements. Preserve fixed-width values, explicit typed record layouts and structured errors. Keep backend storage layouts separate from any published ABI or wire layout. Export identity, value ownership and lifetimes, cancellation and async behavior, and compatibility checks need explicit contracts before a target exposes them.
