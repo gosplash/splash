@@ -1,11 +1,13 @@
 """Measure verified invoice workflows across Rust, Go, and both Splash backends."""
 
 import argparse
+from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import json
 import math
 import os
 import platform
+import random
 import shutil
 import statistics
 import subprocess
@@ -14,7 +16,7 @@ import tempfile
 from pathlib import Path
 from time import perf_counter_ns
 
-from grade import SPLASH_DRIVER, output_mismatch, read_cases, run, stage_candidate
+from grade import MAX_INPUTS, SPLASH_DRIVER, output_mismatch, read_cases, run, stage_candidate
 
 ORACLE = Path(__file__).resolve().parent / "oracle"
 REPO = ORACLE.parents[3]
@@ -26,6 +28,31 @@ CONDITIONS = (
     ("rust-release", "rust", "rust/invoice.rs", True),
 )
 WORKFLOWS = ("static", "cold", "warm", "edit", "unchanged", "prebuilt")
+CASE_SEED = 129
+MAX_CASE_COUNT = 10_000
+
+
+def scaled_cases(base, count):
+    quantity_count, price_count, percent_count = (limit + 1 for limit in MAX_INPUTS)
+    input_count = quantity_count * price_count * percent_count
+    if not len(base) <= count <= MAX_CASE_COUNT:
+        raise ValueError(f"--case-count must be between {len(base)} and {MAX_CASE_COUNT}")
+
+    cases = base.copy()
+    original_inputs = {tuple(case["inputs"]) for case in base}
+    for value in random.Random(CASE_SEED).sample(range(input_count), count):
+        if len(cases) == count:
+            break
+        quantity_and_price, percent = divmod(value, percent_count)
+        quantity, unit_cents = divmod(quantity_and_price, price_count)
+        inputs = (quantity, unit_cents, percent)
+        if inputs in original_inputs:
+            continue
+        subtotal = quantity * unit_cents
+        discount = int((Decimal(subtotal) * percent / 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        cases.append({"name": f"scaled-{len(cases) + 1:04d}", "inputs": list(inputs),
+                      "expected": [subtotal, discount, subtotal - discount]})
+    return cases
 
 
 def static_command(lane, splash, release):
@@ -124,6 +151,9 @@ def main(argv=None):
     parser.add_argument("--splash-revision", required=True, help="source revision of the Splash compiler")
     parser.add_argument("--hardware", default=platform.processor(), help="CPU or host model label")
     parser.add_argument("--samples", type=int, default=12, help="samples per workflow and condition (default: 12)")
+    parser.add_argument("--case-count", type=int, help="extend the original oracle to a fixed case count")
+    parser.add_argument("--workflow", action="append", choices=WORKFLOWS,
+                        help="measure only this workflow (repeatable, default: all)")
     args = parser.parse_args(argv)
     if not args.splash.is_absolute():
         parser.error("--splash must be an absolute path")
@@ -133,6 +163,12 @@ def main(argv=None):
     try:
         cases_path = ORACLE / "cases.json"
         cases = read_cases(cases_path)
+        oracle_sha = hashlib.sha256(cases_path.read_bytes()).hexdigest()
+        base_oracle_sha = oracle_sha
+        if args.case_count is not None:
+            cases = scaled_cases(cases, args.case_count)
+            oracle_bytes = json.dumps(cases, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            oracle_sha = hashlib.sha256(oracle_bytes).hexdigest()
         with tempfile.TemporaryDirectory(prefix="ttcs-invoice-benchmark-") as temp:
             root = Path(temp)
             base_env = benchmark_environment(root)
@@ -163,7 +199,7 @@ def main(argv=None):
             for condition in CONDITIONS:
                 run_sample(condition, "warm")
                 run_sample(condition, "static")
-            for workflow in WORKFLOWS:
+            for workflow in dict.fromkeys(args.workflow or WORKFLOWS):
                 applicable = tuple(condition for condition in CONDITIONS
                                    if workflow != "prebuilt" or condition[0] != "splash-vm")
                 samples = {condition[0]: [] for condition in applicable}
@@ -193,11 +229,13 @@ def main(argv=None):
         "python": platform.python_version(),
         "versions": versions,
         "cases": len(cases),
-        "oracle_sha256": hashlib.sha256(cases_path.read_bytes()).hexdigest(),
+        "oracle_sha256": oracle_sha,
         "ordering": "rotate starting condition each sample within a workflow",
         "conditions": {name: measurements[name] for name, _, _, release in CONDITIONS if not release},
         "optimized_release": {name: measurements[name] for name, _, _, release in CONDITIONS if release},
     }
+    if args.case_count is not None:
+        report["case_generation"] = {"seed": CASE_SEED, "base_oracle_sha256": base_oracle_sha}
     print(json.dumps(report, indent=2))
     return 0
 

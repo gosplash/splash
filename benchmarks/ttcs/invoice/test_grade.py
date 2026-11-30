@@ -107,6 +107,23 @@ class GradeInvoiceTest(unittest.TestCase):
                     self.assertEqual(summary["median"], sample["total"])
                     self.assertEqual(summary["p95"], sample["total"])
 
+    @unittest.skipUnless(HAS_RUST, "Rust and Cargo required")
+    def test_benchmark_grades_a_reproducible_larger_edit_workload(self):
+        result = subprocess.run(
+            [sys.executable, "-B", str(HERE / "benchmark.py"), "--splash", str(self.splash),
+             "--splash-revision", subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE.parents[2], text=True).strip()
+             if (HERE.parents[2] / ".git").exists() else "archive-test-build",
+             "--case-count", "90", "--workflow", "edit", "--samples", "1"],
+            cwd=HERE.parents[2], capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["cases"], 90)
+        self.assertEqual(report["case_generation"]["seed"], 129)
+        for workflows in {**report["conditions"], **report["optimized_release"]}.values():
+            self.assertEqual(set(workflows), {"edit"})
+            self.assertEqual(len(workflows["edit"]["samples_ms"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

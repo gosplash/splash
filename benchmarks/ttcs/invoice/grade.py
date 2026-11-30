@@ -11,6 +11,7 @@ from pathlib import Path
 
 SPLASH_DRIVER = "probe.splash"
 RUST_MANIFEST = Path(__file__).resolve().parent / "rust"
+MAX_INPUTS = (10_000, 2_000, 100)
 
 
 def read_cases(path):
@@ -28,7 +29,7 @@ def read_cases(path):
         inputs = case["inputs"]
         if not isinstance(inputs, list) or len(inputs) != 3 or any(
             type(value) is not int or not 0 <= value <= limit
-            for value, limit in zip(inputs, (10_000, 2_000, 100))
+            for value, limit in zip(inputs, MAX_INPUTS)
         ):
             raise ValueError(f"{name}: expected three integer inputs within task bounds")
         expected = case["expected"]
