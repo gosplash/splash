@@ -8,6 +8,15 @@ Run the transaction conformance suite from the checkout root. It creates tempora
 python3 -B -m unittest discover -s examples/warehouse-durable-reservation -p test_reservation_store.py
 ```
 
+Run the same suite with the promoted VM worker tests from the checkout root.
+
+```sh
+go test ./examples/warehouse-governed/testdata/durable-worker
+python3 -B -m unittest discover -s examples/warehouse-durable-reservation -v
+```
+
+The worker tests collect one signed synthetic promotion through the existing protected collector and replay the unchanged Warehouse oracle. They launch separately started Go workers with the exact admitted envelope, receipt pin, trusted configuration, and an empty working directory and `PATH`. The workers verify one receipt across competing processes and restart. A separate database process verifies rollback before commit and reconciliation when the committed reply is lost.
+
 ## Supervisor interface
 
 Import `reservation_store` in the trusted supervisor. Call `create(database, stock)` with an integer SKU-to-balance mapping for a fresh database, then `register_issuer(database, issuer)` and `issue(database, request)`. Each issuer has its own unique issuance IDs. Both provisioning calls insert once and reject a duplicate. The stored issuance contains the full binary binding, including authorized request and scope, authenticated identities, expiry, and exact target.
