@@ -6,6 +6,14 @@ import (
 	"testing"
 )
 
+func TestReservationStockRejectsInvalidOpeningState(t *testing.T) {
+	for _, test := range []struct{ sku, quantity int64 }{{0, 8}, {-1, 8}, {17, -1}} {
+		if stock, err := NewReservationStock(test.sku, test.quantity); stock != nil || err == nil {
+			t.Fatalf("opening stock with SKU %d and quantity %d produced %v, %v", test.sku, test.quantity, stock, err)
+		}
+	}
+}
+
 func TestReservationStockRejectsRequestsOutsideItsOwnScope(t *testing.T) {
 	stock, err := NewReservationStock(17, 8)
 	if err != nil {

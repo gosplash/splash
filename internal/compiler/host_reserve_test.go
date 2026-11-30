@@ -11,6 +11,7 @@ import (
 	"gosplash.dev/splash/internal/hostops"
 	"gosplash.dev/splash/internal/ir"
 	"gosplash.dev/splash/internal/safety"
+	"gosplash.dev/splash/internal/vm"
 )
 
 const reservationSource = `module warehouse
@@ -112,6 +113,51 @@ func TestInventoryReservationRequiresSourceEvidenceForVMAdmission(t *testing.T) 
 		verified := verify(t, analyze(t, writeSource(t, t.TempDir(), "main.splash", src)))
 		if _, err := verified.LowerVM(); err == nil {
 			t.Fatalf("admitted a write declaration without exact evidence: %s", src)
+		}
+	}
+}
+
+func TestRoleBoundInventoryToolRequiresReadOnlyClosure(t *testing.T) {
+	source := `module warehouse
+use std/inventory as inventory
+tool fn stock(sku: Int) needs DB.read -> Int? { return inventory.lookup(sku) }
+fn commit_order(sku: Int, quantity: Int) needs DB.write -> Int? {
+    return inventory.reserve(sku, quantity)
+}
+`
+	path := writeSource(t, t.TempDir(), "warehouse.splash", source)
+	verified := verify(t, analyze(t, path))
+	permission := compiler.VMToolPermission{
+		Role: "warehouse-reader",
+		Declaration: compiler.AuthorityFunctionID{
+			Path: "warehouse.splash", Module: "warehouse", Name: "stock",
+		},
+	}
+	if tool, err := verified.BindVMTool(nil, vm.Limits{}, permission); tool != nil || err == nil ||
+		!strings.Contains(err.Error(), "SPLASH_VM_UNSUPPORTED_SOURCE") {
+		t.Fatalf("role-bound read-only binding issued %v, error %v", tool, err)
+	}
+}
+
+func TestInventoryReservationRejectsDuplicateHostImportsInEachRepresentation(t *testing.T) {
+	path := writeSource(t, t.TempDir(), "main.splash", reservationSource)
+	verified := verify(t, analyze(t, path))
+	program, err := verified.LowerVM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := bytecode.Lower(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	program.HostImports = append(program.HostImports, program.HostImports[0])
+	code.HostImports = append(code.HostImports, code.HostImports[0])
+	for _, validate := range []func() error{
+		func() error { return ir.Validate(program) },
+		func() error { return bytecode.Validate(code) },
+	} {
+		if err := validate(); err == nil || !strings.Contains(err.Error(), "duplicate host import") {
+			t.Fatalf("duplicate import validation = %v", err)
 		}
 	}
 }
