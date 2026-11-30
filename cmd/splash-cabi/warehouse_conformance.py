@@ -62,51 +62,26 @@ def cmdbuild(command, *, cwd, env=None, timeout=120):
     subprocess.run(command, cwd=cwd, env=env, timeout=timeout, check=True)
 
 
-def absolute_package_dir(path):
-    if not path.is_absolute():
-        raise ValueError(f"expected an absolute package directory, got {path}")
-    package = path.resolve(strict=True)
-    if not package.is_dir():
-        raise ValueError(f"expected a package directory, got {package}")
-    return package
-
-
-def require_package_file(package, name):
-    path = package / name
-    if path.is_symlink() or not path.is_file() or not path.resolve(strict=True).is_relative_to(package):
-        raise ValueError(f"expected a regular file in the package at {path}")
-    return path
-
-
-def build_clients(root, *, c_only, package=None):
+def build_clients(root, *, c_only):
     mac = platform.system() == "Darwin"
     cc = ["xcrun", "clang"] if mac else ["cc", "-pthread"]
-    if package is None:
-        env = {**os.environ, "CGO_ENABLED": "1", "GOTOOLCHAIN": "local", "GOENV": "off", "GOFLAGS": "",
-               "GOWORK": "off", "GOPROXY": "off", "GOSUMDB": "off"}
-        includes = PACKAGE
-        library = root / "libsplash.a"
-        cmdbuild(["go", "build", "-trimpath", "-tags=splash_c_abi,splash_warehouse_c_abi",
-                  "-buildmode=c-archive", "-o", library, "./cmd/splash-cabi"], cwd=REPO, env=env)
-    else:
-        includes = require_package_file(package, "include/splash_warehouse.h").parent
-        library = require_package_file(package, "lib/libsplash_warehouse.a" if mac else "lib/libsplash_warehouse.so")
-        if mac and not c_only:
-            require_package_file(package, "include/module.modulemap")
-        if not mac:
-            cc += ["-Xlinker", "-rpath", "-Xlinker", str(library.parent)]
+    env = {**os.environ, "CGO_ENABLED": "1", "GOTOOLCHAIN": "local", "GOENV": "off", "GOFLAGS": "",
+           "GOWORK": "off", "GOPROXY": "off", "GOSUMDB": "off"}
+    includes = PACKAGE
+    library = root / "libsplash.a"
+    cmdbuild(["go", "build", "-trimpath", "-tags=splash_c_abi,splash_warehouse_c_abi",
+              "-buildmode=c-archive", "-o", library, "./cmd/splash-cabi"], cwd=REPO, env=env)
     c_client = root / "warehouse-c"
     cmdbuild([*cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", includes,
               PACKAGE / "testdata/warehouse.c", library, "-o", c_client], cwd=root)
     if c_only:
         return c_client, None
-    if package is None:
-        includes = root / "module"
-        includes.mkdir()
-        shutil.copyfile(PACKAGE / "splash_warehouse.h", includes / "splash_warehouse.h")
-        (includes / "module.modulemap").write_text(
-            'module SplashWarehouseABI { header "splash_warehouse.h" export * }\n', encoding="ascii",
-        )
+    includes = root / "module"
+    includes.mkdir()
+    shutil.copyfile(PACKAGE / "splash_warehouse.h", includes / "splash_warehouse.h")
+    (includes / "module.modulemap").write_text(
+        'module SplashWarehouseABI { header "splash_warehouse.h" export * }\n', encoding="ascii",
+    )
     swift_client = root / "warehouse-swift"
     cmdbuild(["swiftc", "-warnings-as-errors", "-I", includes, REPO / "bindings/swift/testdata/WarehouseGoverned.swift",
               library, "-o", swift_client], cwd=root)
@@ -264,18 +239,14 @@ def verify_durable_host(root, runtime, client, envelope, issued, digest, *, labe
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--c-only", action="store_true", help="run the direct C host without the macOS Swift client")
-    parser.add_argument("--package-dir", type=Path, help="absolute path to the extracted governed runtime package")
     args = parser.parse_args(argv)
     host = (platform.system(), platform.machine())
     if not args.c_only and host != ("Darwin", "arm64"):
         parser.error("Swift governed conformance requires macOS arm64")
     try:
-        package = absolute_package_dir(args.package_dir) if args.package_dir is not None else None
-        if package is not None and host not in (("Darwin", "arm64"), ("Linux", "aarch64")):
-            raise ValueError("governed runtime packages require macOS or Linux arm64")
         with TemporaryDirectory(prefix="splash-warehouse-ffi-") as temporary:
             root = Path(temporary).resolve()
-            c_client, swift_client = build_clients(root, c_only=args.c_only, package=package)
+            c_client, swift_client = build_clients(root, c_only=args.c_only)
             envelope, target = stage_promotion(root)
             issued = issued_order(target)
             digest = reservation_store.binding_digest(issued)

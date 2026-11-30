@@ -21,6 +21,22 @@ splash approvals <file.splash>     # print approval-gated functions + callers
 
 ---
 
+## Warehouse package experiment
+
+The governed desktop ZIP and iOS XCFramework were experiment artifacts. Reproduce them in clean detached worktrees at the pinned source revisions. Each checkout contains the producer, receiver, manifest format and verification instructions.
+
+| Experiment | Reproduction source | Run |
+| --- | --- | --- |
+| macOS and Linux arm64 ZIP | [Desktop instructions at `1f13514`](https://github.com/gosplash/splash/blob/1f135141f7eff0e9b9dff2a29695f5e4df288010/bindings/README.md#governed-warehouse-desktop-packages) | [Hosted build and attestation](https://github.com/gosplash/splash/actions/runs/46518988728) |
+| iOS arm64 XCFramework | [iOS instructions at `aa29906`](https://github.com/gosplash/splash/blob/aa29906e4b15feb9a9fe144c0941227627e70151/bindings/swift/README.md#governed-warehouse-xcframework) | [Hosted run failed before producing an attested ZIP](https://github.com/gosplash/splash/actions/runs/46532234191) |
+
+```sh
+git worktree add --detach ../splash-warehouse-desktop 1f135141f7eff0e9b9dff2a29695f5e4df288010
+git worktree add --detach ../splash-warehouse-ios aa29906e4b15feb9a9fe144c0941227627e70151
+```
+
+The locally built iOS ZIP linked both slices and passed the simulator oracle. The package receiver experiments use simulated GitHub promotion metadata for invocation. The [current Splash runtime packages](../bindings/README.md) cover the closed VM profile.
+
 ## 01 · hello
 
 **`hello/hello.splash`** — the simplest Splash program.

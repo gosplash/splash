@@ -27,11 +27,11 @@ A prebuilt Splash binary executes the admitted VM subset, including closed porta
 
 Source verification, backend admission, bytecode validation, runtime authorization and functional correctness establish different properties. None is a substitute for the others.
 
-## Next: three application milestones
+## Runtime milestones
 
-The runtime roadmap is organized around complete, independently graded applications rather than an open-ended list of language features. Warehouse is the acceptance workload; the existing reference invoice and Warehouse behavior should remain regression oracles throughout. Promote reference fixtures and reproducible instructions into the repository as the demonstrations mature.
+The runtime roadmap tracks independently verifiable Splash capabilities. Invoice and Warehouse provide measured example workloads and regression oracles. Keep the exact sources, fixtures and reproduction instructions for published evidence.
 
-### 1. Warehouse VM 2.0 — independent application execution
+### 1. Independent application execution
 
 The VM supports aggregate composition and allocation accounting, unit and one-payload enums, exhaustive matching, and checked Result construction and propagation. The independently graded [standalone Warehouse example](examples/warehouse-vm2/README.md) uses immutable stock records, unit-enum fulfillment states, checked Results and propagation.
 
@@ -42,25 +42,25 @@ The VM supports aggregate composition and allocation accounting, unit and one-pa
 
 **Exit evidence:** Run with Go absent from `PATH`. Preserve the existing 22 single-order cases and sequential four-order inventory scenario. Independently grade multi-line allocations, insufficient stock, typed failures, monetary totals, inventory conservation and deterministic output. Record source-to-result latency, allocations and exact budget-boundary behavior.
 
-### 2. Warehouse Governed — independent stateful execution
+### 2. Governed stateful execution
 
 **Status:** The standalone Warehouse Governed example runs checked planning, scoped reads, and atomic commitment in the VM. The durable reference adds separate issuance and a trusted SQLite adapter for the public typed Go committer. The Go backend delegates source approval to its demonstration host adapter. [Governed example](examples/warehouse-governed/) · [Durable reservation reference](examples/warehouse-durable-reservation/)
 
 - The verified read-only and typed commit tools use checked exports bound to exact declarations and roles (VM-007). Extend callable entry points while preserving checked scope and visibility.
-- The typed operation registry carries scoped `inventory.lookup` (`DB.read`), `inventory.reserve` and `inventory.reserve_batch` (`DB.write`) through IR and bytecode (VM-008). Add `inventory.release` with the same default-deny invocation model and checked request and result types.
+- The typed operation registry carries scoped `inventory.lookup` (`DB.read`), `inventory.reserve` and `inventory.reserve_batch` (`DB.write`) through IR and bytecode (VM-008). Require the default-deny invocation model and checked request and result types for admitted operations.
 - Request-bound approvals cover scoped inventory operations and checked `Int -> Int` source declarations (VM-009 / AUTH-005). The typed SQLite reference binds issuance to the promoted artifact and verifies replay protection across worker processes and restarts. Its typed promotion metadata is synthetic. Hosted validation under separate administration and cross-host durability require separate evidence. [VM source approval](docs/design/splash-ir-and-vm.md#source-level-approval) · [Cross-process conformance #131](https://github.com/gosplash/splash/pull/131)
-- The example commits multi-line Warehouse orders with one atomic reservation. Specify partial fulfillment and compensation separately.
+- Test atomic host operations and preserve explicit business failures when a reservation cannot be fulfilled.
 - Extend runtime resource accounting, cancellation and auditable host decisions (VM-010). A trusted adapter must honor its declared resource, failure and side-effect contract; validating a returned value does not undo a completed mutation.
 
 **Exit evidence:** Execute the governed workflow entirely through the Splash VM without generating Go. Independently grade dispatched operations, resulting inventory state and audit events. Demonstrate no dispatch or governed mutation on missing grants, wrong scopes, invalid requests, exhausted pre-dispatch budgets and denied, mismatched or replayed approvals. Test business failure, atomicity, cancellation and adapter failure under a documented trust model.
 
-### 3. Portable Warehouse — independent distribution and embedding
+### 3. Portable artifacts and embedding
 
-**Status:** Closed VM artifacts are experimental. Protected loading and typed Go invocation are implemented for the governed Warehouse profile. Broader distribution depends on repeatable protected promotion and packaging evidence. [Governed artifact profile](internal/bytecode/governed-artifact.md) · [Typed protected admission #129](https://github.com/gosplash/splash/pull/129)
+**Status:** Closed VM artifacts are experimental. Protected loading and typed Go invocation are implemented for the governed Warehouse profile. Broader governed distribution depends on repeatable protected promotion and packaging evidence at the artifact boundary. [Governed artifact profile](internal/bytecode/governed-artifact.md) · [Typed protected admission #129](https://github.com/gosplash/splash/pull/129)
 
 - The closed v1 format validates structure, types and operands within format and validation-work bounds. The governed profiles validate admitted typed imports and role-bound exports. The runtime applies execution limits at invocation (VM-011). [Closed application artifact format](internal/bytecode/closed-artifact.md) · [Governed artifact profiles](internal/bytecode/governed-artifact.md)
 - Link the approved source closure, exact verifier, policy rules, build inputs and executable bytes. Require protected reanalysis or authenticated evidence for governed loading; an artifact cannot establish its own trust merely by carrying a manifest.
-- The public Go embedding API runs closed applications and admits typed governed Warehouse operations under trusted invocation grants (VM-012). Closed Swift conformance covers macOS arm64, iOS Simulator and a physical iPhone 17. Kotlin/JVM conformance covers macOS arm64 and Linux arm64. Android arm64 native shell and APK/JNI conformance passed on API 24 and 36 emulators. A closed Android arm64 AAR also ran in separate debug and R8-minified Gradle apps on both API levels. Hosted publisher provenance is verified for closed macOS arm64 and Linux arm64 packages. The hosted workflow can also attest the Android AAR, with separate emulator replay of the authenticated download. The opt-in C ABI and Swift conformance host exercise profile-3 commits with a trusted SQLite adapter on macOS arm64. Governed Kotlin/JVM exercises the same protected profile-3 handoff and SQLite store on macOS and Linux arm64. Governed desktop ZIPs include the v1 Warehouse ABI and Kotlin binding, with fresh extraction graded by the native receivers. The governed iOS Simulator probe exercises a profile-3 commit and restart denial against an in-app SQLite adapter. Governed Android instrumentation exercises the same profile-3 commit and restart denial on arm64 API 24 and 36 emulators. The governed iOS XCFramework packages both arm64 slices with a receiver that links the device archive and runs the simulator cases from the extracted library. Governed iPhone hardware, physical Android replay and governed Android distribution remain open. [Closed Go embedding](docs/design/splash-ir-and-vm.md#closed-go-embedding) · [Swift conformance](bindings/swift/README.md) · [Android APK #145](https://github.com/gosplash/splash/pull/145) · [Authenticated runtime packages](bindings/README.md)
+- The Go embedding API runs closed applications (VM-012). Closed conformance covers macOS arm64, Linux arm64, iOS Simulator and a physical iPhone 17 through the documented Swift, Kotlin/JVM and C entry points. Android arm64 native shell, signed APK/JNI and separate Gradle consumers cover API 24 and 36 emulators. Hosted publisher provenance and authenticated package replay cover the documented closed packages. The current governed embedding API is specific to the Warehouse profile. Source-built conformance covers C and Swift on macOS, Kotlin/JVM on macOS and Linux arm64, iOS Simulator and Android arm64 API 24 and 36 emulators. The [pinned Warehouse package experiment](examples/README.md#warehouse-package-experiment) records the desktop and iOS packaging evidence separately. [Closed Go embedding](docs/design/splash-ir-and-vm.md#closed-go-embedding) · [Authenticated runtime packages](bindings/README.md)
 - Evaluate the VM as the preferred execution path for supported programs (VM-013). Retain Go for transitional compatibility and differential testing until the supported replacement is established.
 
 **Exit evidence:** Run the same independent application oracle through source execution, validated artifact loading and the embedding API. Reject corrupt, mismatched, stale and untrusted artifacts and invalid invocation values. Demonstrate equivalent supported behavior, bounded resource use and reproducible packaging across supported platforms.
@@ -123,8 +123,8 @@ Maintain fast deterministic feedback as verification and runtime coverage expand
 | Horizon | Proposed capability gate |
 | --- | --- |
 | Current experimental prerelease | [v0.1.0-experimental.2](https://github.com/gosplash/splash/releases/tag/v0.1.0-experimental.2) is published from `5d7d92c`. The tag and all five public executable downloads were verified against the approved build matrix. |
-| v0.2 target | Warehouse VM 2.0 and a governed VM vertical slice with explicit host grants and tested approval and denial. Validate the exact release candidate and downloadable binaries against the independent oracles. Document the scope of the governed artifact and SQLite reference, including which evidence is local or synthetic. |
-| Subsequent releases | Portable Warehouse, protected deployment evidence, embedding and progressively broader application integrations. Decide version boundaries using conformance and adoption evidence rather than dates. |
+| v0.2 target | Independent standalone execution and a governed VM slice with explicit host grants and tested approval and denial. Validate the exact release candidate and downloadable binaries against independent oracles. Document the supported governed artifact scope and the local or synthetic evidence. |
+| Subsequent releases | Portable artifacts, protected deployment evidence, embedding and progressively broader application integrations. Decide version boundaries using conformance and adoption evidence rather than dates. |
 
 These are proposed release gates, not commitments to a release date or a production-grade security guarantee.
 

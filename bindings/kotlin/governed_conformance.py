@@ -18,8 +18,7 @@ from conformance import (
 
 sys.path.insert(0, str(REPO / "cmd/splash-cabi"))
 from warehouse_conformance import (
-    NO_PATH, absolute_package_dir, executable, issued_order, require_package_file, reservation_store, stage_promotion,
-    verify_durable_host,
+    NO_PATH, executable, issued_order, reservation_store, stage_promotion, verify_durable_host,
 )
 from test_worker_integration import run_adapter
 
@@ -67,30 +66,23 @@ def reserve_fixture(*, race):
     ])))
 
 
-def build_receiver(root, java_home, kotlinc, target, package=None):
+def build_receiver(root, java_home, kotlinc, target):
     env = {
         **os.environ, "JAVA_HOME": str(java_home), "CGO_ENABLED": "1", "GOTOOLCHAIN": "local",
         "GOOS": target.goos, "GOARCH": "arm64", "GOENV": "off", "GOFLAGS": "", "GOWORK": "off",
         "GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off",
     }
-    closed = None
-    if package is None:
-        includes = REPO / "cmd/splash-cabi"
-        governed_library = root / f"libsplash_warehouse{target.shared_suffix}"
-        binding = root / "SplashWarehouse.jar"
-        closed = root / f"libsplash_closed{target.shared_suffix}"
-    else:
-        includes = require_package_file(package, "include/splash_warehouse.h").parent
-        governed_library = require_package_file(package, f"lib/libsplash_warehouse{target.shared_suffix}")
-        binding = require_package_file(package, "kotlin/SplashWarehouse.jar")
+    includes = REPO / "cmd/splash-cabi"
+    governed_library = root / f"libsplash_warehouse{target.shared_suffix}"
+    binding = root / "SplashWarehouse.jar"
+    closed = root / f"libsplash_closed{target.shared_suffix}"
 
     java = java_home / "bin/java"
     verify_toolchains(java, kotlinc, root, env, target)
-    if closed is not None:
-        for library, tags in ((governed_library, "splash_c_abi,splash_warehouse_c_abi"), (closed, "splash_c_abi")):
-            command = ["go", "build", "-trimpath", f"-tags={tags}", "-buildmode=c-shared", "-o", library,
-                       "./cmd/splash-cabi"]
-            subprocess.run(command, cwd=REPO, env=env, check=True, timeout=120)
+    for library, tags in ((governed_library, "splash_c_abi,splash_warehouse_c_abi"), (closed, "splash_c_abi")):
+        command = ["go", "build", "-trimpath", f"-tags={tags}", "-buildmode=c-shared", "-o", library,
+                   "./cmd/splash-cabi"]
+        subprocess.run(command, cwd=REPO, env=env, check=True, timeout=120)
     probe = root / "warehouse-layout"
     cc = [*target.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", includes]
     subprocess.run([*cc, PACKAGE / "testdata/warehouse_layout.c", "-o", probe], cwd=root, check=True, timeout=60)
@@ -102,17 +94,13 @@ def build_receiver(root, java_home, kotlinc, target, package=None):
                       encoding="ascii")
     subprocess.run([*cc, *target.shared_flags, source, "-o", wrong_version], cwd=root, check=True, timeout=60)
     kotlin = compiler_options(java_home, kotlinc)
-    if package is None:
-        build_warehouse_binding(binding, kotlin, env)
+    build_warehouse_binding(binding, kotlin, env)
     client = root / "consumer.jar"
     subprocess.run([*kotlin, f"-Xfriend-paths={binding}", "-classpath", binding, "-include-runtime",
                     PACKAGE / "testdata/WarehouseConsumer.kt", "-d", client], cwd=root, env=env, check=True, timeout=120)
     command = [java, *NATIVE_ACCESS, "-Xmx64m", "-cp", f"{client}{os.pathsep}{binding}",
                "dev.gosplash.warehouse.WarehouseConsumerKt"]
-    controls = [["--layout", governed_library, layout]]
-    if closed is not None:
-        controls.append(["--closed", closed])
-    controls.append(["--wrong-version", wrong_version])
+    controls = [["--layout", governed_library, layout], ["--closed", closed], ["--wrong-version", wrong_version]]
     for args in controls:
         output = executable([*command, *args], cwd=root, env=NO_PATH)
         if output:
@@ -128,16 +116,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--java-home", required=True, type=Path, help="absolute path to the pinned Temurin JDK")
     parser.add_argument("--kotlinc", required=True, type=Path, help="absolute path to the pinned Kotlin compiler")
-    parser.add_argument("--package-dir", type=Path, help="absolute path to the extracted governed runtime package")
     args = parser.parse_args(argv)
     target = TARGETS.get((platform.system(), platform.machine()))
     if target is None:
         parser.error("governed Kotlin/JVM conformance requires macOS or Linux arm64")
     try:
-        package = absolute_package_dir(args.package_dir) if args.package_dir is not None else None
         with TemporaryDirectory(prefix="splash-kotlin-warehouse-") as temporary:
             root = Path(temporary).resolve()
-            client = build_receiver(root, absolute_path(args.java_home), absolute_path(args.kotlinc), target, package)
+            client = build_receiver(root, absolute_path(args.java_home), absolute_path(args.kotlinc), target)
             envelope, target_pins = stage_promotion(root)
             issued = issued_order(target_pins)
             digest = reservation_store.binding_digest(issued)
