@@ -3,6 +3,7 @@
 import json
 import shutil
 import stat
+import struct
 import zlib
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 
@@ -133,6 +134,17 @@ def validate_native(bundle, review, profile):
     )
 
 
+def check_native_target(executable):
+    with executable.open("rb") as artifact:
+        header = artifact.read(64)
+    # The native profile requires an ELF64 little-endian executable for x86-64.
+    if len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01" or header[7] not in (0, 3):
+        raise ReviewFailure("native_target_mismatch")
+    elf_type, machine, version = struct.unpack_from("<HHI", header, 16)
+    if elf_type not in (2, 3) or machine != 62 or version != 1:
+        raise ReviewFailure("native_target_mismatch")
+
+
 def verify_bundle(bundle, config, candidate, review_objects, controls):
     revision = config["reviewRevision"]
     controls.mkdir()
@@ -153,6 +165,7 @@ def verify_bundle(bundle, config, candidate, review_objects, controls):
                           ref, digest_file(signers))
         if (bundle / "integration-receipt.json").read_bytes() != canonical_json(link):
             raise ReviewFailure("integration_receipt_mismatch")
+        check_native_target(bundle / BINARY_NAME)
     except (AttributeError, KeyError, RecursionError, TypeError, ValueError) as err:
         raise ReviewFailure("invalid_bundle_evidence") from err
     return link

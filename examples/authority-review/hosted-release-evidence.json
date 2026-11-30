@@ -1,0 +1,599 @@
+{
+  "schemaVersion": 1,
+  "compiler": {
+    "revision": "dafaf2119b61d92ed7a11527c7a1cae42e0ffbab",
+    "tree": "d0a052a170df3205c1bfbd1362610eed007a6db3",
+    "verifierSha256": "sha256:ceb58aedff33426b664f4dc58b1339cfd58fdfabb427751fbf395e498e170745",
+    "verifierRelease": "https://github.com/gosplash/splash-release-candidate-fixture/releases/tag/auth004-verifier-dafaf21"
+  },
+  "repositories": {
+    "candidate": {
+      "name": "gosplash/splash-release-candidate-fixture",
+      "id": 1477282883,
+      "main": "06869437add7fbedde7726c9508144b66ad8eb5a",
+      "mainProtected": false
+    },
+    "review": {
+      "name": "gosplash/splash-release-review-fixture",
+      "id": 1477283216,
+      "main": "f75ced70a0570337d879877feace416177de0feb",
+      "mainProtected": true
+    },
+    "promotion": {
+      "name": "gosplash/splash-release-promotion-fixture",
+      "id": 1477283207,
+      "main": "4621a5cf426df4868598f256b7709f2a228f423b",
+      "mainProtected": true
+    }
+  },
+  "archiveReadControl": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46342741873",
+  "runs": {
+    "hosted-preserving-integration": {
+      "runId": 46342795286,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46342795286",
+      "workflow": ".github/workflows/integration-build.yml",
+      "workflowId": 435169180,
+      "workflowRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15342409874,
+        "name": "splash-integration-build",
+        "digest": "sha256:c7ee0422f0b2ee1852433cfde22208fa2881cdbca4a9caa3c2ecb3a6f59b84cb",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46342795286/artifacts/15342409874"
+      },
+      "receipt": {
+        "candidateCommit": "baffab5a210fac0512b4198e1a7bbd7b7dbb1db7",
+        "candidateAnalysisId": "splash-analysis-v1:sha256:d407dfe272a9735e124a08519efebeb60296b0af19d0588953e3f5bc40112c28",
+        "reviewRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+        "verdict": "preserved",
+        "contractId": "splash-preservation-contract-v2:sha256:20e1284696030336bc2a99ca6f2432109ffb0934302e3f84516fdf06ed04f347",
+        "integrationId": "splash-integration-v1:sha256:67cd57b9da0fe8074f479780782766ace1709bab52e967d0b5b2dd8e8d0e26e8",
+        "sourcePolicySha256": "20f0bf5eb965d60f5a284c96258fd8834efbb236f083047dfb46b07025ef166f",
+        "signerPolicySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "buildProfileSha256": "d7697e7687b1c9de894c9dd58206b686ae7ba7e63c3a8d305e5801d5feadbff9"
+      },
+      "executableSha256": "sha256:2332b9064b251203e767e64807e1178223d33d6158d021953c28b1632897dcfc"
+    },
+    "hosted-repeat-integration": {
+      "runId": 46342798759,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46342798759",
+      "workflow": ".github/workflows/integration-build.yml",
+      "workflowId": 435169180,
+      "workflowRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15341854726,
+        "name": "splash-integration-build",
+        "digest": "sha256:f00d128e0361c5606ca91bf1e2b2dfca8cb88a8f7478fe5a7e517d95a99e829e",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46342798759/artifacts/15341854726"
+      },
+      "receipt": {
+        "candidateCommit": "baffab5a210fac0512b4198e1a7bbd7b7dbb1db7",
+        "candidateAnalysisId": "splash-analysis-v1:sha256:d407dfe272a9735e124a08519efebeb60296b0af19d0588953e3f5bc40112c28",
+        "reviewRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+        "verdict": "preserved",
+        "contractId": "splash-preservation-contract-v2:sha256:20e1284696030336bc2a99ca6f2432109ffb0934302e3f84516fdf06ed04f347",
+        "integrationId": "splash-integration-v1:sha256:00f5d36e5ed14a40c99db818a3c86beaa0fafd561c6d130f72dd48892b17f513",
+        "sourcePolicySha256": "20f0bf5eb965d60f5a284c96258fd8834efbb236f083047dfb46b07025ef166f",
+        "signerPolicySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "buildProfileSha256": "d7697e7687b1c9de894c9dd58206b686ae7ba7e63c3a8d305e5801d5feadbff9"
+      },
+      "executableSha256": "sha256:2332b9064b251203e767e64807e1178223d33d6158d021953c28b1632897dcfc"
+    },
+    "promote-preservation": {
+      "runId": 46343073763,
+      "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46343073763",
+      "workflow": ".github/workflows/native-promotion.yml",
+      "workflowId": 435169979,
+      "workflowRevision": "db68eff0bcffe6009c39569cc0e68bf9d193ab57",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15343520116,
+        "name": "splash-promoted-native",
+        "digest": "sha256:218c3bb0fc21414e46b1978b074982e352fad9c9c413924a0ae6c554910faf6c",
+        "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46343073763/artifacts/15343520116"
+      },
+      "receipt": {
+        "candidateCommit": "baffab5a210fac0512b4198e1a7bbd7b7dbb1db7",
+        "reviewRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+        "reviewVerdict": "preserved",
+        "contractId": "splash-preservation-contract-v2:sha256:20e1284696030336bc2a99ca6f2432109ffb0934302e3f84516fdf06ed04f347",
+        "integrationId": "splash-integration-v1:sha256:67cd57b9da0fe8074f479780782766ace1709bab52e967d0b5b2dd8e8d0e26e8",
+        "promotionId": "splash-promotion-v1:sha256:a9781c283143ccabe02ecc05149e616c7e673149355b56378521a302b35ed9ee",
+        "runId": 46342795286,
+        "artifactId": 15342409874,
+        "archiveDigest": "sha256:c7ee0422f0b2ee1852433cfde22208fa2881cdbca4a9caa3c2ecb3a6f59b84cb",
+        "oracleSha256": "e7acb9b635fc25f27eb2f32838c72c648d4fa7369051fee14a07b23696eb03f8"
+      },
+      "executableSha256": "sha256:2332b9064b251203e767e64807e1178223d33d6158d021953c28b1632897dcfc"
+    },
+    "reject-association": {
+      "runId": 46343076904,
+      "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46343076904",
+      "workflow": ".github/workflows/native-promotion.yml",
+      "workflowId": 435169979,
+      "workflowRevision": "db68eff0bcffe6009c39569cc0e68bf9d193ab57",
+      "conclusion": "failure",
+      "diagnostic": "artifact_metadata_mismatch",
+      "artifact": null
+    },
+    "review-component-inventory": {
+      "runId": 46342971283,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46342971283",
+      "workflow": ".github/workflows/authority-review.yml",
+      "workflowId": 435169179,
+      "workflowRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15343305407,
+        "name": "splash-authority-review",
+        "digest": "sha256:aee4ef31508df04effcfdf8399cb397456527f5dd60ab030f4883512cc675f8a",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46342971283/artifacts/15343305407"
+      },
+      "reviewVerdict": "preserved",
+      "candidateCommit": "d66feccf235c6739137f34db9c09fbea106ad924",
+      "selectedProperties": [
+        {
+          "property": "privilegedReachability",
+          "status": "unchanged",
+          "complete": true
+        }
+      ]
+    },
+    "review-component-supplier": {
+      "runId": 46342974562,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46342974562",
+      "workflow": ".github/workflows/authority-review.yml",
+      "workflowId": 435169179,
+      "workflowRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15342464925,
+        "name": "splash-authority-review",
+        "digest": "sha256:c17ba54b83975bbdea4927ed8d3be8f1fea47bd85c0d392254fb5ef85af4839e",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46342974562/artifacts/15342464925"
+      },
+      "reviewVerdict": "preserved",
+      "candidateCommit": "a8eab89c6b813676abc0c9b595a99be9be06a872",
+      "selectedProperties": [
+        {
+          "property": "privilegedReachability",
+          "status": "unchanged",
+          "complete": true
+        }
+      ]
+    },
+    "reject-outside": {
+      "runId": 46343201923,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343201923",
+      "workflow": ".github/workflows/integration-build.yml",
+      "workflowId": 435169180,
+      "workflowRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+      "conclusion": "failure",
+      "diagnostic": "out_of_scope_change",
+      "artifact": null
+    },
+    "integrate-wrong-result": {
+      "runId": 46343256960,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343256960",
+      "workflow": ".github/workflows/integration-build.yml",
+      "workflowId": 435169180,
+      "workflowRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15342738426,
+        "name": "splash-integration-build",
+        "digest": "sha256:806e658d3dbbf6820078995bd764f44f5dd0fa7c9e290d51f1a057fb3b2152bf",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343256960/artifacts/15342738426"
+      },
+      "receipt": {
+        "candidateCommit": "ae761268a046cc9795b25a024b71682548b9a863",
+        "candidateAnalysisId": "splash-analysis-v1:sha256:50d60990a1e5ad778e100f149e0b100fbcd92ec3c0ec0374d1329977cac2aa7e",
+        "reviewRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+        "verdict": "preserved",
+        "contractId": "splash-preservation-contract-v2:sha256:d3fc923d3da2c89a0c6a632d69ea0cfdba46aacc92ed04850e2450994d30dba2",
+        "integrationId": "splash-integration-v1:sha256:143e7a998e89d7be0dfdfc1d3e18a6255acf6f17738ce44636a5e5da6e71764e",
+        "sourcePolicySha256": "20f0bf5eb965d60f5a284c96258fd8834efbb236f083047dfb46b07025ef166f",
+        "signerPolicySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "buildProfileSha256": "d7697e7687b1c9de894c9dd58206b686ae7ba7e63c3a8d305e5801d5feadbff9"
+      },
+      "executableSha256": "sha256:03a3af6a73707b0f90f1c1d7ea28a133e640d0125c20d9f33bcf05548745e7e4"
+    },
+    "reject-older-commit": {
+      "runId": 46343259388,
+      "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46343259388",
+      "workflow": ".github/workflows/native-promotion.yml",
+      "workflowId": 435169979,
+      "workflowRevision": "db68eff0bcffe6009c39569cc0e68bf9d193ab57",
+      "conclusion": "failure",
+      "diagnostic": "integration_receipt_mismatch",
+      "artifact": null
+    },
+    "reject-functional-oracle": {
+      "runId": 46343450419,
+      "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46343450419",
+      "workflow": ".github/workflows/native-promotion.yml",
+      "workflowId": 435169979,
+      "workflowRevision": "db68eff0bcffe6009c39569cc0e68bf9d193ab57",
+      "conclusion": "failure",
+      "diagnostic": "oracle_failed",
+      "artifact": null
+    },
+    "unsigned-combined-review": {
+      "runId": 46343305174,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343305174",
+      "workflow": ".github/workflows/authority-review.yml",
+      "workflowId": 435169179,
+      "workflowRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+      "conclusion": "failure",
+      "artifact": {
+        "id": 15343695225,
+        "name": "splash-authority-review",
+        "digest": "sha256:1c009134fd75a18752a81ac2430aa63c76cc4351e9bf0aa4fe96a30315798a2b",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343305174/artifacts/15343695225"
+      },
+      "reviewVerdict": "review_required",
+      "candidateCommit": "f0800c79c50f99663d3920b2098c6dd0b7a66b18",
+      "selectedProperties": [
+        {
+          "property": "privilegedReachability",
+          "status": "changed",
+          "complete": true
+        }
+      ]
+    },
+    "unsigned-same-source-review": {
+      "runId": 46343307656,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343307656",
+      "workflow": ".github/workflows/authority-review.yml",
+      "workflowId": 435169179,
+      "workflowRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+      "conclusion": "failure",
+      "artifact": {
+        "id": 15343066674,
+        "name": "splash-authority-review",
+        "digest": "sha256:49f676ef09dae1861fb530b9e5d5001b1ae649ad705623d0ffffdfca1a0472d9",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343307656/artifacts/15343066674"
+      },
+      "reviewVerdict": "review_required",
+      "candidateCommit": "6e04e1364d4291e58a7fff94d8caeb22a7e1b6fc",
+      "selectedProperties": [
+        {
+          "property": "privilegedReachability",
+          "status": "changed",
+          "complete": true
+        }
+      ]
+    },
+    "reject-unsigned-composition": {
+      "runId": 46343534013,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343534013",
+      "workflow": ".github/workflows/integration-build.yml",
+      "workflowId": 435169180,
+      "workflowRevision": "3f2595dcd6b11791384a17d37e0ccda9b0c4095a",
+      "conclusion": "failure",
+      "diagnostic": "integration_review_required",
+      "artifact": null
+    },
+    "reject-obsolete-review-pin": {
+      "runId": 46343602977,
+      "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46343602977",
+      "workflow": ".github/workflows/native-promotion.yml",
+      "workflowId": 435169979,
+      "workflowRevision": "db68eff0bcffe6009c39569cc0e68bf9d193ab57",
+      "conclusion": "failure",
+      "diagnostic": "review_revision_mismatch",
+      "artifact": null
+    },
+    "integrate-authorization": {
+      "runId": 46343599413,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343599413",
+      "workflow": ".github/workflows/integration-build.yml",
+      "workflowId": 435169180,
+      "workflowRevision": "d4426ec1d8dfbd0734f0e2145b36d62d60b1be83",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15342679295,
+        "name": "splash-integration-build",
+        "digest": "sha256:99c53a40e3936d8b3e42f34468aafc9399788c3e9c5e780d41c6b6a1fdb765b0",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343599413/artifacts/15342679295"
+      },
+      "receipt": {
+        "candidateCommit": "f0800c79c50f99663d3920b2098c6dd0b7a66b18",
+        "candidateAnalysisId": "splash-analysis-v1:sha256:13d76cf73029095831091f284751fd319c5166a995b4db204914c16700edc18e",
+        "reviewRevision": "d4426ec1d8dfbd0734f0e2145b36d62d60b1be83",
+        "verdict": "authorized",
+        "contractId": "splash-preservation-contract-v2:sha256:94ce509b7f31ed22ae915b0f1934ab09ce3d22b02fd80ba8a75ef1b243e51271",
+        "integrationId": "splash-integration-v1:sha256:1168c4bff8e05faefd33c30379a8a8dd745625fdbd494bd88d295550b77f9bb3",
+        "sourcePolicySha256": "20f0bf5eb965d60f5a284c96258fd8834efbb236f083047dfb46b07025ef166f",
+        "signerPolicySha256": "c4dfa46431138e95163f8697b4bd1f90bd06f76d104d25cd85003118675ee817",
+        "buildProfileSha256": "d7697e7687b1c9de894c9dd58206b686ae7ba7e63c3a8d305e5801d5feadbff9",
+        "reviewRequestSha256": "8383763b74e55383c5c53a22615c1a8facf425dd87171bc89955753aea6c3ea8",
+        "reviewSignatureSha256": "06bff3a33c8e7fe84ccaf4d73b34ead2fdde70d7bfd7c0c7e938fb89d2a5a6c0"
+      },
+      "executableSha256": "sha256:95f8738774b3d219a27a073fc01f47ed3a57b19b63d069966ce565ff127a9e89"
+    },
+    "promote-authorization": {
+      "runId": 46343746041,
+      "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46343746041",
+      "workflow": ".github/workflows/native-promotion.yml",
+      "workflowId": 435169979,
+      "workflowRevision": "ef50432f98ae8abdfee99b94008884b303b14849",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15343865082,
+        "name": "splash-promoted-native",
+        "digest": "sha256:cd0e8465a5bc452fbcf6132f6a0247d7f690371a17bf34792aff6c12781341a6",
+        "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46343746041/artifacts/15343865082"
+      },
+      "receipt": {
+        "candidateCommit": "f0800c79c50f99663d3920b2098c6dd0b7a66b18",
+        "reviewRevision": "d4426ec1d8dfbd0734f0e2145b36d62d60b1be83",
+        "reviewVerdict": "authorized",
+        "contractId": "splash-preservation-contract-v2:sha256:94ce509b7f31ed22ae915b0f1934ab09ce3d22b02fd80ba8a75ef1b243e51271",
+        "integrationId": "splash-integration-v1:sha256:1168c4bff8e05faefd33c30379a8a8dd745625fdbd494bd88d295550b77f9bb3",
+        "promotionId": "splash-promotion-v1:sha256:48702f77c3da5abb76913a0f54d1f4432dec818769f0a08c78bfd1cab71a544f",
+        "runId": 46343599413,
+        "artifactId": 15342679295,
+        "archiveDigest": "sha256:99c53a40e3936d8b3e42f34468aafc9399788c3e9c5e780d41c6b6a1fdb765b0",
+        "oracleSha256": "e7acb9b635fc25f27eb2f32838c72c648d4fa7369051fee14a07b23696eb03f8"
+      },
+      "executableSha256": "sha256:95f8738774b3d219a27a073fc01f47ed3a57b19b63d069966ce565ff127a9e89"
+    },
+    "authentic-unrelated-workflow": {
+      "runId": 46343940733,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343940733",
+      "workflow": ".github/workflows/authority-review.yml",
+      "workflowId": 435169179,
+      "workflowRevision": "d4426ec1d8dfbd0734f0e2145b36d62d60b1be83",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15342843417,
+        "name": "splash-authority-review",
+        "digest": "sha256:676f12bd2633a8533d280ef8724bbf615c6b5027b0b99e48e5bdf41c119f2048",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46343940733/artifacts/15342843417"
+      },
+      "reviewVerdict": "authorized",
+      "candidateCommit": "f0800c79c50f99663d3920b2098c6dd0b7a66b18",
+      "selectedProperties": [
+        {
+          "property": "privilegedReachability",
+          "status": "changed",
+          "complete": true
+        }
+      ]
+    },
+    "reject-unrelated-workflow": {
+      "runId": 46344007944,
+      "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46344007944",
+      "workflow": ".github/workflows/native-promotion.yml",
+      "workflowId": 435169979,
+      "workflowRevision": "f038970c4d7d7deaa4f3db1f8334bdc5026fe137",
+      "conclusion": "failure",
+      "diagnostic": "run_metadata_mismatch",
+      "artifact": null
+    },
+    "reject-same-source": {
+      "runId": 46344100467,
+      "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46344100467",
+      "workflow": ".github/workflows/native-promotion.yml",
+      "workflowId": 435169979,
+      "workflowRevision": "f038970c4d7d7deaa4f3db1f8334bdc5026fe137",
+      "conclusion": "failure",
+      "diagnostic": "integration_receipt_mismatch",
+      "artifact": null
+    },
+    "integrate-new-authorization": {
+      "runId": 46344103177,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46344103177",
+      "workflow": ".github/workflows/integration-build.yml",
+      "workflowId": 435169180,
+      "workflowRevision": "d4426ec1d8dfbd0734f0e2145b36d62d60b1be83",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15343303083,
+        "name": "splash-integration-build",
+        "digest": "sha256:3c4bf18942a6a935e3be5625921d5fa4ad6358b72a665d8d5c3e34d50d17849a",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46344103177/artifacts/15343303083"
+      },
+      "receipt": {
+        "candidateCommit": "6e04e1364d4291e58a7fff94d8caeb22a7e1b6fc",
+        "candidateAnalysisId": "splash-analysis-v1:sha256:13d76cf73029095831091f284751fd319c5166a995b4db204914c16700edc18e",
+        "reviewRevision": "d4426ec1d8dfbd0734f0e2145b36d62d60b1be83",
+        "verdict": "authorized",
+        "contractId": "splash-preservation-contract-v2:sha256:94ce509b7f31ed22ae915b0f1934ab09ce3d22b02fd80ba8a75ef1b243e51271",
+        "integrationId": "splash-integration-v1:sha256:11a37ffae5f6387599e05e702e9280fd4b3995a332c5a09ff95be6f7969c5533",
+        "sourcePolicySha256": "20f0bf5eb965d60f5a284c96258fd8834efbb236f083047dfb46b07025ef166f",
+        "signerPolicySha256": "c4dfa46431138e95163f8697b4bd1f90bd06f76d104d25cd85003118675ee817",
+        "buildProfileSha256": "d7697e7687b1c9de894c9dd58206b686ae7ba7e63c3a8d305e5801d5feadbff9",
+        "reviewRequestSha256": "75247c30a907d7bc975af36d52028d52f47f0e8a2f67a197357fcc948b435bec",
+        "reviewSignatureSha256": "a982326efa53739b22fb3f1c08168f6c8d2545e29d96e97f7190a767b0766a9e"
+      },
+      "executableSha256": "sha256:95f8738774b3d219a27a073fc01f47ed3a57b19b63d069966ce565ff127a9e89"
+    },
+    "promote-new-authorization": {
+      "runId": 46344305650,
+      "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46344305650",
+      "workflow": ".github/workflows/native-promotion.yml",
+      "workflowId": 435169979,
+      "workflowRevision": "f038970c4d7d7deaa4f3db1f8334bdc5026fe137",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15343213085,
+        "name": "splash-promoted-native",
+        "digest": "sha256:28c4ada6c6d11481b4a40e3545651af35841c46ad218b707ef2e9ec08746d362",
+        "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46344305650/artifacts/15343213085"
+      },
+      "receipt": {
+        "candidateCommit": "6e04e1364d4291e58a7fff94d8caeb22a7e1b6fc",
+        "reviewRevision": "d4426ec1d8dfbd0734f0e2145b36d62d60b1be83",
+        "reviewVerdict": "authorized",
+        "contractId": "splash-preservation-contract-v2:sha256:94ce509b7f31ed22ae915b0f1934ab09ce3d22b02fd80ba8a75ef1b243e51271",
+        "integrationId": "splash-integration-v1:sha256:11a37ffae5f6387599e05e702e9280fd4b3995a332c5a09ff95be6f7969c5533",
+        "promotionId": "splash-promotion-v1:sha256:3b4dedf3c2fbfcae7d7b4609a47fdd478f8ed12b4773ea095c1ace1ad2c3be44",
+        "runId": 46344103177,
+        "artifactId": 15343303083,
+        "archiveDigest": "sha256:3c4bf18942a6a935e3be5625921d5fa4ad6358b72a665d8d5c3e34d50d17849a",
+        "oracleSha256": "e7acb9b635fc25f27eb2f32838c72c648d4fa7369051fee14a07b23696eb03f8"
+      },
+      "executableSha256": "sha256:95f8738774b3d219a27a073fc01f47ed3a57b19b63d069966ce565ff127a9e89"
+    },
+    "reject-revoked-policy": {
+      "runId": 46344438297,
+      "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46344438297",
+      "workflow": ".github/workflows/native-promotion.yml",
+      "workflowId": 435169979,
+      "workflowRevision": "f038970c4d7d7deaa4f3db1f8334bdc5026fe137",
+      "conclusion": "failure",
+      "diagnostic": "review_revision_mismatch",
+      "artifact": null
+    },
+    "reject-revoked-signature": {
+      "runId": 46344441289,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46344441289",
+      "workflow": ".github/workflows/integration-build.yml",
+      "workflowId": 435169180,
+      "workflowRevision": "aa1525a0355eba18a625ccb1b51feb626bfc8b32",
+      "conclusion": "failure",
+      "diagnostic": "invalid_review_signature",
+      "artifact": null
+    },
+    "reject-incomplete": {
+      "runId": 46344555858,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46344555858",
+      "workflow": ".github/workflows/integration-build.yml",
+      "workflowId": 435169180,
+      "workflowRevision": "f75ced70a0570337d879877feace416177de0feb",
+      "conclusion": "failure",
+      "diagnostic": "integration_review_indeterminate",
+      "artifact": null
+    },
+    "review-incomplete": {
+      "runId": 46344559151,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46344559151",
+      "workflow": ".github/workflows/authority-review.yml",
+      "workflowId": 435169179,
+      "workflowRevision": "f75ced70a0570337d879877feace416177de0feb",
+      "conclusion": "failure",
+      "artifact": {
+        "id": 15342749906,
+        "name": "splash-authority-review",
+        "digest": "sha256:4df9e2a3258d8f44173979373b3b5c656f944f49297e8b9f7b80d4d66baa9e3c",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46344559151/artifacts/15342749906"
+      },
+      "reviewVerdict": "indeterminate",
+      "candidateCommit": "251169121e8404814efe5ee9c051553313a9eda6",
+      "selectedProperties": [
+        {
+          "property": "privilegedReachability",
+          "status": "changed",
+          "complete": true
+        },
+        {
+          "property": "inferredEffects",
+          "status": "indeterminate",
+          "complete": false
+        }
+      ]
+    },
+    "integrate-final-preserving": {
+      "runId": 46344777456,
+      "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46344777456",
+      "workflow": ".github/workflows/integration-build.yml",
+      "workflowId": 435169180,
+      "workflowRevision": "f75ced70a0570337d879877feace416177de0feb",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15343109156,
+        "name": "splash-integration-build",
+        "digest": "sha256:47d02a71ea6a23e03cccf166519200e2ba5666c3685c3d64fa13fe2aba3473bb",
+        "url": "https://github.com/gosplash/splash-release-review-fixture/actions/runs/46344777456/artifacts/15343109156"
+      },
+      "receipt": {
+        "candidateCommit": "06869437add7fbedde7726c9508144b66ad8eb5a",
+        "candidateAnalysisId": "splash-analysis-v1:sha256:d407dfe272a9735e124a08519efebeb60296b0af19d0588953e3f5bc40112c28",
+        "reviewRevision": "f75ced70a0570337d879877feace416177de0feb",
+        "verdict": "preserved",
+        "contractId": "splash-preservation-contract-v2:sha256:31ef3dbff3b7a1e2d6a9f1e3df3542bb5a63c730732b219cba019675f2b69577",
+        "integrationId": "splash-integration-v1:sha256:1fe112756499227c4d237d96e9c270ce31c65bf1181e2691997137730ff3a373",
+        "sourcePolicySha256": "77479070dfa6387b4fe60691c5152043f32eb872a24b47a8457958901a18d50e",
+        "signerPolicySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "buildProfileSha256": "d7697e7687b1c9de894c9dd58206b686ae7ba7e63c3a8d305e5801d5feadbff9"
+      },
+      "executableSha256": "sha256:2332b9064b251203e767e64807e1178223d33d6158d021953c28b1632897dcfc"
+    },
+    "promote-final-preserving": {
+      "runId": 46344827502,
+      "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46344827502",
+      "workflow": ".github/workflows/native-promotion.yml",
+      "workflowId": 435169979,
+      "workflowRevision": "4621a5cf426df4868598f256b7709f2a228f423b",
+      "conclusion": "success",
+      "artifact": {
+        "id": 15343133396,
+        "name": "splash-promoted-native",
+        "digest": "sha256:61875f3220bbc3e30cf0f3517f4e752f0f3c57d8c0381299534feace33289932",
+        "url": "https://github.com/gosplash/splash-release-promotion-fixture/actions/runs/46344827502/artifacts/15343133396"
+      },
+      "receipt": {
+        "candidateCommit": "06869437add7fbedde7726c9508144b66ad8eb5a",
+        "reviewRevision": "f75ced70a0570337d879877feace416177de0feb",
+        "reviewVerdict": "preserved",
+        "contractId": "splash-preservation-contract-v2:sha256:31ef3dbff3b7a1e2d6a9f1e3df3542bb5a63c730732b219cba019675f2b69577",
+        "integrationId": "splash-integration-v1:sha256:1fe112756499227c4d237d96e9c270ce31c65bf1181e2691997137730ff3a373",
+        "promotionId": "splash-promotion-v1:sha256:c3192aed11efae2c8c99513a8a38d7972161972d002a2b9f13f8c15127145302",
+        "runId": 46344777456,
+        "artifactId": 15343109156,
+        "archiveDigest": "sha256:47d02a71ea6a23e03cccf166519200e2ba5666c3685c3d64fa13fe2aba3473bb",
+        "oracleSha256": "e7acb9b635fc25f27eb2f32838c72c648d4fa7369051fee14a07b23696eb03f8"
+      },
+      "executableSha256": "sha256:2332b9064b251203e767e64807e1178223d33d6158d021953c28b1632897dcfc"
+    }
+  },
+  "byteIdenticalPromotionPairs": {
+    "promote-preservation": "hosted-preserving-integration",
+    "promote-authorization": "integrate-authorization",
+    "promote-new-authorization": "integrate-new-authorization",
+    "promote-final-preserving": "integrate-final-preserving"
+  },
+  "promotionsUsingTargetGuard": [
+    "promote-new-authorization",
+    "promote-final-preserving"
+  ],
+  "promotionImplementation": {
+    ".github/workflows/native-promotion.yml": "sha256:12202143a623cfe73e4f719c3240a577deac80f3763a53e4c27df055be029e10",
+    "protected_review.py": "sha256:60e56fd8cd42fbca7374fbe04047c0cec4db68b7f61636dfdb565d4b3202ca6f",
+    "protected_build.py": "sha256:66229181a7e87b1c06af0d3a1943f4a476d54c0139f18fb16984c72b8f967fe9",
+    "protected_integration.py": "sha256:847ad07501c924dd72934d3dc89d73d17f80511f9d0d57e487495f3e1a935855",
+    "protected_promotion.py": "sha256:5681f245709181eb5f950a0f50887d2b5e28d6cb72a5cf5a372ab644e380bb46",
+    "promotion_evidence.py": "sha256:38a7aeb7b81694064b1de2570cfb63beea831e5804d89b0f998774ff15e59df2"
+  },
+  "repeatedBuild": {
+    "runs": [
+      46342795286,
+      46342798759
+    ],
+    "executableSha256": "sha256:2332b9064b251203e767e64807e1178223d33d6158d021953c28b1632897dcfc",
+    "equalFiles": [
+      "main.go",
+      "go.mod",
+      "build-receipt.json",
+      "splash-app"
+    ],
+    "authorityReportContainsRunLocalEntryPaths": true
+  },
+  "localControlsAgainstHostedEvidence": {
+    "main.go": "invalid_emission",
+    "splash-app": "native_bundle_mismatch",
+    "fabricated archive association": "artifact_archive_mismatch",
+    "forged toolchain receipt": "native_bundle_mismatch",
+    "incorrect artifact kind": "native_bundle_mismatch",
+    "alternate ELF target": "native_target_mismatch"
+  },
+  "functionalControlWithIncompleteAuthority": {
+    "candidateCommit": "251169121e8404814efe5ee9c051553313a9eda6",
+    "executableSha256": "sha256:e16c0887a4b1ff6f34cc9714828186d3f55df2eefbe722bd648c0a901de9947e",
+    "effectCoverage": "incomplete",
+    "isolatedOracle": "pass"
+  }
+}
