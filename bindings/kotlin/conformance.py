@@ -1,4 +1,4 @@
-"""Build and grade the macOS arm64 Kotlin/JVM closed binding."""
+"""Build and grade the Kotlin/JVM closed binding on macOS or Linux arm64."""
 
 import argparse
 import os
@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent
@@ -20,13 +21,28 @@ KOTLIN = "2.4.21"
 NATIVE_ACCESS = ["--enable-native-access=ALL-UNNAMED", "--illegal-native-access=deny"]
 
 
+@dataclass(frozen=True)
+class NativeTarget:
+    goos: str
+    java_os: str
+    shared_suffix: str
+    cc: tuple[str, ...]
+    shared_flags: tuple[str, ...]
+
+
+TARGETS = {
+    ("Darwin", "arm64"): NativeTarget("darwin", "Mac OS X", ".dylib", ("xcrun", "clang"), ("-dynamiclib",)),
+    ("Linux", "aarch64"): NativeTarget("linux", "Linux", ".so", ("cc",), ("-shared", "-fPIC")),
+}
+
+
 def absolute_path(path):
     if not path.is_absolute():
         raise ValueError(f"expected an absolute toolchain path, got {path}")
     return path.resolve(strict=True)
 
 
-def verify_toolchains(java, kotlinc, stage, env):
+def verify_toolchains(java, kotlinc, stage, env, target):
     jdk = oracle.execute([java, "-XshowSettings:properties", "-version"], stage, env={}, timeout=15)
     properties = jdk.stderr.decode(errors="replace")
     props = {
@@ -34,10 +50,10 @@ def verify_toolchains(java, kotlinc, stage, env):
         for name, separator, value in (line.partition(" = ") for line in properties.splitlines()) if separator
     }
     expected = {
-        "java.runtime.version": JDK, "java.vendor": "Eclipse Adoptium", "os.name": "Mac OS X", "os.arch": "aarch64",
+        "java.runtime.version": JDK, "java.vendor": "Eclipse Adoptium", "os.name": target.java_os, "os.arch": "aarch64",
     }
     if jdk.returncode or any(props.get(name) != value for name, value in expected.items()):
-        raise ValueError(f"expected macOS arm64 Eclipse Temurin {JDK}: {properties}")
+        raise ValueError(f"expected arm64 Eclipse Temurin {JDK} for {target.java_os}: {properties}")
 
     compiler = oracle.execute([kotlinc, "-version"], stage, env=env, timeout=15)
     version = compiler.stdout + compiler.stderr
@@ -45,16 +61,16 @@ def verify_toolchains(java, kotlinc, stage, env):
         raise ValueError(f"expected Kotlin/JVM {KOTLIN}: {version.decode(errors='replace')}")
 
 
-def build_clients(stage, java_home, kotlinc):
+def build_clients(stage, java_home, kotlinc, target):
     host_env = {
         **os.environ, "JAVA_HOME": str(java_home),
-        "CGO_ENABLED": "1", "GOTOOLCHAIN": "local", "GOOS": "darwin", "GOARCH": "arm64",
+        "CGO_ENABLED": "1", "GOTOOLCHAIN": "local", "GOOS": target.goos, "GOARCH": "arm64",
         "GOENV": "off", "GOFLAGS": "", "GOWORK": "off", "GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off",
     }
     java = java_home / "bin/java"
-    verify_toolchains(java, kotlinc, stage, host_env)
+    verify_toolchains(java, kotlinc, stage, host_env, target)
 
-    library = stage / "libsplash_vm.dylib"
+    library = stage / f"libsplash_vm{target.shared_suffix}"
     oracle.successful(
         oracle.execute(
             ["go", "build", "-tags=splash_c_abi", "-buildmode=c-shared", "-o", library, "./cmd/splash-cabi"],
@@ -62,15 +78,15 @@ def build_clients(stage, java_home, kotlinc):
         ), "C shared library build",
     )
 
-    clang = ["xcrun", "clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", REPO / "cmd/splash-cabi"]
-    for name, flags, target in (
-        ("layout", [], "layout"),
-        ("wrong_version", ["-dynamiclib"], "wrong_version.dylib"),
-        ("load_probe", ["-dynamiclib"], "load_probe.dylib"),
+    cc = [*target.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", REPO / "cmd/splash-cabi"]
+    for name, flags, output in (
+        ("layout", (), "layout"),
+        ("wrong_version", target.shared_flags, f"wrong_version{target.shared_suffix}"),
+        ("load_probe", target.shared_flags, f"load_probe{target.shared_suffix}"),
     ):
         oracle.successful(
             oracle.execute(
-                [*clang, *flags, PACKAGE / f"testdata/{name}.c", "-o", stage / target],
+                [*cc, *flags, PACKAGE / f"testdata/{name}.c", "-o", stage / output],
                 stage, env=host_env, timeout=60,
             ), f"C {name} build",
         )
@@ -111,15 +127,16 @@ def main():
     parser.add_argument("--kotlinc", required=True, type=Path, help="absolute path to the pinned kotlinc executable")
     args = parser.parse_args()
     try:
-        if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
-            raise ValueError("native Kotlin/JVM conformance targets macOS arm64")
+        target = TARGETS.get((platform.system(), platform.machine()))
+        if target is None:
+            raise ValueError("native Kotlin/JVM conformance targets macOS arm64 and Linux arm64")
         compiler = args.splash.resolve(strict=True)
         java_home, kotlinc = absolute_path(args.java_home), absolute_path(args.kotlinc)
         with tempfile.TemporaryDirectory(prefix="splash-kotlin-conformance-") as temporary:
             stage = Path(temporary)
             runtime = stage / "empty"
             runtime.mkdir()
-            build_clients(stage, java_home, kotlinc)
+            build_clients(stage, java_home, kotlinc, target)
             source = stage / "ready.splash"
             source.write_text('module ready\nfn main() { println("ready") }\n', encoding="utf-8")
             ready = stage / "ready.spb"
@@ -136,7 +153,7 @@ def main():
             oracle.successful(
                 oracle.execute(
                     [stage / "lifecycle", ready, stage / "governed.spb", stage / "layout.txt",
-                     stage / "wrong_version.dylib", stage / "load_probe.dylib"],
+                     stage / f"wrong_version{target.shared_suffix}", stage / f"load_probe{target.shared_suffix}"],
                     runtime,
                 ), "native Kotlin/JVM lifecycle",
             )
