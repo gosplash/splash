@@ -73,7 +73,7 @@ class WarehousePublicationTests(unittest.TestCase):
             self.assertFalse((root / "output").exists())
 
 
-class WarehouseStagingTests(GovernedIntegrationFixture):
+class WarehouseStagingFixture(GovernedIntegrationFixture):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -133,6 +133,8 @@ class WarehouseStagingTests(GovernedIntegrationFixture):
         unsigned = {key: value for key, value in receipt.items() if key != "promotionId"}
         self.assertEqual(receipt["promotionId"], "splash-governed-warehouse-promotion-v1:sha256:" + sha256(canonical_json(unsigned)))
 
+
+class WarehouseStagingTests(WarehouseStagingFixture):
     def test_stages_exact_graded_bytes_and_linkage_after_freshness_check(self):
         bundles, candidate = self.verified_snapshots()
         expected_bundles = {role: replace(bundle, link=json.loads(canonical_json(bundle.link))) for role, bundle in bundles.items()}
