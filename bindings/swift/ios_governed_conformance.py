@@ -64,10 +64,17 @@ def build_app(stage, app, bundle, *, sdk_name="iphonesimulator", xcframework=Non
         swift = ["xcrun", "--sdk", sdk_name, "swiftc", "-sdk", sdk, "-target", target,
                  "-swift-version", "6", "-warnings-as-errors", "-parse-as-library"]
     executable = app / "WarehouseProbe"
+    # A hosted grade may compile Swift and SDK modules from a cold cache before linking.
+    timeout = 300 if xcframework is not None else 120
+    started = time.monotonic()
+    if xcframework is not None:
+        print(f"Building packaged {sdk_name} receiver (timeout {timeout} s)", flush=True)
     host_command(
         [*swift, "-I", module, PACKAGE / "testdata/WarehouseIOS.swift", PACKAGE / "testdata/WarehouseSQLite.swift",
-         library, "-lsqlite3", "-o", executable], stage, timeout=120,
+         library, "-lsqlite3", "-o", executable], stage, timeout=timeout,
     )
+    if xcframework is not None:
+        print(f"Built packaged {sdk_name} receiver in {time.monotonic() - started:.2f} s", flush=True)
     expected = {"iphonesimulator": "IOSSIMULATOR", "iphoneos": "IOS"}[sdk_name]
     commands = host_command(["xcrun", "vtool", "-show-build", executable], stage).decode()
     loads = re.findall(r"(?m)^[ \t]+cmd[ \t]+(LC_\w+)[ \t]*$", commands)
