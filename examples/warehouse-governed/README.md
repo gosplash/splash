@@ -1,0 +1,69 @@
+# Warehouse Governed
+
+A warehouse reader observes live inventory before and after an operator reserves a two-line order. The reservation creates one receipt and changes both warehouses in one transaction. A later order quotes successfully against the opening snapshot, then encounters live stock shortage on its last line. The fixed oracle checks that the first receipt and both live balances survive that failure.
+
+## Run the prebuilt oracle
+
+From the repository root, build once with Go, then clear `PATH` for execution.
+
+```sh
+build_dir=$(mktemp -d)
+CGO_ENABLED=0 go build -trimpath -o "$build_dir/warehouse-governed-oracle" ./examples/warehouse-governed
+env PATH= "$build_dir/warehouse-governed-oracle" "$PWD/examples/warehouse-governed"
+```
+
+The binary loads Splash files from the argument and runs the compiler and VM in one process. It generates no Go and launches no toolchain. Exit 0 prints checked evidence. Exit 1 reports a failed check. Exit 2 reports incorrect command usage.
+
+## Source and trust boundaries
+
+- [read.splash](read.splash) captures a read-only closure with the exact `governed_read.stock(Int) -> Int?` tool. The trusted host supplies the authenticated reader role and a fresh grant for the requested SKU. The read adapter takes a separate, exact-SKU snapshot from live transaction state for each call.
+- [commit.splash](commit.splash) and [shortage.splash](shortage.splash) capture write-only closures. Both use the same checked [planning](planning.splash) and [commitment](fulfillment.splash) code. Each entry carries a fixed order because the current VM entry takes zero arguments. Typed host-supplied order input is a separate integration step. Both profiles share the pure [catalog](catalog.splash).
+- The Go harness verifies each closure through `VerifiedProgram`. It binds the read tool by exact declaration and builds each write VM from the verified IR. The write VMs import only `inventory.reserve_batch@1` with `DB.write`. The first write runtime is reused to test per-invocation grant isolation. Each invocation has a 4,096-instruction limit, a 12-frame limit, and the VM's default aggregate budget.
+- The oracle is a fixed in-process simulation with synthetic principals, roles, a fixed clock, independently specified approvals, and a fresh in-memory stock adapter. The source directory determines only the Splash under test. The prebuilt host owns every expected result, identity, scope, and approval issuance.
+
+## Fixture and evidence
+
+The west resource is SKU 2307 with 9 units. The east resource is SKU 1412 with 10 units. An unrelated resource, SKU 8080, starts and ends with 11 units. Splash checks SKU identity, quantity, unit price, and quoted availability before allocating each line. It rejects duplicate SKUs and uses checked `Result` propagation. It derives both ordered reservation lists from the accepted plan. The quote uses bounded integer cents, 1,200 cents freight for the two warehouses, a 10% discount at ten units, and a 7.25% tax on discounted goods. Discount and tax round half up.
+
+| Order | Ordered request | Subtotal | Discount | Freight | Tax | Total |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| First | 2307 × 3, then 1412 × 4 | 4190 | 0 | 1200 | 304 | 5694 |
+| Second | 2307 × 2, then 1412 × 8 | 7460 | 746 | 1200 | 487 | 8401 |
+
+The first order leaves 6 units at each warehouse and returns receipt 1 with the same ordered lines. When the second order reaches the adapter, west can supply 2 and east can supply only 6 of the requested 8. The batch makes one host dispatch and returns the typed `NoCommit` business outcome. Its audit identifies `insufficient_stock`, and both balances and receipt 1 are unchanged.
+
+For each write invocation, the harness checks exact VM output, error code, dispatch count, live stock, retained receipt, and redacted batch audit. It matches the authorized dispatches against literal ordered quantities and checks that `approved` precedes the dispatch and each known outcome follows it. Missing approval, missing per-call write grant, replay after commit, out-of-scope second line, and replay after shortage each dispatch zero times. A wrong role and a missing read grant also dispatch zero times. Fresh scoped reads observe `9, 10` initially and `6, 6` after commit and at the end. The oracle prints the actual dispatched requests and the exact VM output for the two authorized orders.
+
+Run the independent error controls and determinism check with `go test ./examples/warehouse-governed`. The controls change a quoted price, restrict the write sandbox, and reverse the host request while keeping the printed quote intact.
+
+## Source-to-result timing
+
+Measure the prebuilt application oracle in fresh processes with an empty `PATH` and a priming run. Each timed sample includes process launch, reading and verifying the three source captures, lowering, bytecode validation, all VM calls, the in-memory adapter and oracle checks, and receipt of the evidence output. Building the oracle and comparing the process outputs are outside the timer. OS caches remain warm after priming.
+
+```sh
+python3 -B - "$build_dir/warehouse-governed-oracle" "$PWD/examples/warehouse-governed" <<'PY'
+import json
+import math
+import statistics
+import subprocess
+import sys
+import time
+
+def run():
+    return subprocess.run(sys.argv[1:], env={"PATH": ""}, capture_output=True, check=True)
+
+expected = run()
+assert expected.stdout and not expected.stderr
+samples = []
+for _ in range(24):
+    start = time.perf_counter_ns()
+    result = run()
+    samples.append(time.perf_counter_ns() - start)
+    assert (result.stdout, result.stderr) == (expected.stdout, b"")
+print(json.dumps({
+    "samples_ns": samples,
+    "median_ns": statistics.median(samples),
+    "p95_ns": sorted(samples)[math.ceil(0.95 * len(samples)) - 1],
+}))
+PY
+```

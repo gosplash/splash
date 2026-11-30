@@ -1,0 +1,14 @@
+module governed_read
+use catalog as items
+use std/inventory
+
+fn missing_stock() -> Int? { return none }
+
+/// Return the current available stock for one warehouse SKU.
+@sandbox(allow: [DB.read])
+tool fn stock(sku: Int) needs DB.read -> Int? {
+    return match items.find(sku) {
+        Result.Ok(resource) => inventory.lookup(resource.sku),
+        Result.Err(failure) => missing_stock()
+    }
+}

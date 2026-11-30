@@ -1,0 +1,7 @@
+module governed_shortage
+use fulfillment as order
+
+@sandbox(allow: [DB.write])
+fn main() needs DB.write {
+    order.fulfill(2307, 2, 1412, 8)
+}

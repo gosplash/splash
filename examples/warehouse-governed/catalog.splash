@@ -1,0 +1,29 @@
+module catalog
+expose Warehouse, Resource, Failure, FailureKind, find
+
+enum Warehouse { West East }
+enum FailureKind { UnknownSku InvalidQuantity DuplicateSku InvalidUnitPrice QuotedStockShort }
+
+type Failure {
+    kind: FailureKind
+    sku: Int
+}
+
+type Resource {
+    sku: Int
+    warehouse: Warehouse
+    quoted_stock: Int
+    unit_cents: Int
+}
+
+// These two distinct inventory resource IDs name stock at different warehouses.
+// Both orders use this quoted availability. The live adapter checks again at commit.
+fn find(sku: Int) -> Result<Resource, Failure> {
+    if sku == 2307 {
+        return Result.Ok(Resource { sku: sku, warehouse: Warehouse.West, quoted_stock: 9, unit_cents: 230 })
+    }
+    if sku == 1412 {
+        return Result.Ok(Resource { sku: sku, warehouse: Warehouse.East, quoted_stock: 10, unit_cents: 875 })
+    }
+    return Result.Err(Failure { kind: FailureKind.UnknownSku, sku: sku })
+}
