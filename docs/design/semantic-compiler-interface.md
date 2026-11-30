@@ -423,7 +423,7 @@ python3 -B benchmarks/compiler/closed_vm_evidence.py \
   --output /absolute/path/to/a/new/evidence-directory
 ```
 
-The launcher measures the executable independently, calls the prebuilt binary with an empty `PATH`, and grades the recorded replay bytes against its own literal expectations. The individual command is `splash closed-vm-evidence BASE_DIR CANDIDATE_DIR OUTPUT_DIR [--mandatory] [--expected-executable-digest SHA256]`. The caller selects trusted fixture roots and an output parent under their control. The output directory must be new and outside both fixtures, including alternate filesystem spellings of the same directory. The operating system resolves the fixture roots’ parent directories. The worker treats symlinks in the roots’ final components or in declared input paths as unavailable evidence. Once each fixture root is opened, `os.Root` confines input reads to that directory. Exit 0 means both evidence files were written. Read each side’s replay status for its outcome.
+The launcher measures the executable independently, calls the prebuilt binary with an empty `PATH`, and grades the recorded replay bytes against its own literal expectations. The individual command is `splash closed-vm-evidence BASE_DIR CANDIDATE_DIR OUTPUT_DIR [--mandatory] [--expected-executable-digest SHA256]`. The caller selects trusted fixture roots and an output parent under their control. The output directory must be new and outside both fixtures, including alternate filesystem spellings of the same directory. The operating system resolves the fixture roots’ parent directories. The worker treats symlinks in the roots’ final components or in declared input paths as unavailable evidence. Once each fixture root is opened, `os.Root` confines input reads to that directory. In the default mode, exit 0 means both evidence files were written. Read each side’s replay status for its outcome.
 
 Each fixture has the following observed paths.
 
@@ -441,6 +441,17 @@ The command saves `proposal.json` before replay. It records the local observed s
 The proposal is `unaffected` only for identical closed inputs and matched admission and artifact evidence. Any changed source byte requires replay, including an edit to an unused declaration. Changed or unavailable oracle, limits, executable pin, or admission evidence results in fallback. A mandatory obligation requires the lane even when its inputs match. The supplemental context remains outside compilation, replay, and the oracle. Every admitted side executes after the proposal is published, including when the proposal calls for fallback. Unavailable preparation is recorded as `not_run`.
 
 The worker checks the published proposal before replay and again before reporting confirmation. `replay.json` binds the proposal digest and records each execution and its bytecode and output digests. `output` is display text. `outputBase64` preserves the exact bytes, including data that is invalid UTF-8. `confirmedUnaffected` requires fresh passing executions, matching outputs, and stable published proposal and executable measurements. The result is a local shadow observation. CI and release gates still run in full. Protected staging, runtime verification, and authenticated evidence remain separate work.
+
+### Prepare without replay
+
+```sh
+splash closed-vm-evidence BASE_DIR CANDIDATE_DIR OUTPUT_DIR \
+  --prepare-only --expected-executable-digest "$WORKER_DIGEST"
+```
+
+Supply an independently measured executable digest in `sha256:<lowercase-hex>` format. The worker captures and verifies both fixtures, lowers and validates their bytecode, then checks the executable measurement again. It stops before replay and writes only `preparation.json`. The version 1 report uses `mode: "prepare_only"` and carries the same prepared snapshots and measurements as a shadow proposal.
+
+A `prepared` status means the bounded fixtures met the closed preparation checks. `fallback` records reasons such as unavailable source, unsupported limits, or an executable digest mismatch. Exit 0 means the preparation report was written. It carries `requiresReplay: true` and records the selected `mandatory` setting. Full CI, protected shadow replay, and release verification continue to run.
 
 ## Snapshot and artifact provenance
 
