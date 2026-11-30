@@ -145,3 +145,25 @@ fn main() { println(42) }
 		t.Fatalf("expected the same source ID and a new analysis ID, got %+v", id)
 	}
 }
+
+func TestInventoryReservationAnalysisIdentitySeparatesPreviousRules(t *testing.T) {
+	entry := filepath.Join(t.TempDir(), "main.splash")
+	const source = `module app
+use std/inventory
+fn main() needs DB.read { println(inventory.lookup(17) ?? -1) }
+`
+	if err := os.WriteFile(entry, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	program, diagnostics, err := Analyze(entry)
+	if err != nil {
+		t.Fatalf("analyze: %v, %v", err, diagnostics)
+	}
+	// This lookup-only capture was also valid under analysis rules version 7.
+	const sourceID = "splash-source-v1:sha256:c365c05a263d404a80ac12776de138e8a43aa54489e1afd87cfc414b756aadda"
+	const previousAnalysisID = "splash-analysis-v1:sha256:6a831b9249492d5d3ce017b5ae3fb31fd1379b1e535f3c336e4c18a465403406"
+	id := program.Identity()
+	if id.SourceID != sourceID || id.AnalysisID == previousAnalysisID || id.AnalysisID == "" {
+		t.Fatalf("expected the same source ID and a new analysis ID, got %+v", id)
+	}
+}

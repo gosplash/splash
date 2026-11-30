@@ -505,7 +505,7 @@ func validateInstruction(program Program, function Function, inst Instruction, o
 			return invalid(inst.Source, "invalid host call operands")
 		}
 		host := program.HostImports[inst.Index]
-		return expect(host.Result, host.Parameter)
+		return expect(host.Result, host.Parameters()...)
 	case Call:
 		if inst.Index < 0 || inst.Index >= len(program.Functions) {
 			return invalid(inst.Source, "call target %d out of range", inst.Index)

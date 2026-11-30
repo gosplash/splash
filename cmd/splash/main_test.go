@@ -712,3 +712,21 @@ func findFunction(t *testing.T, program *compiler.AnalyzedProgram, name string) 
 	t.Fatalf("no function named %q", name)
 	return compiler.Function{}
 }
+
+func TestCLIInventoryReservationNeedsTrustedHostAndRejectsGoOutput(t *testing.T) {
+	dir := t.TempDir()
+	path := writeSplashFile(t, dir, "main.splash", `module warehouse
+use std/inventory
+fn main() needs DB.write { println(inventory.reserve(17, 3) ?? -1) }
+`)
+	var output bytes.Buffer
+	err := runVMCommand([]string{path, "--backend", "vm"}, &output)
+	var fault *vm.Error
+	if !errors.As(err, &fault) || fault.Code != vm.HostOperationDenied || fault.Source.Line != 3 || output.Len() != 0 {
+		t.Fatalf("VM command produced output %q, error %v", output.String(), err)
+	}
+	emitOutput, err := captureStdout(t, func() error { return runEmit(path) })
+	if err == nil || !strings.Contains(err.Error(), "Go backend does not support inventory.reserve") || emitOutput != "" {
+		t.Fatalf("Go emit produced output %q, error %v", emitOutput, err)
+	}
+}

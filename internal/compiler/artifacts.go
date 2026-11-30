@@ -102,11 +102,16 @@ func (v *VerifiedProgram) LowerVM() (ir.Program, error) {
 
 // RunVM validates and executes the captured program through the VM.
 func (v *VerifiedProgram) RunVM(output io.Writer, limits vm.Limits) error {
-	return v.RunVMWithInventory(output, limits, vm.InventoryAccess{})
+	return v.RunVMWithHost(output, limits, vm.HostAccess{})
 }
 
 // RunVMWithInventory executes verified source with a trusted, invocation-local inventory grant.
 func (v *VerifiedProgram) RunVMWithInventory(output io.Writer, limits vm.Limits, inventory vm.InventoryAccess) error {
+	return v.RunVMWithHost(output, limits, vm.HostAccess{Inventory: inventory})
+}
+
+// RunVMWithHost executes verified source with invocation-local trusted host access.
+func (v *VerifiedProgram) RunVMWithHost(output io.Writer, limits vm.Limits, access vm.HostAccess) error {
 	program, err := v.LowerVM()
 	if err != nil {
 		return err
@@ -119,7 +124,7 @@ func (v *VerifiedProgram) RunVMWithInventory(output io.Writer, limits vm.Limits,
 	if err != nil {
 		return err
 	}
-	return runtime.RunMainWithInventory(inventory)
+	return runtime.RunMainWithHost(access)
 }
 
 // ExportTools serializes the tool declarations in the captured program.

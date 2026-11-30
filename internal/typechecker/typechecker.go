@@ -677,7 +677,7 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 				tc.errorf(e.Pos(), "ambiguous imported name %q; use a qualified name or distinct import alias", e.Name)
 				result = types.Unknown
 			} else if b.inventory {
-				tc.hostErrorf(e.Pos(), "inventory namespace is not a value; call its lookup operation directly")
+				tc.hostErrorf(e.Pos(), "inventory namespace is not a value; call an inventory operation directly")
 				result = types.Unknown
 			} else {
 				result = b.typ
