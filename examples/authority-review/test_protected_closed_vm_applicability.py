@@ -225,6 +225,13 @@ class ApplicabilityTests(unittest.TestCase):
         with patch.dict(run, {"updated_at": "2026-11-30T00:01:10Z"}):
             self.assert_fresh(self.report(), "run_order_mismatch")
 
+    def test_current_dispatch_must_follow_prior_completion_even_if_queued(self):
+        self.evidence()
+        run = self.api.metadata[f"repos/{REVIEWER}/actions/runs/{self.current.run_id}"]
+        for queued_at in ("2026-11-30T00:00:12Z", "2026-11-30T00:00:15Z"):
+            with self.subTest(queued_at=queued_at), patch.dict(run, {"created_at": queued_at}):
+                self.assert_fresh(self.report(), "run_order_mismatch")
+
     def test_artifact_must_exist_by_run_completion(self):
         self.evidence()
         artifact = self.api.metadata[f"repos/{REVIEWER}/actions/artifacts/{self.prior.artifact_id}"]

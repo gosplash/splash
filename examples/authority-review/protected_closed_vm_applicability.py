@@ -52,6 +52,7 @@ class RunArtifact:
     digest: str
     size: int
     number: int
+    created: datetime
     started: datetime
     published: datetime
     completed: datetime
@@ -95,7 +96,8 @@ def run_artifact(provider, policy, pin):
             raise ReviewFailure("artifact_metadata_mismatch")
     except (KeyError, TypeError, ValueError) as err:
         raise ReviewFailure("artifact_metadata_mismatch") from err
-    return RunArtifact(route, artifact["digest"], artifact["size_in_bytes"], number, started, published, completed)
+    return RunArtifact(route, artifact["digest"], artifact["size_in_bytes"], number, created, started,
+                       published, completed)
 
 
 def download_bundle(provider, artifact, directory):
@@ -312,6 +314,7 @@ def assess(policy_path, prior, current, *, provider=None):
                     artifacts[side] = artifact
                     case[side].update(
                         archiveDigest=artifact.digest, runNumber=artifact.number,
+                        runDispatchedAt=artifact.created.strftime(TIMESTAMP),
                         runStartedAt=artifact.started.strftime(TIMESTAMP),
                         artifactPublishedAt=artifact.published.strftime(TIMESTAMP),
                         runCompletedAt=artifact.completed.strftime(TIMESTAMP),
@@ -351,7 +354,7 @@ def assess(policy_path, prior, current, *, provider=None):
                     raise ReviewFailure(f"{side}_shadow_fallback")
 
             before, after = artifacts["prior"], artifacts["current"]
-            if before.number >= after.number or before.completed >= after.started:
+            if before.number >= after.number or before.completed >= after.created:
                 raise ReviewFailure("run_order_mismatch")
             if bases["prior"] != bases["current"]:
                 raise ReviewFailure("baseline_evidence_changed")
