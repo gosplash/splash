@@ -35,6 +35,8 @@ jobs:
         run: |
           go test ./examples/warehouse-governed/testdata/durable-worker
           python3 -B -m unittest discover -s examples/warehouse-durable-reservation -v
+      - name: Test governed Warehouse C ABI
+        run: python3 -B cmd/splash-cabi/warehouse_conformance.py --c-only
       - name: Test public dependency attribution
         run: python3 -B -m unittest discover -s benchmarks/compiler -p 'test_public_test_*.py'
       - name: Test closed runtime package integrity

@@ -1,0 +1,211 @@
+"""Grade the opt-in governed Warehouse C ABI and its macOS Swift consumer."""
+
+import argparse
+from contextlib import ExitStack, closing
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+
+PACKAGE = Path(__file__).resolve().parent
+REPO = PACKAGE.parents[1]
+DURABLE = REPO / "examples/warehouse-durable-reservation"
+sys.path[:0] = [str(REPO / "examples/authority-review"), str(DURABLE)]
+
+import reservation_store
+from protected_warehouse_admission_input import main as stage_typed_admission
+from test_protected_warehouse_admission_input import WarehouseAdmissionInputTests
+
+
+ORDER = [{"sku": 2307, "quantity": 3}, {"sku": 1412, "quantity": 4}]
+OPENING = {1412: 10, 2307: 9}
+CLOSING = {1412: 6, 2307: 6}
+NO_PATH = {"PATH": ""}
+
+
+def executable(command, *, cwd, env=None, timeout=60, input_bytes=None):
+    result = subprocess.run(command, cwd=cwd, env=env, input=input_bytes,
+                            capture_output=True, check=False, timeout=timeout)
+    if result.returncode or result.stderr:
+        diagnostic = (result.stdout + result.stderr).decode("utf-8", errors="replace")
+        raise ValueError(f"{command[0]} exited with {result.returncode}\n{diagnostic}")
+    return result.stdout
+
+
+def stage_promotion(root):
+    with ExitStack() as cleanup:
+        fixture = WarehouseAdmissionInputTests("test_typed_order_returns_exact_three_file_snapshot_and_raw_receipt_pin")
+        cleanup.callback(fixture.doClassCleanups)
+        fixture.setUpClass()
+        cleanup.callback(fixture.doCleanups)
+        fixture.setUp()
+        policy, provider, _ = fixture.promotion_fixture(typed_order=True)
+        policy_file = root / "supervisor-policy.json"
+        policy_file.write_text(json.dumps(policy), encoding="utf-8")
+        admission = root / "admission"
+        with patch("protected_warehouse_admission_input.GitHub", return_value=provider):
+            stage_typed_admission(["--policy", str(policy_file), "--workflow-id", "71", "--run-id", "81",
+                                   "--artifact-id", "91", "--output", str(admission)])
+        target = json.loads((admission / "target.json").read_bytes())
+        return admission / "envelope.json", target
+
+
+def cmdbuild(command, *, cwd, env=None, timeout=120):
+    # Build tools may issue diagnostics on stderr even when they succeed.
+    subprocess.run(command, cwd=cwd, env=env, timeout=timeout, check=True)
+
+
+def build_clients(root, *, c_only):
+    env = {**os.environ, "CGO_ENABLED": "1", "GOTOOLCHAIN": "local", "GOENV": "off", "GOFLAGS": "",
+           "GOWORK": "off", "GOPROXY": "off", "GOSUMDB": "off"}
+    archive = root / "libsplash.a"
+    cmdbuild(["go", "build", "-trimpath", "-tags=splash_c_abi,splash_warehouse_c_abi",
+              "-buildmode=c-archive", "-o", archive, "./cmd/splash-cabi"], cwd=REPO, env=env)
+    cc = ["xcrun", "clang"] if platform.system() == "Darwin" else ["cc", "-pthread"]
+    c_client = root / "warehouse-c"
+    cmdbuild([*cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", PACKAGE,
+              PACKAGE / "testdata/warehouse.c", archive, "-o", c_client], cwd=root)
+    if c_only:
+        return c_client, None
+    module = root / "module"
+    module.mkdir()
+    shutil.copyfile(PACKAGE / "splash_warehouse.h", module / "splash_warehouse.h")
+    (module / "module.modulemap").write_text(
+        'module SplashWarehouseABI { header "splash_warehouse.h" export * }\n', encoding="ascii",
+    )
+    swift_client = root / "warehouse-swift"
+    cmdbuild(["swiftc", "-warnings-as-errors", "-I", module, REPO / "bindings/swift/testdata/WarehouseGoverned.swift",
+              archive, "-o", swift_client], cwd=root)
+    return c_client, swift_client
+
+
+def issued_order(target):
+    return {
+        "issuer": "warehouse-supervisor",
+        "issuanceId": "order-1",
+        "target": target,
+        "authorization": {
+            "operation": {"name": "inventory.reserve_batch", "version": 1},
+            "lines": ORDER,
+            "scope": [1412, 2307],
+            "principal": "warehouse-operator",
+            "invocation": "commit-order-1",
+            "expiresUnixSeconds": 2_000_000_000,
+            "expiresNanoseconds": 0,
+        },
+    }
+
+
+def verify_store(database, issued, stock, outcome):
+    receipt_id = 1 if outcome == "committed" else None
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        observed = dict(db.execute("SELECT sku, quantity FROM stock"))
+        rows = db.execute("SELECT outcome, receipt_id, receipt_lines FROM decisions").fetchall()
+    expected_lines = ORDER if receipt_id else None
+    if (observed != stock or len(rows) != 1 or rows[0][:2] != (outcome, receipt_id)
+            or (json.loads(rows[0][2]) if rows[0][2] else None) != expected_lines):
+        raise ValueError("durable stock or exactly-once decision does not match the oracle")
+    reconciled = reservation_store.reconcile(database, issued["issuer"], issued["issuanceId"])
+    expected_receipt = {"id": receipt_id, "lines": ORDER} if receipt_id else None
+    if (reconciled["requestDigest"] != reservation_store.binding_digest(issued)
+            or reconciled["result"] != {"outcome": outcome, "receipt": expected_receipt}):
+        raise ValueError("the persisted result does not reconcile to the independently issued request")
+
+
+def report(status, state, consumption, *, receipt=0, rejection=0, code=""):
+    lines = [[row["sku"], row["quantity"]] for row in ORDER] if receipt else [[0, 0], [0, 0]]
+    return {"status": status, "state": state, "consumption": consumption, "rejection": rejection,
+            "receipt": receipt, "callbackCount": 1, "code": code, "lines": lines}
+
+
+def verify_swift(root, runtime, client, envelope, issued, digest):
+    target = issued["target"]
+    args = [client, envelope, target["receiptSha256"], target["artifactSha256"], digest,
+            Path(sys.executable).resolve(), DURABLE / "reservation_store.py"]
+    committed = report(0, 1, 1, receipt=1)
+    denied = report(4, 0, 0, code="SPLASH_VM_HOST_OPERATION_DENIED")
+    fail_after_commit = report(4, 1, 1, receipt=1, code="SPLASH_VM_OUTPUT_LIMIT")
+    lost = report(4, 3, 2, code="SPLASH_VM_HOST_UNAVAILABLE")
+    shortage = report(0, 2, 1, rejection=1)
+    race_adapter = root / "race_adapter.py"
+    race_adapter.write_text(
+        f"import sys\nsys.path.insert(0, {str(DURABLE)!r})\n"
+        "from test_worker_integration import run_adapter\nrun_adapter('race')\n",
+        encoding="utf-8",
+    )
+    for name, mode, stock, remaining, outcome, expected in (
+        ("race", "commit", OPENING, CLOSING, "committed", committed),
+        ("lost", "lost", OPENING, CLOSING, "committed", lost),
+        ("post-fault", "post-fault", OPENING, CLOSING, "committed", fail_after_commit),
+        ("shortage", "commit", {1412: 3, 2307: 9}, {1412: 3, 2307: 9}, "insufficient_stock", shortage),
+    ):
+        database = root / f"{name}.sqlite"
+        reservation_store.create(database, stock)
+        reservation_store.register_issuer(database, issued["issuer"])
+        reservation_store.issue(database, issued)
+        command = [*args, database, mode]
+        if name == "race":
+            processes = []
+            try:
+                race_command = [*args[:-1], race_adapter, database, mode]
+                for _ in range(2):
+                    processes.append(subprocess.Popen(race_command, cwd=runtime, env=NO_PATH,
+                                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+                replies = []
+                for process in processes:
+                    stdout, stderr = process.communicate(timeout=30)
+                    if process.returncode or stderr:
+                        raise ValueError(f"Swift worker failed: {stderr.decode('utf-8', errors='replace')}")
+                    replies.append(json.loads(stdout))
+                if len(list(root.glob("arrived-*"))) != 2:
+                    raise ValueError("both Swift workers must reach the store barrier")
+                if replies.count(committed) != 1 or replies.count(denied) != 1:
+                    raise ValueError(f"Swift workers returned {replies!r}, expected one commit and one denial")
+            finally:
+                for process in processes:
+                    if process.poll() is None:
+                        process.kill()
+                        process.communicate()
+            expected = denied
+        actual = json.loads(executable(command, cwd=runtime, env=NO_PATH, timeout=30))
+        if actual != expected:
+            raise ValueError(f"{name}: expected {expected!r}, got {actual!r}")
+        verify_store(database, issued, remaining, outcome)
+        print(f"Swift {name} matched the durable disposition and SQLite oracle")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--c-only", action="store_true", help="run the direct C host without the macOS Swift client")
+    args = parser.parse_args(argv)
+    if not args.c_only and (platform.system(), platform.machine()) != ("Darwin", "arm64"):
+        parser.error("Swift governed conformance requires macOS arm64")
+    try:
+        with TemporaryDirectory(prefix="splash-warehouse-ffi-") as temporary:
+            root = Path(temporary).resolve()
+            c_client, swift_client = build_clients(root, c_only=args.c_only)
+            envelope, target = stage_promotion(root)
+            issued = issued_order(target)
+            digest = reservation_store.binding_digest(issued)
+            runtime = root / "runtime"
+            runtime.mkdir()
+            stdout = executable([c_client, envelope, target["receiptSha256"], target["artifactSha256"], digest],
+                                cwd=runtime, env=NO_PATH)
+            print(stdout.decode("utf-8").strip())
+            if swift_client is not None:
+                verify_swift(root, runtime, swift_client, envelope, issued, digest)
+            if any(runtime.iterdir()):
+                raise ValueError("the empty runtime directory acquired files during replay")
+    except (AssertionError, OSError, ValueError, subprocess.SubprocessError) as error:
+        parser.exit(1, f"Governed Warehouse conformance failed ({error})\n")
+
+
+if __name__ == "__main__":
+    main()
