@@ -48,7 +48,7 @@ func main() {
 		}
 	}
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: splash <check|inspect|summary|callers|callees|authority|impact|run|build|emit|tools|graph|effects|approvals> <file.splash>")
+		fmt.Fprintln(os.Stderr, "usage: splash <check|inspect|summary|callers|callees|authority|impact|run|build|emit|emit-governed-vm|tools|graph|effects|approvals> <file.splash>")
 		os.Exit(1)
 	}
 	cmd, file := os.Args[1], os.Args[2]
@@ -94,6 +94,11 @@ func main() {
 			err = runEmit(path)
 		}
 		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	case "emit-governed-vm":
+		if err := runGovernedEmit(file, os.Args[3:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
