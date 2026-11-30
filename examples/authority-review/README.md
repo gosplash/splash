@@ -104,6 +104,22 @@ Successful runs upload `splash-integration-build`. It contains the four native b
 
 Use the authenticated run and artifact records from the protected repository to establish where the bundle came from. The integration runner verifies the branch tip and protected revision captured for that run. A promotion verifier still needs to establish the currently approved revisions and inputs, authenticate the run, and verify the bytes independently before release. When reproducing locally, provision the captured candidate branch at `refs/splash/integration` in the candidate object store before invoking the runner.
 
+### Link a governed VM artifact offline
+
+Commit `governed-build.json` to the protected reviewer repository alongside `integration.json`, `policy.json`, and `allowed_signers`. Configure the policy entry and select the exact tool in the profile, or use `"tool": null` for a main entry. Capture the candidate branch tip at `refs/splash/integration` in the local Git object store.
+
+```sh
+python3 -B examples/authority-review/protected_governed_integration.py \
+  --review-objects /path/to/reviewer.git --review-revision "$review_revision" \
+  --review-repository owner/reviewer --objects /path/to/candidate.git \
+  --candidate "$candidate_commit" --verifier /path/to/pinned/splash \
+  --output /path/to/governed-integration
+```
+
+The runner reads the inputs and any signature for the candidate from the pinned reviewer commit. It reruns the same authority review and derives the artifact after the decision is preserved or authorized. It checks the build receipt against that review and the protected profile before publishing. The bundle contains `application.spb`, `authority-review.json`, `build-receipt.json`, and `integration-receipt.json`. An authorized bundle also includes `review-request.json` and the detached `decision.sig`.
+
+The governed integration receipt uses the `splash-governed-vm-integration-v1:sha256:` identity. It binds the candidate and baseline, scoped authority comparison, signer and source policy, build profile, verification identity, and exact artifact kind, entry or tool selection, digest, and size. The identity hashes the remaining canonical receipt fields. Hosted attestation, independent promotion, and runtime admission require separate checks.
+
 ## Independently verify and stage a native release
 
 Install `protected_promotion.py`, `promotion_evidence.py`, `protected_integration.py`, `protected_review.py`, `protected_build.py`, and `.github/workflows/native-promotion.yml` in a separate protected promotion repository. Configure `promotion.json` from the example and commit it with an independent `oracle.json`. Pin the reviewer repository and its numeric ID, current protected default branch and revision, integration workflow ID, and candidate repository, numeric ID, and branch ref. Pin the approved oracle image by digest and record the SHA-256 of the exact oracle file. The example's oracle expects output from a small fixture and should be replaced with application-specific cases.

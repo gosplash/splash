@@ -17,7 +17,7 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-class GovernedBuildTests(unittest.TestCase):
+class GovernedBuildFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         temporary = TemporaryDirectory()
@@ -81,6 +81,8 @@ class GovernedBuildTests(unittest.TestCase):
             "--verifier", self.verifier, "--output", output or self.output,
         ], capture_output=True, check=False)
 
+
+class GovernedBuildTests(GovernedBuildFixture):
     def test_real_warehouse_artifacts_produce_bound_receipts(self):
         for entry, tool, size, digest in (
             ("read.splash", {"path": "read.splash", "module": "governed_read", "name": "stock"}, 648,

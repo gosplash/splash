@@ -1,6 +1,8 @@
 """Bind a fresh protected authority review to the native build of an integration commit."""
 
 import argparse
+from contextlib import contextmanager
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -8,6 +10,7 @@ import re
 import shutil
 import sys
 from tempfile import TemporaryDirectory
+from typing import Optional
 
 from protected_build import BINARY_NAME, create_build, digest_file, load_profile, sha256
 from protected_review import (
@@ -44,11 +47,8 @@ def integration_branch(path, objects):
     return ref
 
 
-def link_build(bundle, review, policy, profile_digest, review_repository, revision, ref, signer_digest):
-    receipt = json.loads((bundle / "build-receipt.json").read_bytes())
-    preservation = review["preservation"]
-    baseline = preservation["base"]["identity"]
-    candidate = preservation["head"]["identity"]
+def check_review_build(receipt, review, policy, profile_digest):
+    candidate = review["preservation"]["head"]["identity"]
     verification = receipt["verification"]
     if (any(receipt[key] != review[key] for key in ("candidateRepository", "candidateCommit", "baselineCommit"))
             or receipt["sourcePolicySha256"] != review["policySha256"]
@@ -58,16 +58,18 @@ def link_build(bundle, review, policy, profile_digest, review_repository, revisi
             or any(verification[key] != candidate[key] for key in ("sourceId", "analysisId"))):
         raise ReviewFailure("review_build_mismatch")
 
-    names = ["main.go", "go.mod", BINARY_NAME, "build-receipt.json", "authority-review.json"]
+
+def integration_files(bundle, review, artifact_files):
+    names = [*artifact_files, "build-receipt.json", "authority-review.json"]
     if review["verdict"] == "authorized":
         names.extend(("review-request.json", "decision.sig"))
-    files = {name: "sha256:" + digest_file(bundle / name) for name in names}
-    if (files["main.go"] != receipt["goSource"]["digest"]
-            or files["go.mod"] != receipt["build"]["moduleFileDigest"]
-            or files[BINARY_NAME] != receipt["artifact"]["digest"]
-            or (bundle / BINARY_NAME).stat().st_size != receipt["artifact"]["size"]):
-        raise ReviewFailure("native_bundle_mismatch")
+    return {name: "sha256:" + digest_file(bundle / name) for name in names}
 
+
+def integration_fields(review, policy, profile_digest, review_repository, revision, ref, signer_digest, receipt, files):
+    preservation = review["preservation"]
+    baseline = preservation["base"]["identity"]
+    candidate = preservation["head"]["identity"]
     link = {
         "schemaVersion": 1,
         "verdict": review["verdict"],
@@ -99,11 +101,55 @@ def link_build(bundle, review, policy, profile_digest, review_repository, revisi
         if (files["review-request.json"] != "sha256:" + link["reviewRequestSha256"]
                 or files["decision.sig"] != "sha256:" + link["reviewSignatureSha256"]):
             raise ReviewFailure("review_decision_mismatch")
+    return link
+
+
+def link_build(bundle, review, policy, profile_digest, review_repository, revision, ref, signer_digest):
+    receipt = json.loads((bundle / "build-receipt.json").read_bytes())
+    check_review_build(receipt, review, policy, profile_digest)
+    files = integration_files(bundle, review, ("main.go", "go.mod", BINARY_NAME))
+    if (files["main.go"] != receipt["goSource"]["digest"]
+            or files["go.mod"] != receipt["build"]["moduleFileDigest"]
+            or files[BINARY_NAME] != receipt["artifact"]["digest"]
+            or (bundle / BINARY_NAME).stat().st_size != receipt["artifact"]["size"]):
+        raise ReviewFailure("native_bundle_mismatch")
+    link = integration_fields(review, policy, profile_digest, review_repository, revision, ref, signer_digest, receipt, files)
     link["integrationId"] = "splash-integration-v1:sha256:" + sha256(canonical_json(link))
     return link
 
 
-def create_integration(review_objects, revision, review_repository, objects, expected, verifier, archive, output):
+@dataclass(frozen=True)
+class IntegrationStage:
+    bundle: Path
+    output: Path
+    policy_path: Path
+    policy: dict
+    profile_path: Path
+    profile: dict
+    profile_digest: str
+    ref: str
+    signer_digest: str
+    review: dict
+    request: Path
+    signature: Optional[Path]
+
+    def record_review(self):
+        (self.bundle / "authority-review.json").write_bytes(canonical_json(self.review))
+        if self.review["verdict"] == "authorized":
+            self.request.rename(self.bundle / "review-request.json")
+            self.signature.rename(self.bundle / "decision.sig")
+
+    def publish(self, link):
+        (self.bundle / "integration-receipt.json").write_bytes(canonical_json(link))
+        shutil.rmtree(self.policy_path.parent)
+        if os.path.lexists(self.output):
+            raise ReviewFailure("integration_output_exists")
+        self.bundle.rename(self.output)
+
+
+@contextmanager
+def stage_integration(review_objects, revision, review_repository, objects, expected, verifier, output, *,
+                      profile_name, load_build_profile):
     if not matches(COMMIT_ID, revision) or not matches(REVIEW_REPOSITORY, review_repository):
         raise ReviewFailure("invalid_protected_revision")
     if not matches(COMMIT_ID, expected):
@@ -122,11 +168,11 @@ def create_integration(review_objects, revision, review_repository, objects, exp
         workspace.mkdir()
         policy_path, profile, configuration, signers = (
             capture_review_input(review_objects, tree, name, workspace)
-            for name in ("policy.json", "native-build.json", "integration.json", "allowed_signers")
+            for name in ("policy.json", profile_name, "integration.json", "allowed_signers")
         )
         ref = integration_branch(configuration, review_objects)
         policy, policy_digest = load_policy(policy_path)
-        _, profile_digest = load_profile(profile)
+        loaded_profile, profile_digest = load_build_profile(profile)
         signer_digest = digest_file(signers)
         decision = f"decisions/{candidate}.sig"
         signature = capture_review_input(review_objects, tree, decision, workspace) if decision in tree else None
@@ -142,18 +188,21 @@ def create_integration(review_objects, revision, review_repository, objects, exp
         if review["policySha256"] != policy_digest:
             raise ReviewFailure("review_policy_mismatch")
 
-        bundle = staging / "bundle"
-        create_build(policy_path, profile, objects, candidate, verifier, archive, bundle)
-        (bundle / "authority-review.json").write_bytes(canonical_json(review))
-        if review["verdict"] == "authorized":
-            request.rename(bundle / "review-request.json")
-            signature.rename(bundle / "decision.sig")
-        link = link_build(bundle, review, policy, profile_digest, review_repository, revision, ref, signer_digest)
-        (bundle / "integration-receipt.json").write_bytes(canonical_json(link))
-        shutil.rmtree(workspace)
-        if os.path.lexists(output):
-            raise ReviewFailure("integration_output_exists")
-        bundle.rename(output)
+        yield IntegrationStage(
+            bundle=staging / "bundle", output=output, policy_path=policy_path, policy=policy,
+            profile_path=profile, profile=loaded_profile, profile_digest=profile_digest,
+            ref=ref, signer_digest=signer_digest, review=review, request=request, signature=signature,
+        )
+
+
+def create_integration(review_objects, revision, review_repository, objects, expected, verifier, archive, output):
+    with stage_integration(review_objects, revision, review_repository, objects, expected, verifier, output,
+                           profile_name="native-build.json", load_build_profile=load_profile) as staged:
+        create_build(staged.policy_path, staged.profile_path, objects, expected, verifier, archive, staged.bundle)
+        staged.record_review()
+        link = link_build(staged.bundle, staged.review, staged.policy, staged.profile_digest,
+                          review_repository, revision, staged.ref, staged.signer_digest)
+        staged.publish(link)
 
 
 def main():
