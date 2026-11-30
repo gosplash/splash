@@ -26,7 +26,7 @@ The format uses one ASCII field per line. The header is `warehouse-vm2-v1`. An o
 - Each `order` section begins with the order ID and `accepted` or `rejected`. An accepted section lists subtotal, discount, freight, tax, and total cents. Each following `line` row lists the one-based position, SKU, requested quantity, unit cents, west shipped, east shipped, backordered quantity, and line state.
 - A rejected section lists a reason, the one-based line position, and SKU. Its inventory repeats the balances from before the order.
 
-The source fixture uses distinct positive order IDs and SKU IDs. Its linked records carry their own order, so the application needs no input counts or list-length operation. The source and report are bounded by VM instruction, frame, and aggregate-slot limits. The profile has no external input decoder, host authority, payment, or production inventory API.
+The source fixture uses distinct positive order IDs and SKU IDs. Its linked records carry their own order, so the application needs no input counts or list-length operation. VM instruction, frame, and aggregate-slot budgets apply to execution. The oracle caps the report it decodes at 131,072 bytes.
 
 ## Exact fixture budgets
 
