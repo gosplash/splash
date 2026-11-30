@@ -128,7 +128,7 @@ The verifier captures only the required bounded regular files and the optional r
 
 ### Grade and stage the verified Warehouse artifacts locally
 
-`protected_warehouse_staging.stage_warehouse_promotion` takes the independently verified `read`, `commit`, and `shortage` snapshots, a trusted `CandidatePin` for their common repository, ref and commit, and a protected `WarehouseOracle` with the prebuilt Linux amd64 grader, its SHA-256 digest, a digest-pinned image and the exact expected transcript. Each snapshot must select the Warehouse entry or tool for its assigned role.
+`protected_warehouse_staging.stage_warehouse_promotion` takes the independently verified `read`, `commit`, and `shortage` snapshots, a trusted `CandidatePin` for their common repository, ref and commit, and a protected `WarehouseOracle` with the prebuilt Linux amd64 grader, its SHA-256 digest, a digest-pinned image and the exact expected transcript. Each snapshot must select the Warehouse entry or tool for its assigned role. Publishing the complete directory requires filesystem support for atomic exclusive rename.
 
 The isolated native runner receives the canonical base64 envelope of the three exact snapshots and compares its entire stdout to the expected transcript. A supplied `check_freshness` callback must return `True` after grading for staging to proceed. The fresh output directory contains `read.spb`, `commit.spb`, `shortage.spb`, and a canonical `promotion-receipt.json` binding the candidate, grader, image and transcript digest and each artifact's typed identity, protected review and build evidence. The receipt describes local grading and staging. Hosted callers still need to authenticate the bundle origin and supply a current-state check before they use this path.
 

@@ -1,9 +1,12 @@
 """Grade and stage local, independently verified Warehouse VM artifacts."""
 
 import base64
+import ctypes
+import errno
 from dataclasses import dataclass
 import os
 from pathlib import Path, PurePosixPath
+import sys
 from tempfile import TemporaryDirectory
 
 from governed_promotion_evidence import VerifiedGovernedBundle
@@ -84,6 +87,42 @@ def capture_artifacts(bundles, candidate):
     return artifacts, records
 
 
+def publish_release(prepared, output):
+    """Atomically publish a complete directory without replacing another output."""
+    if os.name == "nt":
+        try:
+            prepared.rename(output)
+        except FileExistsError as err:
+            raise ReviewFailure("warehouse_promotion_output_exists") from err
+        return
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    source_path, output_path = os.fsencode(prepared), os.fsencode(output)
+    try:
+        if sys.platform == "linux":
+            at_fdcwd, rename_noreplace = -100, 1
+            rename = libc.renameat2
+            rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+            result = rename(at_fdcwd, source_path, at_fdcwd, output_path, rename_noreplace)
+        elif sys.platform == "darwin":
+            rename_excl = 0x4
+            rename = libc.renamex_np
+            rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+            result = rename(source_path, output_path, rename_excl)
+        else:
+            raise ReviewFailure("warehouse_promotion_publication_unavailable")
+    except AttributeError as err:
+        raise ReviewFailure("warehouse_promotion_publication_unavailable") from err
+    if result == 0:
+        return
+    error = ctypes.get_errno()
+    if error in (errno.EEXIST, errno.ENOTEMPTY):
+        raise ReviewFailure("warehouse_promotion_output_exists")
+    if error in (errno.ENOSYS, errno.ENOTSUP, errno.EINVAL):
+        raise ReviewFailure("warehouse_promotion_publication_unavailable")
+    raise OSError(error, os.strerror(error), output)
+
+
 def stage_warehouse_promotion(bundles, candidate, oracle, output, *, check_freshness=None, grader=grade_program):
     """Stage the verified byte snapshots after local grading and any caller freshness check."""
     if os.path.lexists(output):
@@ -139,7 +178,5 @@ def stage_warehouse_promotion(bundles, candidate, oracle, output, *, check_fresh
         for role, raw in artifacts.items():
             (release / records[role]["artifact"]["name"]).write_bytes(raw)
         (release / "promotion-receipt.json").write_bytes(canonical_json(receipt))
-        if os.path.lexists(output):
-            raise ReviewFailure("warehouse_promotion_output_exists")
-        release.rename(output)
+        publish_release(release, output)
         return receipt

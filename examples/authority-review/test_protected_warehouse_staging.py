@@ -34,6 +34,30 @@ final west 2307 = 6; east 1412 = 6
 '''
 
 
+class WarehousePublicationTests(unittest.TestCase):
+    def test_publish_preserves_an_existing_empty_destination(self):
+        from protected_warehouse_staging import publish_release
+
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            prepared, output = root / "prepared", root / "output"
+            prepared.mkdir()
+            (prepared / "receipt.json").write_bytes(b"complete")
+            output.mkdir()
+            original = output.stat().st_ino
+
+            with self.assertRaisesRegex(ReviewFailure, "warehouse_promotion_output_exists"):
+                publish_release(prepared, output)
+
+            self.assertEqual(output.stat().st_ino, original)
+            self.assertEqual(list(output.iterdir()), [])
+            self.assertEqual((prepared / "receipt.json").read_bytes(), b"complete")
+            second = root / "new-output"
+            publish_release(prepared, second)
+            self.assertFalse(prepared.exists())
+            self.assertEqual((second / "receipt.json").read_bytes(), b"complete")
+
+
 class WarehouseStagingTests(GovernedIntegrationFixture):
     @classmethod
     def setUpClass(cls):
