@@ -15,7 +15,7 @@ const (
 
 	// Bump when front-end semantics, import binding, or modeled call/effect
 	// rules change. Source verification and backends have separate scopes.
-	analysisRulesVersion = "8"
+	analysisRulesVersion = "9"
 )
 
 // AnalysisIdentity identifies captured source and the rules used to analyze it.
