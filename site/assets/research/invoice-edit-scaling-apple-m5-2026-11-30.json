@@ -1,0 +1,1358 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-30",
+  "buildRun": "https://github.com/gosplash/splash/actions/runs/46469096549",
+  "reports": [
+    {
+      "host": "macOS-27.0.1-arm64-arm-64bit",
+      "hardware": "Apple M5 (10 cores, 32 GiB)",
+      "samples_per_workflow": 12,
+      "cache_conditions": {
+        "cold": "fresh GOCACHE or Cargo target directory; inherited OS caches and preinstalled Rust standard library",
+        "warm": "same source and workspace after preparation; final native output removed, intermediates retained",
+        "edit": "same prepared workspace and caches; source replaced with quotient-and-remainder rounding",
+        "unchanged": "same workspace, source and caches; prime and time the same language-appropriate rerun command",
+        "prebuilt": "previously built and launched artifact; fresh process",
+        "static": "fresh workspace; warm shared per-lane Go cache or fresh Cargo target directory"
+      },
+      "tool_configuration": "isolated Cargo home, target and build directories; compiler/profile overrides cleared; Go persisted config and external cache disabled; tool path and OS settings inherited",
+      "python": "3.9.6",
+      "versions": {
+        "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.5",
+        "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)\nrelease: 1.100.1\ncommit-hash: 3acc79c0c841844675bc53a605922dbfc441e750\ncommit-date: 2026-11-05\nhost: aarch64-apple-darwin\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.7.1 (sys:0.4.90+curl-8.21.0 system ssl:(SecureTransport) LibreSSL/3.3.6)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Mac OS 27.0.1 [64-bit]",
+        "go": "go version go1.26.3 darwin/arm64",
+        "splash_build_info": "/tmp/splash-v02-next-preview.yZkbnJU9/verified-artifacts/splash-darwin-arm64: go1.26.2\n\tpath\tgosplash.dev/splash/cmd/splash\n\tmod\tgosplash.dev/splash\tv0.0.0-20261130170410-643d0efe4f9c\t\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=arm64\n\tbuild\tGOOS=darwin\n\tbuild\tGOARM64=v8.0\n\tbuild\tvcs=git\n\tbuild\tvcs.revision=643d0efe4f9ccfe01bc803fc0bed1cc0d62db922\n\tbuild\tvcs.time=2026-11-30T17:04:10Z\n\tbuild\tvcs.modified=false",
+        "splash_revision": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
+        "splash_revision_source": "Go build metadata",
+        "splash_sha256": "2a5f4a5dc2e96124d923770d67ee0437d52304586d45f6f74a2938d27eb9659b",
+        "benchmark_revision": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
+        "benchmark_dirty": false
+      },
+      "cases": 9,
+      "oracle_sha256": "5de7658222769b8ebdf67a10c358c001847d5a081cc1c6ed9db19f6da16465ca",
+      "ordering": "rotate starting condition each sample within a workflow",
+      "conditions": {
+        "rust": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 218.33975,
+                "build": 102.384458,
+                "execute": 115.955292
+              },
+              {
+                "total": 206.109917,
+                "build": 80.985667,
+                "execute": 125.12425
+              },
+              {
+                "total": 193.69025,
+                "build": 78.972875,
+                "execute": 114.717375
+              },
+              {
+                "total": 202.029834,
+                "build": 76.036959,
+                "execute": 125.992875
+              },
+              {
+                "total": 196.622083,
+                "build": 77.805375,
+                "execute": 118.816708
+              },
+              {
+                "total": 203.1565,
+                "build": 78.183792,
+                "execute": 124.972708
+              },
+              {
+                "total": 211.056375,
+                "build": 83.044333,
+                "execute": 128.012042
+              },
+              {
+                "total": 203.40925,
+                "build": 78.762334,
+                "execute": 124.646916
+              },
+              {
+                "total": 203.560709,
+                "build": 77.729792,
+                "execute": 125.830917
+              },
+              {
+                "total": 201.425083,
+                "build": 77.618125,
+                "execute": 123.806958
+              },
+              {
+                "total": 200.162666,
+                "build": 75.422666,
+                "execute": 124.74
+              },
+              {
+                "total": 201.77825,
+                "build": 76.429417,
+                "execute": 125.348833
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 202.593167,
+                "p95": 218.33975,
+                "min": 193.69025,
+                "max": 218.33975
+              },
+              "build": {
+                "samples": 12,
+                "median": 77.9945835,
+                "p95": 102.384458,
+                "min": 75.422666,
+                "max": 102.384458
+              },
+              "execute": {
+                "samples": 12,
+                "median": 124.856354,
+                "p95": 128.012042,
+                "min": 114.717375,
+                "max": 128.012042
+              }
+            }
+          }
+        },
+        "go": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 241.978708,
+                "build": 101.017333,
+                "execute": 140.961375
+              },
+              {
+                "total": 242.410625,
+                "build": 107.202666,
+                "execute": 135.207959
+              },
+              {
+                "total": 250.015125,
+                "build": 108.341417,
+                "execute": 141.673708
+              },
+              {
+                "total": 249.1595,
+                "build": 103.064084,
+                "execute": 146.095416
+              },
+              {
+                "total": 239.232666,
+                "build": 100.148291,
+                "execute": 139.084375
+              },
+              {
+                "total": 240.85575,
+                "build": 98.014125,
+                "execute": 142.841625
+              },
+              {
+                "total": 239.442917,
+                "build": 102.199917,
+                "execute": 137.243
+              },
+              {
+                "total": 245.902709,
+                "build": 100.025459,
+                "execute": 145.87725
+              },
+              {
+                "total": 268.079875,
+                "build": 98.279708,
+                "execute": 169.800167
+              },
+              {
+                "total": 234.0725,
+                "build": 97.0435,
+                "execute": 137.029
+              },
+              {
+                "total": 244.458875,
+                "build": 111.861791,
+                "execute": 132.597084
+              },
+              {
+                "total": 234.911084,
+                "build": 96.007959,
+                "execute": 138.903125
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 242.1946665,
+                "p95": 268.079875,
+                "min": 234.0725,
+                "max": 268.079875
+              },
+              "build": {
+                "samples": 12,
+                "median": 100.58281199999999,
+                "p95": 111.861791,
+                "min": 96.007959,
+                "max": 111.861791
+              },
+              "execute": {
+                "samples": 12,
+                "median": 140.022875,
+                "p95": 169.800167,
+                "min": 132.597084,
+                "max": 169.800167
+              }
+            }
+          }
+        },
+        "splash-go": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 244.405875,
+                "build": 107.5795,
+                "execute": 136.826375
+              },
+              {
+                "total": 238.999292,
+                "build": 102.856375,
+                "execute": 136.142917
+              },
+              {
+                "total": 245.469459,
+                "build": 102.694917,
+                "execute": 142.774542
+              },
+              {
+                "total": 240.654708,
+                "build": 105.175375,
+                "execute": 135.479333
+              },
+              {
+                "total": 243.632833,
+                "build": 105.453916,
+                "execute": 138.178917
+              },
+              {
+                "total": 245.867125,
+                "build": 100.436958,
+                "execute": 145.430167
+              },
+              {
+                "total": 245.702,
+                "build": 103.24625,
+                "execute": 142.45575
+              },
+              {
+                "total": 290.648709,
+                "build": 145.367417,
+                "execute": 145.281292
+              },
+              {
+                "total": 246.45375,
+                "build": 101.344958,
+                "execute": 145.108792
+              },
+              {
+                "total": 233.488958,
+                "build": 96.288833,
+                "execute": 137.200125
+              },
+              {
+                "total": 246.548375,
+                "build": 102.752208,
+                "execute": 143.796167
+              },
+              {
+                "total": 241.16575,
+                "build": 99.320583,
+                "execute": 141.845167
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 244.937667,
+                "p95": 290.648709,
+                "min": 233.488958,
+                "max": 290.648709
+              },
+              "build": {
+                "samples": 12,
+                "median": 102.8042915,
+                "p95": 145.367417,
+                "min": 96.288833,
+                "max": 145.367417
+              },
+              "execute": {
+                "samples": 12,
+                "median": 142.1504585,
+                "p95": 145.430167,
+                "min": 135.479333,
+                "max": 145.430167
+              }
+            }
+          }
+        },
+        "splash-vm": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 3.249791
+              },
+              {
+                "total": 3.216625
+              },
+              {
+                "total": 3.269959
+              },
+              {
+                "total": 3.879625
+              },
+              {
+                "total": 3.178542
+              },
+              {
+                "total": 3.065083
+              },
+              {
+                "total": 3.044792
+              },
+              {
+                "total": 3.089625
+              },
+              {
+                "total": 3.027875
+              },
+              {
+                "total": 3.049333
+              },
+              {
+                "total": 3.466709
+              },
+              {
+                "total": 3.230584
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 3.1975835000000004,
+                "p95": 3.879625,
+                "min": 3.027875,
+                "max": 3.879625
+              }
+            }
+          }
+        }
+      },
+      "optimized_release": {
+        "rust-release": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 131.549208,
+                "build": 87.348125,
+                "execute": 44.201083
+              },
+              {
+                "total": 124.70875,
+                "build": 85.417917,
+                "execute": 39.290833
+              },
+              {
+                "total": 137.696042,
+                "build": 93.979,
+                "execute": 43.717042
+              },
+              {
+                "total": 128.761583,
+                "build": 90.974583,
+                "execute": 37.787
+              },
+              {
+                "total": 135.147542,
+                "build": 95.208042,
+                "execute": 39.9395
+              },
+              {
+                "total": 122.421584,
+                "build": 81.24475,
+                "execute": 41.176834
+              },
+              {
+                "total": 124.208625,
+                "build": 84.670959,
+                "execute": 39.537666
+              },
+              {
+                "total": 118.646625,
+                "build": 79.262958,
+                "execute": 39.383667
+              },
+              {
+                "total": 122.694334,
+                "build": 78.877792,
+                "execute": 43.816542
+              },
+              {
+                "total": 122.258958,
+                "build": 82.23625,
+                "execute": 40.022708
+              },
+              {
+                "total": 124.702417,
+                "build": 79.669167,
+                "execute": 45.03325
+              },
+              {
+                "total": 118.538292,
+                "build": 82.14775,
+                "execute": 36.390542
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 124.455521,
+                "p95": 137.696042,
+                "min": 118.538292,
+                "max": 137.696042
+              },
+              "build": {
+                "samples": 12,
+                "median": 83.4536045,
+                "p95": 95.208042,
+                "min": 78.877792,
+                "max": 95.208042
+              },
+              "execute": {
+                "samples": 12,
+                "median": 39.981104,
+                "p95": 45.03325,
+                "min": 36.390542,
+                "max": 45.03325
+              }
+            }
+          }
+        }
+      },
+      "case_generation": {
+        "seed": 129,
+        "base_oracle_sha256": "f588ea650c4aca6952b4687ff4ff3ee41cf9a411b19b11471e51db7ac31dd743"
+      }
+    },
+    {
+      "host": "macOS-27.0.1-arm64-arm-64bit",
+      "hardware": "Apple M5 (10 cores, 32 GiB)",
+      "samples_per_workflow": 12,
+      "cache_conditions": {
+        "cold": "fresh GOCACHE or Cargo target directory; inherited OS caches and preinstalled Rust standard library",
+        "warm": "same source and workspace after preparation; final native output removed, intermediates retained",
+        "edit": "same prepared workspace and caches; source replaced with quotient-and-remainder rounding",
+        "unchanged": "same workspace, source and caches; prime and time the same language-appropriate rerun command",
+        "prebuilt": "previously built and launched artifact; fresh process",
+        "static": "fresh workspace; warm shared per-lane Go cache or fresh Cargo target directory"
+      },
+      "tool_configuration": "isolated Cargo home, target and build directories; compiler/profile overrides cleared; Go persisted config and external cache disabled; tool path and OS settings inherited",
+      "python": "3.9.6",
+      "versions": {
+        "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.5",
+        "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)\nrelease: 1.100.1\ncommit-hash: 3acc79c0c841844675bc53a605922dbfc441e750\ncommit-date: 2026-11-05\nhost: aarch64-apple-darwin\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.7.1 (sys:0.4.90+curl-8.21.0 system ssl:(SecureTransport) LibreSSL/3.3.6)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Mac OS 27.0.1 [64-bit]",
+        "go": "go version go1.26.3 darwin/arm64",
+        "splash_build_info": "/tmp/splash-v02-next-preview.yZkbnJU9/verified-artifacts/splash-darwin-arm64: go1.26.2\n\tpath\tgosplash.dev/splash/cmd/splash\n\tmod\tgosplash.dev/splash\tv0.0.0-20261130170410-643d0efe4f9c\t\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=arm64\n\tbuild\tGOOS=darwin\n\tbuild\tGOARM64=v8.0\n\tbuild\tvcs=git\n\tbuild\tvcs.revision=643d0efe4f9ccfe01bc803fc0bed1cc0d62db922\n\tbuild\tvcs.time=2026-11-30T17:04:10Z\n\tbuild\tvcs.modified=false",
+        "splash_revision": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
+        "splash_revision_source": "Go build metadata",
+        "splash_sha256": "2a5f4a5dc2e96124d923770d67ee0437d52304586d45f6f74a2938d27eb9659b",
+        "benchmark_revision": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
+        "benchmark_dirty": false
+      },
+      "cases": 90,
+      "oracle_sha256": "44a1e64b854d6380189ef864f4025827e19176686133418cdb75e10208451208",
+      "ordering": "rotate starting condition each sample within a workflow",
+      "conditions": {
+        "rust": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 204.849542,
+                "build": 88.99425,
+                "execute": 115.855292
+              },
+              {
+                "total": 204.213417,
+                "build": 79.859375,
+                "execute": 124.354042
+              },
+              {
+                "total": 204.399042,
+                "build": 82.89025,
+                "execute": 121.508792
+              },
+              {
+                "total": 215.602917,
+                "build": 86.755125,
+                "execute": 128.847792
+              },
+              {
+                "total": 201.945584,
+                "build": 85.603334,
+                "execute": 116.34225
+              },
+              {
+                "total": 200.296916,
+                "build": 75.8515,
+                "execute": 124.445416
+              },
+              {
+                "total": 203.453916,
+                "build": 84.1735,
+                "execute": 119.280416
+              },
+              {
+                "total": 206.810583,
+                "build": 84.888625,
+                "execute": 121.921958
+              },
+              {
+                "total": 205.122708,
+                "build": 80.888583,
+                "execute": 124.234125
+              },
+              {
+                "total": 226.356292,
+                "build": 81.984833,
+                "execute": 144.371459
+              },
+              {
+                "total": 198.686209,
+                "build": 78.923167,
+                "execute": 119.763042
+              },
+              {
+                "total": 204.455042,
+                "build": 81.138292,
+                "execute": 123.31675
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 204.427042,
+                "p95": 226.356292,
+                "min": 198.686209,
+                "max": 226.356292
+              },
+              "build": {
+                "samples": 12,
+                "median": 82.4375415,
+                "p95": 88.99425,
+                "min": 75.8515,
+                "max": 88.99425
+              },
+              "execute": {
+                "samples": 12,
+                "median": 122.619354,
+                "p95": 144.371459,
+                "min": 115.855292,
+                "max": 144.371459
+              }
+            }
+          }
+        },
+        "go": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 259.143958,
+                "build": 126.138458,
+                "execute": 133.0055
+              },
+              {
+                "total": 262.424959,
+                "build": 118.96125,
+                "execute": 143.463709
+              },
+              {
+                "total": 270.17325,
+                "build": 134.788458,
+                "execute": 135.384792
+              },
+              {
+                "total": 255.322625,
+                "build": 117.058375,
+                "execute": 138.26425
+              },
+              {
+                "total": 258.1495,
+                "build": 117.26275,
+                "execute": 140.88675
+              },
+              {
+                "total": 264.607583,
+                "build": 119.035167,
+                "execute": 145.572416
+              },
+              {
+                "total": 251.276917,
+                "build": 115.460708,
+                "execute": 135.816209
+              },
+              {
+                "total": 257.861792,
+                "build": 118.880834,
+                "execute": 138.980958
+              },
+              {
+                "total": 258.641916,
+                "build": 117.233625,
+                "execute": 141.408291
+              },
+              {
+                "total": 273.658375,
+                "build": 117.628625,
+                "execute": 156.02975
+              },
+              {
+                "total": 266.99825,
+                "build": 120.059834,
+                "execute": 146.938416
+              },
+              {
+                "total": 277.077541,
+                "build": 116.440333,
+                "execute": 160.637208
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 260.7844585,
+                "p95": 277.077541,
+                "min": 251.276917,
+                "max": 277.077541
+              },
+              "build": {
+                "samples": 12,
+                "median": 118.2547295,
+                "p95": 134.788458,
+                "min": 115.460708,
+                "max": 134.788458
+              },
+              "execute": {
+                "samples": 12,
+                "median": 141.14752049999998,
+                "p95": 160.637208,
+                "min": 133.0055,
+                "max": 160.637208
+              }
+            }
+          }
+        },
+        "splash-go": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 270.167709,
+                "build": 128.897917,
+                "execute": 141.269792
+              },
+              {
+                "total": 268.453292,
+                "build": 135.8315,
+                "execute": 132.621792
+              },
+              {
+                "total": 263.635167,
+                "build": 126.990709,
+                "execute": 136.644458
+              },
+              {
+                "total": 260.347333,
+                "build": 127.325083,
+                "execute": 133.02225
+              },
+              {
+                "total": 268.016333,
+                "build": 130.898792,
+                "execute": 137.117541
+              },
+              {
+                "total": 265.524875,
+                "build": 129.092,
+                "execute": 136.432875
+              },
+              {
+                "total": 260.991625,
+                "build": 122.985375,
+                "execute": 138.00625
+              },
+              {
+                "total": 266.385917,
+                "build": 129.20125,
+                "execute": 137.184667
+              },
+              {
+                "total": 255.871209,
+                "build": 118.871375,
+                "execute": 136.999834
+              },
+              {
+                "total": 263.029625,
+                "build": 124.376416,
+                "execute": 138.653209
+              },
+              {
+                "total": 269.532458,
+                "build": 124.037583,
+                "execute": 145.494875
+              },
+              {
+                "total": 271.9605,
+                "build": 125.44275,
+                "execute": 146.51775
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 265.955396,
+                "p95": 271.9605,
+                "min": 255.871209,
+                "max": 271.9605
+              },
+              "build": {
+                "samples": 12,
+                "median": 127.157896,
+                "p95": 135.8315,
+                "min": 118.871375,
+                "max": 135.8315
+              },
+              "execute": {
+                "samples": 12,
+                "median": 137.15110399999998,
+                "p95": 146.51775,
+                "min": 132.621792,
+                "max": 146.51775
+              }
+            }
+          }
+        },
+        "splash-vm": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 4.653708
+              },
+              {
+                "total": 5.551292
+              },
+              {
+                "total": 4.415875
+              },
+              {
+                "total": 6.193125
+              },
+              {
+                "total": 4.449375
+              },
+              {
+                "total": 4.606167
+              },
+              {
+                "total": 4.6445
+              },
+              {
+                "total": 4.466416
+              },
+              {
+                "total": 4.469791
+              },
+              {
+                "total": 4.585541
+              },
+              {
+                "total": 4.522583
+              },
+              {
+                "total": 4.365167
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 4.554062,
+                "p95": 6.193125,
+                "min": 4.365167,
+                "max": 6.193125
+              }
+            }
+          }
+        }
+      },
+      "optimized_release": {
+        "rust-release": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 186.338875,
+                "build": 146.182583,
+                "execute": 40.156292
+              },
+              {
+                "total": 172.892875,
+                "build": 128.768458,
+                "execute": 44.124417
+              },
+              {
+                "total": 190.476,
+                "build": 150.686875,
+                "execute": 39.789125
+              },
+              {
+                "total": 188.699792,
+                "build": 149.1125,
+                "execute": 39.587292
+              },
+              {
+                "total": 187.757209,
+                "build": 137.819167,
+                "execute": 49.938042
+              },
+              {
+                "total": 192.439,
+                "build": 131.688542,
+                "execute": 60.750458
+              },
+              {
+                "total": 191.102708,
+                "build": 137.889916,
+                "execute": 53.212792
+              },
+              {
+                "total": 172.499625,
+                "build": 129.495708,
+                "execute": 43.003917
+              },
+              {
+                "total": 172.6855,
+                "build": 130.196958,
+                "execute": 42.488542
+              },
+              {
+                "total": 170.363959,
+                "build": 128.503084,
+                "execute": 41.860875
+              },
+              {
+                "total": 168.6705,
+                "build": 127.3825,
+                "execute": 41.288
+              },
+              {
+                "total": 166.308,
+                "build": 127.547375,
+                "execute": 38.760625
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 179.61587500000002,
+                "p95": 192.439,
+                "min": 166.308,
+                "max": 192.439
+              },
+              "build": {
+                "samples": 12,
+                "median": 130.94275,
+                "p95": 150.686875,
+                "min": 127.3825,
+                "max": 150.686875
+              },
+              "execute": {
+                "samples": 12,
+                "median": 42.1747085,
+                "p95": 60.750458,
+                "min": 38.760625,
+                "max": 60.750458
+              }
+            }
+          }
+        }
+      },
+      "case_generation": {
+        "seed": 129,
+        "base_oracle_sha256": "f588ea650c4aca6952b4687ff4ff3ee41cf9a411b19b11471e51db7ac31dd743"
+      }
+    },
+    {
+      "host": "macOS-27.0.1-arm64-arm-64bit",
+      "hardware": "Apple M5 (10 cores, 32 GiB)",
+      "samples_per_workflow": 12,
+      "cache_conditions": {
+        "cold": "fresh GOCACHE or Cargo target directory; inherited OS caches and preinstalled Rust standard library",
+        "warm": "same source and workspace after preparation; final native output removed, intermediates retained",
+        "edit": "same prepared workspace and caches; source replaced with quotient-and-remainder rounding",
+        "unchanged": "same workspace, source and caches; prime and time the same language-appropriate rerun command",
+        "prebuilt": "previously built and launched artifact; fresh process",
+        "static": "fresh workspace; warm shared per-lane Go cache or fresh Cargo target directory"
+      },
+      "tool_configuration": "isolated Cargo home, target and build directories; compiler/profile overrides cleared; Go persisted config and external cache disabled; tool path and OS settings inherited",
+      "python": "3.9.6",
+      "versions": {
+        "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.5",
+        "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)\nrelease: 1.100.1\ncommit-hash: 3acc79c0c841844675bc53a605922dbfc441e750\ncommit-date: 2026-11-05\nhost: aarch64-apple-darwin\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.7.1 (sys:0.4.90+curl-8.21.0 system ssl:(SecureTransport) LibreSSL/3.3.6)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Mac OS 27.0.1 [64-bit]",
+        "go": "go version go1.26.3 darwin/arm64",
+        "splash_build_info": "/tmp/splash-v02-next-preview.yZkbnJU9/verified-artifacts/splash-darwin-arm64: go1.26.2\n\tpath\tgosplash.dev/splash/cmd/splash\n\tmod\tgosplash.dev/splash\tv0.0.0-20261130170410-643d0efe4f9c\t\n\tbuild\t-buildmode=exe\n\tbuild\t-compiler=gc\n\tbuild\tCGO_ENABLED=0\n\tbuild\tGOARCH=arm64\n\tbuild\tGOOS=darwin\n\tbuild\tGOARM64=v8.0\n\tbuild\tvcs=git\n\tbuild\tvcs.revision=643d0efe4f9ccfe01bc803fc0bed1cc0d62db922\n\tbuild\tvcs.time=2026-11-30T17:04:10Z\n\tbuild\tvcs.modified=false",
+        "splash_revision": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
+        "splash_revision_source": "Go build metadata",
+        "splash_sha256": "2a5f4a5dc2e96124d923770d67ee0437d52304586d45f6f74a2938d27eb9659b",
+        "benchmark_revision": "643d0efe4f9ccfe01bc803fc0bed1cc0d62db922",
+        "benchmark_dirty": false
+      },
+      "cases": 900,
+      "oracle_sha256": "469abea7fb16090d4a60c53ce65910a126a4d3b182717aca6f4e10698725aa1d",
+      "ordering": "rotate starting condition each sample within a workflow",
+      "conditions": {
+        "rust": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 292.912834,
+                "build": 122.480417,
+                "execute": 170.432417
+              },
+              {
+                "total": 259.495208,
+                "build": 121.072,
+                "execute": 138.423208
+              },
+              {
+                "total": 293.400834,
+                "build": 126.03175,
+                "execute": 167.369084
+              },
+              {
+                "total": 251.8785,
+                "build": 123.629,
+                "execute": 128.2495
+              },
+              {
+                "total": 249.16575,
+                "build": 123.409667,
+                "execute": 125.756083
+              },
+              {
+                "total": 240.192417,
+                "build": 120.11725,
+                "execute": 120.075167
+              },
+              {
+                "total": 248.333,
+                "build": 123.19975,
+                "execute": 125.13325
+              },
+              {
+                "total": 255.101,
+                "build": 124.604208,
+                "execute": 130.496792
+              },
+              {
+                "total": 256.245833,
+                "build": 123.611042,
+                "execute": 132.634791
+              },
+              {
+                "total": 251.37,
+                "build": 121.786959,
+                "execute": 129.583041
+              },
+              {
+                "total": 261.13275,
+                "build": 121.770959,
+                "execute": 139.361791
+              },
+              {
+                "total": 252.085375,
+                "build": 122.12575,
+                "execute": 129.959625
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 253.5931875,
+                "p95": 293.400834,
+                "min": 240.192417,
+                "max": 293.400834
+              },
+              "build": {
+                "samples": 12,
+                "median": 122.84008349999999,
+                "p95": 126.03175,
+                "min": 120.11725,
+                "max": 126.03175
+              },
+              "execute": {
+                "samples": 12,
+                "median": 130.2282085,
+                "p95": 170.432417,
+                "min": 120.075167,
+                "max": 170.432417
+              }
+            }
+          }
+        },
+        "go": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 357.0115,
+                "build": 208.478209,
+                "execute": 148.533291
+              },
+              {
+                "total": 354.428709,
+                "build": 211.24825,
+                "execute": 143.180459
+              },
+              {
+                "total": 364.381334,
+                "build": 220.79275,
+                "execute": 143.588584
+              },
+              {
+                "total": 353.389708,
+                "build": 218.265708,
+                "execute": 135.124
+              },
+              {
+                "total": 339.4345,
+                "build": 210.220625,
+                "execute": 129.213875
+              },
+              {
+                "total": 340.014084,
+                "build": 208.2255,
+                "execute": 131.788584
+              },
+              {
+                "total": 352.823792,
+                "build": 204.224958,
+                "execute": 148.598834
+              },
+              {
+                "total": 354.393792,
+                "build": 203.183083,
+                "execute": 151.210709
+              },
+              {
+                "total": 360.797083,
+                "build": 206.461375,
+                "execute": 154.335708
+              },
+              {
+                "total": 368.337291,
+                "build": 212.387625,
+                "execute": 155.949666
+              },
+              {
+                "total": 354.411042,
+                "build": 210.445167,
+                "execute": 143.965875
+              },
+              {
+                "total": 356.206,
+                "build": 207.471791,
+                "execute": 148.734209
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 354.4198755,
+                "p95": 368.337291,
+                "min": 339.4345,
+                "max": 368.337291
+              },
+              "build": {
+                "samples": 12,
+                "median": 209.34941700000002,
+                "p95": 220.79275,
+                "min": 203.183083,
+                "max": 220.79275
+              },
+              "execute": {
+                "samples": 12,
+                "median": 146.249583,
+                "p95": 155.949666,
+                "min": 129.213875,
+                "max": 155.949666
+              }
+            }
+          }
+        },
+        "splash-go": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 374.637541,
+                "build": 223.687333,
+                "execute": 150.950208
+              },
+              {
+                "total": 369.540959,
+                "build": 220.785709,
+                "execute": 148.75525
+              },
+              {
+                "total": 366.113375,
+                "build": 214.213291,
+                "execute": 151.900084
+              },
+              {
+                "total": 368.5885,
+                "build": 229.668375,
+                "execute": 138.920125
+              },
+              {
+                "total": 347.479459,
+                "build": 216.280834,
+                "execute": 131.198625
+              },
+              {
+                "total": 373.521625,
+                "build": 220.566833,
+                "execute": 152.954792
+              },
+              {
+                "total": 364.11575,
+                "build": 225.4385,
+                "execute": 138.67725
+              },
+              {
+                "total": 351.841666,
+                "build": 217.837166,
+                "execute": 134.0045
+              },
+              {
+                "total": 382.933792,
+                "build": 214.302334,
+                "execute": 168.631458
+              },
+              {
+                "total": 361.953708,
+                "build": 221.363875,
+                "execute": 140.589833
+              },
+              {
+                "total": 369.777208,
+                "build": 223.99625,
+                "execute": 145.780958
+              },
+              {
+                "total": 380.674042,
+                "build": 215.386583,
+                "execute": 165.287459
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 369.0647295,
+                "p95": 382.933792,
+                "min": 347.479459,
+                "max": 382.933792
+              },
+              "build": {
+                "samples": 12,
+                "median": 220.67627099999999,
+                "p95": 229.668375,
+                "min": 214.213291,
+                "max": 229.668375
+              },
+              "execute": {
+                "samples": 12,
+                "median": 147.268104,
+                "p95": 168.631458,
+                "min": 131.198625,
+                "max": 168.631458
+              }
+            }
+          }
+        },
+        "splash-vm": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 17.077625
+              },
+              {
+                "total": 17.531584
+              },
+              {
+                "total": 19.632458
+              },
+              {
+                "total": 19.030167
+              },
+              {
+                "total": 18.503209
+              },
+              {
+                "total": 19.082625
+              },
+              {
+                "total": 18.478458
+              },
+              {
+                "total": 16.83475
+              },
+              {
+                "total": 20.105583
+              },
+              {
+                "total": 16.957708
+              },
+              {
+                "total": 18.748542
+              },
+              {
+                "total": 19.575917
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 18.6258755,
+                "p95": 20.105583,
+                "min": 16.83475,
+                "max": 20.105583
+              }
+            }
+          }
+        }
+      },
+      "optimized_release": {
+        "rust-release": {
+          "edit": {
+            "samples_ms": [
+              {
+                "total": 732.544541,
+                "build": 681.285708,
+                "execute": 51.258833
+              },
+              {
+                "total": 741.0995,
+                "build": 697.852125,
+                "execute": 43.247375
+              },
+              {
+                "total": 742.570458,
+                "build": 690.1895,
+                "execute": 52.380958
+              },
+              {
+                "total": 768.439,
+                "build": 711.636375,
+                "execute": 56.802625
+              },
+              {
+                "total": 751.623375,
+                "build": 706.792791,
+                "execute": 44.830584
+              },
+              {
+                "total": 733.349459,
+                "build": 692.092125,
+                "execute": 41.257334
+              },
+              {
+                "total": 731.34475,
+                "build": 687.571792,
+                "execute": 43.772958
+              },
+              {
+                "total": 741.076083,
+                "build": 689.614666,
+                "execute": 51.461417
+              },
+              {
+                "total": 726.661166,
+                "build": 683.872666,
+                "execute": 42.7885
+              },
+              {
+                "total": 751.30725,
+                "build": 704.80325,
+                "execute": 46.504
+              },
+              {
+                "total": 731.197209,
+                "build": 687.234959,
+                "execute": 43.96225
+              },
+              {
+                "total": 758.451125,
+                "build": 706.68775,
+                "execute": 51.763375
+              }
+            ],
+            "statistics_ms": {
+              "total": {
+                "samples": 12,
+                "median": 741.0877915000001,
+                "p95": 768.439,
+                "min": 726.661166,
+                "max": 768.439
+              },
+              "build": {
+                "samples": 12,
+                "median": 691.1408125,
+                "p95": 711.636375,
+                "min": 681.285708,
+                "max": 711.636375
+              },
+              "execute": {
+                "samples": 12,
+                "median": 45.667292,
+                "p95": 56.802625,
+                "min": 41.257334,
+                "max": 56.802625
+              }
+            }
+          }
+        }
+      },
+      "case_generation": {
+        "seed": 129,
+        "base_oracle_sha256": "f588ea650c4aca6952b4687ff4ff3ee41cf9a411b19b11471e51db7ac31dd743"
+      }
+    }
+  ],
+  "largerAttempt": {
+    "cases": 9000,
+    "matchedStatus": "preparation_timeout",
+    "condition": "rust",
+    "command": [
+      "cargo",
+      "build",
+      "--offline",
+      "--locked",
+      "--quiet"
+    ],
+    "timeoutSeconds": 90,
+    "timedRecords": 0,
+    "oracleSha256": "5dd43f62733eacbc8166d214e6409767176a7582c1fb6bb6d5da66391f5bdab0",
+    "untimedVmGrade": {
+      "reference": "accepted",
+      "edited": "accepted"
+    }
+  }
+}
