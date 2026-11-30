@@ -18,22 +18,32 @@ type AuthorityFieldID struct {
 
 // FieldClassificationComparison compares checked labels on declared record fields.
 type FieldClassificationComparison struct {
-	Status        ComparisonStatus                 `json:"status"`
-	Complete      bool                             `json:"complete"`
-	Changes       []FieldClassificationChange      `json:"changes"`
-	Uncertainties []FieldClassificationUncertainty `json:"uncertainties"`
+	Status                  ComparisonStatus                      `json:"status"`
+	Complete                bool                                  `json:"complete"`
+	Changes                 []FieldClassificationChange           `json:"changes"`
+	Uncertainties           []FieldClassificationUncertainty      `json:"uncertainties"`
+	ToolReturnUncertainties []ToolReturnClassificationUncertainty `json:"toolReturnUncertainties,omitempty"`
 }
 
 type FieldClassificationChange struct {
-	Field  AuthorityFieldID `json:"field"`
-	Before string           `json:"before,omitempty"`
-	After  string           `json:"after,omitempty"`
+	Field  AuthorityFieldID     `json:"field"`
+	Before string               `json:"before,omitempty"`
+	After  string               `json:"after,omitempty"`
+	Kind   string               `json:"kind,omitempty"`
+	Tool   *AuthorityFunctionID `json:"tool,omitempty"`
 }
 
 type FieldClassificationUncertainty struct {
-	Field           AuthorityFieldID `json:"field"`
-	BaseUnavailable bool             `json:"baseUnavailable,omitempty"`
-	HeadUnavailable bool             `json:"headUnavailable,omitempty"`
+	Field           AuthorityFieldID     `json:"field"`
+	BaseUnavailable bool                 `json:"baseUnavailable,omitempty"`
+	HeadUnavailable bool                 `json:"headUnavailable,omitempty"`
+	Tool            *AuthorityFunctionID `json:"tool,omitempty"`
+}
+
+type ToolReturnClassificationUncertainty struct {
+	Tool    AuthorityFunctionID     `json:"tool"`
+	BaseGap *AuthorityEvidencePoint `json:"baseGap,omitempty"`
+	HeadGap *AuthorityEvidencePoint `json:"headGap,omitempty"`
 }
 
 type checkedFieldClassification struct {
@@ -41,7 +51,7 @@ type checkedFieldClassification struct {
 	unavailable bool
 }
 
-func compareFieldClassifications(base, head *analysis) *FieldClassificationComparison {
+func compareFieldClassifications(base, head *analysis, scope authorityModuleScope, oldFacts, newFacts map[AuthorityFunctionID]authorityFunctionFacts, oldTools, newTools map[AuthorityFunctionID]bool) *FieldClassificationComparison {
 	before, after := base.fieldClassifications(), head.fieldClassifications()
 	report := &FieldClassificationComparison{
 		Status: ComparisonUnchanged, Complete: true,
@@ -49,11 +59,19 @@ func compareFieldClassifications(base, head *analysis) *FieldClassificationCompa
 	}
 	for id, old := range before {
 		next, nextExists := after[id]
-		delete(after, id)
-		report.add(id, old, true, next, nextExists)
+		if scope.includes(AuthorityModuleID{Path: id.Path, Module: id.Module}) {
+			report.add(id, old, true, next, nextExists, nil)
+		}
 	}
 	for id, next := range after {
-		report.add(id, checkedFieldClassification{}, false, next, true)
+		if _, existed := before[id]; !existed && scope.includes(AuthorityModuleID{Path: id.Path, Module: id.Module}) {
+			report.add(id, checkedFieldClassification{}, false, next, true, nil)
+		}
+	}
+	if scope != nil && (len(oldTools) != 0 || len(newTools) != 0) {
+		oldReturns := base.authorityToolReturnFields(scope, oldFacts, oldTools, before)
+		newReturns := head.authorityToolReturnFields(scope, newFacts, newTools, after)
+		report.addToolReturnFields(oldReturns, newReturns)
 	}
 	if len(report.Changes) != 0 {
 		report.Status = ComparisonChanged
@@ -61,10 +79,10 @@ func compareFieldClassifications(base, head *analysis) *FieldClassificationCompa
 		report.Status = ComparisonIndeterminate
 	}
 	slices.SortFunc(report.Changes, func(a, b FieldClassificationChange) int {
-		return compareAuthorityFieldIDs(a.Field, b.Field)
+		return cmp.Or(compareAuthorityFieldIDs(a.Field, b.Field), compareClassificationTools(a.Tool, b.Tool))
 	})
 	slices.SortFunc(report.Uncertainties, func(a, b FieldClassificationUncertainty) int {
-		return compareAuthorityFieldIDs(a.Field, b.Field)
+		return cmp.Or(compareAuthorityFieldIDs(a.Field, b.Field), compareClassificationTools(a.Tool, b.Tool))
 	})
 	return report
 }
@@ -74,19 +92,29 @@ func compareAuthorityFieldIDs(a, b AuthorityFieldID) int {
 		cmp.Compare(a.Record, b.Record), cmp.Compare(a.Name, b.Name))
 }
 
-func (report *FieldClassificationComparison) add(id AuthorityFieldID, old checkedFieldClassification, oldExists bool, next checkedFieldClassification, nextExists bool) {
+func (report *FieldClassificationComparison) add(id AuthorityFieldID, old checkedFieldClassification, oldExists bool, next checkedFieldClassification, nextExists bool, tool *AuthorityFunctionID) {
 	if old.unavailable || next.unavailable {
 		report.Complete = false
 		report.Uncertainties = append(report.Uncertainties, FieldClassificationUncertainty{
-			Field: id, BaseUnavailable: old.unavailable, HeadUnavailable: next.unavailable,
+			Field: id, BaseUnavailable: old.unavailable, HeadUnavailable: next.unavailable, Tool: tool,
 		})
 		return
 	}
 	// Absence and public fields contribute the same lack of restrictions.
-	if old.level == next.level {
+	if old.level == next.level && (tool == nil || oldExists == nextExists) {
 		return
 	}
-	row := FieldClassificationChange{Field: id}
+	row := FieldClassificationChange{Field: id, Tool: tool}
+	if tool != nil {
+		switch {
+		case !oldExists:
+			row.Kind = "tool_return_added"
+		case !nextExists:
+			row.Kind = "tool_return_removed"
+		default:
+			row.Kind = "tool_return_modified"
+		}
+	}
 	if oldExists {
 		row.Before = old.level.String()
 	}

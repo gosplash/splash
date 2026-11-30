@@ -505,30 +505,41 @@ A protected workflow must supply the contract, baseline, candidate inputs and pi
 
 The [protected GitHub review example](../../examples/authority-review/README.md) provisions those inputs from a separate reviewer-owned repository. It uses exact Git commits, a protected baseline identity and property selection, and a digest-pinned verifier. The workflow can separately accept an authorized reviewer's signature over complete evidence for specific changes. It retains the compiler's verdict and the signed request's digest.
 
+### Module preservation contracts
+
+Pass a version 2 contract to the same command to protect selected modules in the verified entry closure.
+
+```json
+{
+  "schemaVersion": 2,
+  "scope": "modules",
+  "modules": [{"path": "modules/inventory.splash", "module": "inventory"}],
+  "baseAnalysisId": "<trusted baseline analysis identity>",
+  "headAnalysisId": "<trusted candidate analysis identity>",
+  "preserve": ["declaredAuthority", "publicSignatures", "requiredApprovalPaths"]
+}
+```
+
+Each selector pairs a captured path relative to the entry directory with the declared module name. Import aliases have no effect on the identity. Both captures must contain each selected identity exactly once. Once verification and analysis identity checks pass, the report retains the module list and resolution evidence in contract order. A deleted module, renamed module or module removed from the entry's imports yields `indeterminate` with `scope_unavailable`, retaining known comparison rows. Name-only, duplicate and malformed selectors are invalid contracts.
+
+The compiler verifies both complete entry closures before comparing them. It applies the module scope according to the selected property.
+
+| Properties | Module scope |
+| --- | --- |
+| Declared grants, public signatures, inferred effects, declaration markers, tool input schemas and sandbox policies | Declarations owned by a selected module. Checked signature bindings and inferred effects include evidence from dependencies in other modules. |
+| Privileged and gate-free reachability | Resolved root-target relationships with a selected root or a selected target. Paths can traverse any module in the entry closure. |
+| Required approval paths | Relationships with a selected root, target or approval declaration. An external path or gate can affect a protected relationship. |
+| Modeled operation reachability | Overall operation membership for selected roots, plus membership per selected operation-owning module for every root. An `owner` in a row identifies the module-specific membership. |
+| Module containment | Checked policies of selected modules, plus resolved incoming calls to restricted modules with a selected root or selected target. An incoming row identifies the root, caller and target, with a bounded witness. |
+| Field classifications | Labels on fields owned by a selected module, plus the checked return boundaries of tools owned by a selected module or returning a selected record. The boundary includes nested foreign fields and uses the compiler's classification coverage rules. |
+
+Changes in unselected properties do not affect the verdict. Uncertainty for a selected property or unresolved selected module prevents preservation and reviewer authorization. The v2 contract uses the `splash-preservation-contract-v2:sha256:` prefix for its exact-byte digest. The command keeps report version 1 and adds `modules` for the scoped form. Existing v1 entry-closure contracts retain their original format, digest and comparison semantics.
+
 ### Further authority snapshot work
 
 Current graph facts can seed a labeled observational report of declarations, modeled direct reachability changes, tool declarations/schemas, and approval markers/caller sets. A verified diff requires the release gates in the [engineering plan](engineering-plan.md) and two comparable passing, complete analyses with matched rules and scope. Reject stale, failed, incompatible or missing result inputs. Compare canonical sets and policy-relevant relationships before choosing a shortest witness. Treat authority added to an existing root, newly reachable privileged functions, added tool membership, tool contract expansion and gate weakening as distinct events. A gate marker diff establishes a declaration change. Proving all paths remain gated requires a policy-specific path property, plus runtime request binding for an approval claim. Track removals and mixed changes, and flag renames or unknowns for review.
 
 Dependency grants and foreign summaries need a resolver and reviewed manifests. External destinations, resource IDs, classified flow paths and policy across delegation require models for those entities. Runtime configuration or external service actions remain boundary evidence. Absence of a model yields unavailable coverage. Public API changes can use a parallel contract comparison of signatures, exports and dependency edges. Behavioral compatibility still needs tests.
-
-Future module-scoped preservation contracts can select properties within an explicitly chosen entry closure. This example describes that proposed selection.
-
-```json
-{
-  "schemaVersion": 1,
-  "scope": {"entry": "app/main.splash", "module": "billing"},
-  "preserve": [
-    "publicSignatures",
-    "declaredAuthority",
-    "inferredEffects",
-    "agentReachability",
-    "toolSchemas",
-    "approvalFacts"
-  ]
-}
-```
-
-For each requested property, report `unchanged`, `changed` with evidence, or `indeterminate` with the coverage reason. Define selection per property. For example, reachability into billing includes roots outside billing within the selected entry closure. A scope that cannot be resolved unambiguously or a property that the compiler cannot establish remains indeterminate. Compose contracts by requiring every requested property over its stated scope. Bind the comparison to both analysis identities and require comparable, complete evidence for each unchanged claim. Protected review can enforce the task contract independently of candidate edits. Equality of these facts leaves functional regression testing in place.
 
 An agent can inspect `billing.refund_customer`, edit its implementation, run structured `check`, compare the verified result against the preservation contract, and then run independent functional tests. Each step supplies distinct evidence. The CLI can present the same result to a reviewer.
 

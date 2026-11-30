@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"gosplash.dev/splash/internal/ast"
+	"gosplash.dev/splash/internal/callgraph"
 	"gosplash.dev/splash/internal/effects"
 	"gosplash.dev/splash/internal/typechecker"
 	"gosplash.dev/splash/internal/types"
@@ -115,15 +116,15 @@ func (f *authorityPublicFunction) displaySignature() *Signature {
 // CompareAuthority compares two captures verified by this compiler. The
 // comparison reports modeled declarations and signatures for human review.
 func CompareAuthority(base, head *VerifiedProgram) (AuthorityComparison, error) {
-	return compareAuthority(base, head, false)
+	return compareAuthority(base, head, false, nil)
 }
 
 // CompareSemanticAuthority includes the available modeled implementation evidence.
 func CompareSemanticAuthority(base, head *VerifiedProgram) (AuthorityComparison, error) {
-	return compareAuthority(base, head, true)
+	return compareAuthority(base, head, true, nil)
 }
 
-func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComparison, error) {
+func compareAuthority(base, head *VerifiedProgram, semantic bool, scope authorityModuleScope) (AuthorityComparison, error) {
 	if base == nil || base.verified == nil || head == nil || head.verified == nil {
 		return AuthorityComparison{}, ErrUnverifiedProgram
 	}
@@ -148,6 +149,9 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 		PublicSignatures:  PublicSignatureComparison{Status: ComparisonUnchanged, Complete: true, Changes: []PublicSignatureChange{}},
 	}
 	for _, id := range ordered {
+		if !scope.includesFunction(id) {
+			continue
+		}
 		old, next := before[id], after[id]
 		oldGrants, newGrants := old.declared(), next.declared()
 		if old.location == nil || next.location == nil || oldGrants != newGrants {
@@ -168,10 +172,18 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	if !semantic {
 		return comparison, nil
 	}
-	containment, err := compareModuleContainment(base.verified, head.verified)
+	beforePolicies, err := base.verified.containmentPolicies()
 	if err != nil {
-		return AuthorityComparison{}, err
+		return AuthorityComparison{}, fmt.Errorf("base: %w", err)
 	}
+	afterPolicies, err := head.verified.containmentPolicies()
+	if err != nil {
+		return AuthorityComparison{}, fmt.Errorf("head: %w", err)
+	}
+	containment := compareModuleContainment(beforePolicies, afterPolicies, scope)
+	scopedContainment := scope != nil && (len(beforePolicies) != 0 || len(afterPolicies) != 0)
+	beforeRestrictedInScope := scopeContainsRestrictedModule(scope, beforePolicies)
+	afterRestrictedInScope := scopeContainsRestrictedModule(scope, afterPolicies)
 	oldGraph, newGraph := base.verified.authorityGraph(before), head.verified.authorityGraph(after)
 	inferred := &InferredEffectsComparison{Status: ComparisonUnchanged, Complete: true, Changes: []InferredEffectChange{}}
 	// Verification requires source coverage for agent roots and their resolved
@@ -194,27 +206,51 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	var approvalWork approvalPathWork
 	if approvalDependenciesMayChange {
 		approvalWork = newApprovalPathWork(oldGraph, newGraph)
+		approvalWork.scope = scope
 	}
 	for _, id := range ordered {
-		inferred.add(base.verified, head.verified, id, before[id].effects, after[id].effects)
-		approvals.add(id, oldGraph.approvals[oldGraph.privileged[id]], newGraph.approvals[newGraph.privileged[id]])
-		tools.add(id, oldGraph.tools[id], newGraph.tools[id])
-		redlines.add(id, oldGraph.redlines[id], newGraph.redlines[id])
-		allowed.add(id, oldGraph.agentAllowed[id], newGraph.agentAllowed[id])
-		if err := sandboxes.add(id, before[id], after[id]); err != nil {
-			return AuthorityComparison{}, err
-		}
-		if oldGraph.tools[id] || newGraph.tools[id] {
-			toolSchemas.add(id, before[id], oldGraph.tools[id], after[id], newGraph.tools[id])
+		if scope.includesFunction(id) {
+			inferred.add(base.verified, head.verified, id, before[id].effects, after[id].effects)
+			approvals.add(id, oldGraph.approvals[oldGraph.privileged[id]], newGraph.approvals[newGraph.privileged[id]])
+			tools.add(id, oldGraph.tools[id], newGraph.tools[id])
+			redlines.add(id, oldGraph.redlines[id], newGraph.redlines[id])
+			allowed.add(id, oldGraph.agentAllowed[id], newGraph.agentAllowed[id])
+			if err := sandboxes.add(id, before[id], after[id]); err != nil {
+				return AuthorityComparison{}, err
+			}
+			if oldGraph.tools[id] || newGraph.tools[id] {
+				toolSchemas.add(id, before[id], oldGraph.tools[id], after[id], newGraph.tools[id])
+			}
 		}
 		if oldGraph.roots[id] == "" && newGraph.roots[id] == "" {
 			continue
 		}
 		// Compare one root at a time and materialize witnesses only for changes.
 		oldPaths, newPaths := oldGraph.paths(id, nil), newGraph.paths(id, nil)
-		reachable.addRoot(oldGraph, newGraph, id, oldPaths, newPaths)
+		if scopedContainment {
+			// No relevant crossing can exist unless the root or a
+			// restricted destination belongs to the selected scope.
+			rootSelected := scope.includesFunction(id)
+			var beforeContainment, afterContainment callgraph.PathTree
+			if beforeRestrictedInScope || (rootSelected && len(beforePolicies) != 0) {
+				if len(oldPaths) == 0 {
+					oldPaths = oldGraph.rootPaths(id, nil)
+				}
+				beforeContainment = oldPaths
+			}
+			if afterRestrictedInScope || (rootSelected && len(afterPolicies) != 0) {
+				if len(newPaths) == 0 {
+					newPaths = newGraph.rootPaths(id, nil)
+				}
+				afterContainment = newPaths
+			}
+			if len(beforeContainment) != 0 || len(afterContainment) != 0 {
+				containment.addIncoming(id, oldGraph, newGraph, beforeContainment, afterContainment, beforePolicies, afterPolicies, scope)
+			}
+		}
+		reachable.addRoot(oldGraph, newGraph, id, oldPaths, newPaths, scope)
 		if len(oldGraph.operations) != 0 || len(newGraph.operations) != 0 {
-			operations.addRoot(base.verified, head.verified, oldGraph, newGraph, id, oldPaths, newPaths)
+			operations.addRoot(base.verified, head.verified, oldGraph, newGraph, id, oldPaths, newPaths, scope)
 		}
 		if !hasApprovals {
 			continue
@@ -228,7 +264,7 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 		if len(newGraph.approvals) != 0 {
 			newPaths = newGraph.paths(id, newGraph.approvals)
 		}
-		gateFree.addRoot(oldGraph, newGraph, id, oldPaths, newPaths)
+		gateFree.addRoot(oldGraph, newGraph, id, oldPaths, newPaths, scope)
 	}
 	if !hasApprovals {
 		gateFree.Status = reachable.Status
@@ -246,7 +282,8 @@ func compareAuthority(base, head *VerifiedProgram, semantic bool) (AuthorityComp
 	comparison.RedlineDeclarations = redlines
 	comparison.ModuleContainment = containment
 	comparison.SandboxPolicies = sandboxes
-	comparison.FieldClassifications = compareFieldClassifications(base.verified, head.verified)
+	comparison.FieldClassifications = compareFieldClassifications(base.verified, head.verified, scope,
+		before, after, oldGraph.tools, newGraph.tools)
 	comparison.AgentAllowedDeclarations = allowed
 	comparison.RequiredApprovalPaths = requiredApprovals
 	comparison.ModeledOperationReachability = operations

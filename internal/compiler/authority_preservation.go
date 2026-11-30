@@ -8,14 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
 	AuthorityPreserved       = "preserved"
 	AuthorityReviewRequired  = "review_required"
 	AuthorityIndeterminate   = "indeterminate"
-	preservationDigestPrefix = "splash-preservation-contract-v1:sha256:"
+	preservationDigestPrefix = "splash-preservation-contract-v%d:sha256:"
 )
 
 // AuthorityPreservationContract pins two entry closures and the required
@@ -25,6 +27,7 @@ type AuthorityPreservationContract struct {
 	baseAnalysisID string
 	headAnalysisID string
 	properties     []string
+	modules        []AuthorityModuleID
 }
 
 type AuthorityPreservationProperty struct {
@@ -39,46 +42,50 @@ type AuthorityPreservationResult struct {
 	ContractID string                          `json:"contractId,omitempty"`
 	Properties []AuthorityPreservationProperty `json:"properties"`
 	Comparison *AuthorityComparison            `json:"comparison"`
+	Modules    []AuthorityPreservationModule   `json:"modules,omitempty"`
 }
 
-// ParseAuthorityPreservationContract accepts one unambiguous v1 object.
+type AuthorityPreservationModule struct {
+	Module      AuthorityModuleID `json:"module"`
+	BasePresent bool              `json:"basePresent"`
+	HeadPresent bool              `json:"headPresent"`
+}
+
+// ParseAuthorityPreservationContract accepts one unambiguous closure or module contract.
 func ParseAuthorityPreservationContract(data []byte) (*AuthorityPreservationContract, error) {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	open, err := decoder.Token()
-	if err != nil || open != json.Delim('{') {
-		return nil, errors.New("preservation contract must be a JSON object")
+	if !utf8.Valid(data) {
+		return nil, errors.New("preservation contract must be UTF-8")
 	}
 	var version int
 	var scope string
+	var modules []json.RawMessage
 	contract := &AuthorityPreservationContract{}
 	fields := map[string]any{
-		"schemaVersion": &version, "scope": &scope,
+		"schemaVersion": &version, "scope": &scope, "modules": &modules,
 		"baseAnalysisId": &contract.baseAnalysisID, "headAnalysisId": &contract.headAnalysisID,
 		"preserve": &contract.properties,
 	}
-	for decoder.More() {
-		key, err := decoder.Token()
-		if err != nil {
-			return nil, err
-		}
-		name, _ := key.(string)
-		destination, ok := fields[name]
-		if !ok {
-			return nil, fmt.Errorf("unknown or repeated preservation contract field %q", name)
-		}
-		delete(fields, name)
-		if err := decoder.Decode(destination); err != nil {
-			return nil, fmt.Errorf("invalid preservation contract field %q: %w", name, err)
-		}
-	}
-	if _, err := decoder.Token(); err != nil {
+	if err := decodePreservationObject(data, fields); err != nil {
 		return nil, err
 	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return nil, errors.New("unexpected data after preservation contract")
-	}
-	if version != 1 || scope != "entryClosure" {
-		return nil, errors.New("preservation contract requires version 1 and entryClosure scope")
+	_, noModuleField := fields["modules"]
+	switch {
+	case version == 1 && scope == "entryClosure" && noModuleField:
+	case version == 2 && scope == "modules" && len(modules) != 0:
+		seen := make(map[AuthorityModuleID]bool, len(modules))
+		for _, raw := range modules {
+			var module AuthorityModuleID
+			if err := decodePreservationObject(raw, map[string]any{"path": &module.Path, "module": &module.Module}); err != nil {
+				return nil, err
+			}
+			if !preservationModulePath(module.Path) || module.Module == "" || seen[module] {
+				return nil, fmt.Errorf("invalid or repeated preservation module %q in %q", module.Module, module.Path)
+			}
+			seen[module] = true
+			contract.modules = append(contract.modules, module)
+		}
+	default:
+		return nil, errors.New("preservation contract requires version 1 entryClosure or version 2 modules scope")
 	}
 	if !validAnalysisID(contract.baseAnalysisID) || !validAnalysisID(contract.headAnalysisID) {
 		return nil, errors.New("preservation contract requires valid base and head analysis identities")
@@ -94,8 +101,47 @@ func ParseAuthorityPreservationContract(data []byte) (*AuthorityPreservationCont
 		delete(available, name)
 	}
 	digest := sha256.Sum256(data)
-	contract.id = preservationDigestPrefix + hex.EncodeToString(digest[:])
+	contract.id = fmt.Sprintf(preservationDigestPrefix, version) + hex.EncodeToString(digest[:])
 	return contract, nil
+}
+
+func preservationModulePath(path string) bool {
+	// sourcePath can distinguish an entry spelling from a clean imported path
+	// that points to a different capture at the same lexical location.
+	if entry, prefixed := strings.CutPrefix(path, "./"); prefixed {
+		return fs.ValidPath(entry) && entry != "." && !strings.ContainsAny(entry, "/\\\x00")
+	}
+	return fs.ValidPath(path) && path != "." && !strings.ContainsAny(path, "\\\x00")
+}
+
+func decodePreservationObject(data []byte, fields map[string]any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	open, err := decoder.Token()
+	if err != nil || open != json.Delim('{') {
+		return errors.New("preservation contract requires a JSON object")
+	}
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		name, _ := key.(string)
+		destination, ok := fields[name]
+		if !ok {
+			return fmt.Errorf("unknown or repeated preservation contract field %q", name)
+		}
+		delete(fields, name)
+		if err := decoder.Decode(destination); err != nil {
+			return fmt.Errorf("invalid preservation contract field %q: %w", name, err)
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return errors.New("unexpected data after preservation contract")
+	}
+	return nil
 }
 
 func validAnalysisID(id string) bool {
@@ -130,7 +176,22 @@ func EvaluateAuthorityPreservation(base, head *VerifiedProgram, contract *Author
 		result.Reason = "candidate_identity_mismatch"
 		return result, nil
 	}
-	comparison, err := CompareSemanticAuthority(base, head)
+	var scope authorityModuleScope
+	scopeComplete := true
+	if len(contract.modules) != 0 {
+		scope = make(authorityModuleScope, len(contract.modules))
+		baseline, candidate := base.verified.authorityModules(), head.verified.authorityModules()
+		for _, module := range contract.modules {
+			scope[module] = struct{}{}
+			// A canonical module must resolve uniquely in both snapshots.
+			before, after := baseline[module] == 1, candidate[module] == 1
+			scopeComplete = scopeComplete && before && after
+			result.Modules = append(result.Modules, AuthorityPreservationModule{
+				Module: module, BasePresent: before, HeadPresent: after,
+			})
+		}
+	}
+	comparison, err := compareAuthority(base, head, true, scope)
 	if err != nil {
 		result.Reason = "comparison_unavailable"
 		return result, err
@@ -140,6 +201,12 @@ func EvaluateAuthorityPreservation(base, head *VerifiedProgram, contract *Author
 	result.Verdict = AuthorityPreserved
 	for _, name := range contract.properties {
 		status, complete := preservationCoverage(properties[name])
+		if !scopeComplete {
+			complete = false
+			if status == ComparisonUnchanged {
+				status = ComparisonIndeterminate
+			}
+		}
 		result.Properties = append(result.Properties, AuthorityPreservationProperty{
 			Property: name, Status: status, Complete: complete,
 		})
@@ -148,6 +215,9 @@ func EvaluateAuthorityPreservation(base, head *VerifiedProgram, contract *Author
 		} else if status == ComparisonChanged && result.Verdict == AuthorityPreserved {
 			result.Verdict = AuthorityReviewRequired
 		}
+	}
+	if !scopeComplete {
+		result.Verdict, result.Reason = AuthorityIndeterminate, "scope_unavailable"
 	}
 	return result, nil
 }
