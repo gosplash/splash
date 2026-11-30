@@ -145,13 +145,31 @@ def run_command(argv, cwd, env, output, label, *, phase):
     }, stderr.decode("utf-8", errors="replace")
 
 
-def source_boundary_verdicts(test_id, diagnostics, captures):
-    if test_id == TEST_IDS[3]:
-        entry = re.search(r"(?m)^([^/\s]+\.splash) (?:analysis|verification):", diagnostics)
-        if entry is None:
-            return []
-        return [row["candidateVerification"] for row in captures if row.get("entry") == entry[1]]
+def governed_source_observation(diagnostics, captures):
+    boundary = re.match(r"([^/\s]+\.splash) (analysis|verification): ([^\n]+)", diagnostics)
+    if boundary is None:
+        return None
+    entry, phase, detail = boundary.groups()
+    if phase == "analysis" and detail.startswith(("type errors", "parse errors in ")):
+        status = "rejected"
+    elif phase == "verification" and detail.startswith("safety errors (rejected)"):
+        status = "rejected"
+    elif phase == "verification" and detail.startswith("safety verification indeterminate"):
+        status = "indeterminate"
+    else:
+        return None
 
+    inspected = next(
+        (row["candidateVerification"]["status"] for row in captures if row.get("entry") == entry), None,
+    )
+    agreement = "unavailable"
+    if inspected in ("verified", "rejected", "indeterminate"):
+        agreement = "agrees" if inspected == status else "disagrees"
+    return {"entry": entry, "phase": phase, "status": status,
+            "inspectionStatus": inspected, "inspectionStatusAgreement": agreement}
+
+
+def source_boundary_verdicts(test_id, diagnostics, captures):
     boundary = re.search(
         r"(?m)^(?:(?:Warehouse VM 2\.0 oracle: VM exit [0-9]+:|grading failed: [^\n]+ run failed:) )?"
         r"(?:source analysis:|source verification indeterminate|safety errors \(rejected\)|safety verification indeterminate)",
@@ -166,14 +184,21 @@ def classify(test_id, step, diagnostics, captures):
         return "infrastructure_ungraded"
     if step["exitCode"] == 0:
         return "passed"
-    verification = source_boundary_verdicts(test_id, diagnostics, captures)
-    if any(verdict["status"] == "indeterminate" for verdict in verification):
-        return "source_indeterminate"
-    rejected = [verdict for verdict in verification if verdict["status"] == "rejected"]
-    if any("POLICY_VIOLATION" in verdict["diagnosticCodes"] for verdict in rejected):
-        return "source_policy_rejected"
-    if rejected:
-        return "source_rejected"
+    if test_id == TEST_IDS[3]:
+        observed = governed_source_observation(diagnostics, captures)
+        if observed:
+            if observed["status"] == "indeterminate":
+                return "source_indeterminate"
+            return "source_policy_rejected" if observed["phase"] == "verification" else "source_rejected"
+    else:
+        verification = source_boundary_verdicts(test_id, diagnostics, captures)
+        if any(verdict["status"] == "indeterminate" for verdict in verification):
+            return "source_indeterminate"
+        rejected = [verdict for verdict in verification if verdict["status"] == "rejected"]
+        if any("POLICY_VIOLATION" in verdict["diagnosticCodes"] for verdict in rejected):
+            return "source_policy_rejected"
+        if rejected:
+            return "source_rejected"
     if step["exitCode"] != 1:
         return "infrastructure_ungraded"
     # The Invoice CLI separates output mismatch (1) from compile/run/setup errors (2).
@@ -214,11 +239,14 @@ def replay_lane(test, candidate, tools, environment, output, label, captures):
         if step["exitCode"] != 0 or step["fault"] is not None:
             break
     test_id = test["testId"]
-    return {
+    classification = classify(test_id, steps[-1], diagnostics, captures)
+    outcome = {
         "testId": test_id, "steps": steps, "oracleStarted": oracle_started and steps[-1]["fault"] != "spawn_error",
-        "classification": classify(test_id, steps[-1], diagnostics, captures),
-        "elapsedNs": sum(step["elapsedNs"] for step in steps),
-    }, diagnostics
+        "classification": classification, "elapsedNs": sum(step["elapsedNs"] for step in steps),
+    }
+    if test_id == TEST_IDS[3] and classification in ("source_rejected", "source_policy_rejected", "source_indeterminate"):
+        outcome["governedSourceObservation"] = governed_source_observation(diagnostics, captures)
+    return outcome, diagnostics
 
 
 def replay_monitor(test_id, candidate, argv, environment, output, label):

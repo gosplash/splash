@@ -275,6 +275,31 @@ class ShadowScoringTest(unittest.TestCase):
         self.assertEqual(classify(GOVERNED, step, "read.splash verification: unrelated failure", captures),
                          "unclassified_oracle_failure")
 
+    def test_governed_replay_uses_the_embedded_compiler_outcome(self):
+        inspected = [{
+            "entry": "commit.splash", "candidateVerification": {
+                "status": "rejected", "diagnosticCodes": ["POLICY_VIOLATION"],
+            },
+        }]
+        recipe = {"testId": GOVERNED, "commands": [{
+            "argv": ["oracle"], "directory": ".", "environmentOverrides": {},
+        }]}
+        step = {"phase": "oracle", "fault": None, "exitCode": 1, "elapsedNs": 1}
+        cases = (
+            ("verification: safety verification indeterminate", "source_indeterminate", "indeterminate", "disagrees"),
+            ("analysis: type errors", "source_rejected", "rejected", "agrees"),
+        )
+        for stderr, want, status, comparison in cases:
+            with self.subTest(stderr=stderr):
+                diagnostic = "commit.splash " + stderr + " ([])\n"
+                with mock.patch.object(experiment, "run_command", return_value=(step, diagnostic)):
+                    actual, _ = replay_lane(recipe, Path("."), {}, {}, Path("."), "governed", inspected)
+                self.assertEqual(actual["classification"], want)
+                self.assertEqual(actual["governedSourceObservation"], {
+                    "entry": "commit.splash", "phase": stderr.split(":")[0], "status": status,
+                    "inspectionStatus": "rejected", "inspectionStatusAgreement": comparison,
+                })
+
     def test_source_indeterminate_requires_evidence_at_the_failure_boundary(self):
         step = {"phase": "oracle", "fault": None, "exitCode": 2}
         capture = {"candidateVerification": {"status": "indeterminate", "diagnosticCodes": []}}
