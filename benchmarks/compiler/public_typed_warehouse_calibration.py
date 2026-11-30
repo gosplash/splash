@@ -92,7 +92,7 @@ def measurements(outcomes):
     return {
         "failureRecall": {
             "numerator": selected, "denominator": len(failures), "escapedFailures": escaped,
-            "value": selected / len(failures) if failures and not baseline_failed else None,
+            "value": selected / len(failures) if availability == "available" else None,
             "availability": availability,
         },
         "rawSelection": {"numerator": raw, "denominator": eligible, "fraction": raw / eligible},

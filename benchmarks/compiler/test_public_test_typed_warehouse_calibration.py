@@ -93,7 +93,7 @@ class TypedWarehouseCalibrationTest(unittest.TestCase):
         ]
         score = calibration.measurements(outcomes)
         self.assertEqual(score["failureRecall"], {
-            "numerator": 0, "denominator": 1, "value": 0.0,
+            "numerator": 0, "denominator": 1, "value": None,
             "escapedFailures": ["escaped"], "availability": "partial_classification",
         })
         self.assertEqual(score["rawSelection"], {"numerator": 1, "denominator": 3, "fraction": 1 / 3})

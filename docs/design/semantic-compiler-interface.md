@@ -424,7 +424,7 @@ python3 -B benchmarks/compiler/public_typed_warehouse_calibration.py \
 
 The separate fixture manifest pins the public snapshot and the bytes of two edits. A comment in `read.splash` changes the synthetic promotion tree and leaves the typed capture unchanged. A worker fixture changes the receipt ID in its reported JSON. The worker suite compares that report with its literal receipt. The runner records the observed receipt assertion. A failure during setup or an ambiguous result leaves the outcome ungraded.
 
-The runner writes `proposals.json` before replay and binds its digest and the fixture snapshots to `outcomes.json`. The clean baseline must pass all six typed tests before candidate replay starts. Each snapshot contributes one command pair to raw selection and effective run. Each classified candidate failure contributes one pair to recall. The calibration keeps full replay and fallback required, including for an empty raw proposal. These observations cover the typed fixtures in this manifest.
+The runner writes `proposals.json` before replay and binds its digest and the fixture snapshots to `outcomes.json`. The clean baseline must pass all six typed tests before candidate replay starts. Each snapshot contributes one command pair to raw selection and effective run. Each classified candidate failure contributes one pair to recall. When classification is incomplete, the report retains observed counts and escaped witnesses and leaves the cohort recall value unavailable. The calibration keeps full replay and fallback required, including for an empty raw proposal. These observations cover the typed fixtures in this manifest.
 
 ## Local closed pure-VM shadow evidence
 
