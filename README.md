@@ -2,29 +2,30 @@
 
 **Designed for machines to write and humans to trust.**
 
-Splash is a statically typed programming language, semantic compiler, and independent execution environment designed for autonomous software engineering. It combines fast deterministic feedback, machine-queryable program semantics, explicit authority contracts, and verifiable changes.
+Splash is a statically typed programming language, semantic compiler, and independent execution environment designed for autonomous software engineering. It combines machine-queryable program knowledge, deterministic execution, explicit authority contracts, and verifiable changes.
 
-Software development was built around the constraints of human authorship. As machines increasingly write software, the systems surrounding them must evolve. Splash aims to reduce not just the time it takes to write code, but the time between human intent and trustworthy software in production.
+Software development was built around the constraints of human authorship. As machines increasingly write software, the foundations of software production must evolve. Splash explores whether an integrated, inherently fast toolchain can help produce better software and make it less expensive to understand, verify, integrate, and deploy.
 
 [Website](https://gosplash.dev) · [Research](https://gosplash.dev/research/) · [Releases](https://github.com/gosplash/splash/releases) · [Specification](SPEC.md) · [Roadmap](ROADMAP.md)
 
 ## Why Splash?
 
-We've accelerated the author of software without fundamentally changing the system through which software is produced.
+We've accelerated the author of software without fundamentally changing the system through which software is produced. Programming languages, compilers, version control, pull requests, CI, and release processes evolved around the economics of human engineering. These systems were optimized for a different author.
 
-Programming languages, compilers, version control, pull requests, CI, and release processes evolved around the economics of human engineering. These systems weren't wrong. They were optimized for a different author.
+Splash explores a different foundation. Its capabilities are designed to work together:
 
-Faster code generation does not necessarily mean faster software delivery. Understanding, verification, integration, and trust remain significant constraints.
-
-Splash explores a different foundation.
-
-| Objective | Approach |
+| Capability | Engineering purpose |
 | --- | --- |
-| **Authorship** | Help machines understand, write, repair, and verify software through fast execution and compiler-derived semantic knowledge. |
-| **Authority** | Make what software is permitted to do explicit, inspectable, and enforceable within defined boundaries. |
-| **Delivery** | Investigate how semantic comparisons, provenance, and compiler-directed verification can reduce the cost of safely integrating and releasing changes. |
+| **Authorship** | Give coding agents deterministic feedback and explicit contracts for implementation and repair. |
+| **Semantic understanding** | Make checked types, declarations, dependencies, effects, and coverage available to machines and humans. |
+| **Authority** | Make what software may do explicit, reviewable, and enforceable within supported boundaries. |
+| **Verification** | Establish modeled invariants and support independent behavioral testing with evidence tied to exact inputs. |
+| **Integration** | Compare semantic changes and investigate safe composition, review, and release. |
+| **Execution** | Run supported software consistently through validated bytecode and mediated host operations. |
 
-Authorship and authority are established language design objectives. Delivery is an emerging research direction.
+Performance is a property of this foundation: it makes frequent semantic queries, verification, and execution practical. It is not a substitute for evidence that the resulting software or workflow is better.
+
+The ultimate evaluation is the quality of software and the effectiveness of the system that produces it: correctness, maintainability, preserved authority, reliability, human oversight, effort, cost, rework, and elapsed time from intent to trustworthy production. Comparative advantages remain research questions.
 
 Splash initially focuses on typed backend and control-plane software, including conventional applications that contain no AI runtime.
 
@@ -78,31 +79,6 @@ Go applications can load the same closed artifact with `gosplash.dev/splash/vm`.
 The Go package also exposes the typed Warehouse stock read for an authenticated promoted snapshot. The embedding host supplies the verified receipt pin and authorizes the exact SKU separately for each lookup. [Promoted Warehouse stock reads](examples/warehouse-governed/README.md#read-promoted-stock-from-go)
 
 The project is experimental. Mainline capabilities may be ahead of the latest published release.
-
-## A fast feedback loop
-
-Splash is designed to make verification and execution inexpensive enough to become a continuous part of software engineering.
-
-The following measurements use equivalent invoice implementations evaluated against the same independent behavioral oracle.
-
-**Median incremental edit-to-result latency, Apple M5:**
-
-| Execution path | Latency |
-| --- | ---: |
-| Rust | 277.69 ms |
-| Native Go | 307.33 ms |
-| Splash through Go | 315.40 ms |
-| **Splash VM** | **4.39 ms** |
-
-On this workload, Splash VM provides approximately 63× lower feedback latency than Rust and 70× lower latency than native Go.
-
-Separate synthetic compiler benchmarks measured median in-process analysis of 2,000 functions at 3.24 ms and 10,000 functions at 17.14 ms.
-
-These are workload-specific measurements from pinned compiler revisions, not claims about native runtime throughput, equivalent static guarantees, or autonomous coding productivity.
-
-All executable samples in the Rust and Go comparison passed the independent oracle.
-
-[Benchmark methodology and raw results](https://gosplash.dev/research/)
 
 ## A compiler that agents can query
 
@@ -176,7 +152,7 @@ splash effects examples/effects/effects.splash
 splash tools examples/agent_tools/agent_tools.splash
 ```
 
-These guarantees depend on the supported source semantics and explicit trust boundaries. Production host authorization, durable approval issuance, and generalized information-flow enforcement remain under development.
+These checks depend on supported source semantics and explicit trust boundaries. For supported Warehouse operations, runtime grants and exact request-bound approvals supplement source effects. The local durable reference tests transactional issuance consumption and replay across workers. Generalized information-flow enforcement and production authorization integrations remain open. See [Warehouse Governed](examples/warehouse-governed/README.md) and the [durable reference](examples/warehouse-durable-reservation/README.md).
 
 ## Verification with explicit uncertainty
 
@@ -203,13 +179,13 @@ splash authority diff base/main.splash head/main.splash \
   --json --semantic
 ```
 
-Supported comparisons include declared authority, public signatures, inferred effects, privileged reachability, approval and redline declarations, gate-free reachability, tool input contracts, sandbox policies, and module containment.
+Supported comparisons include declared authority, public signatures, inferred effects, privileged and modeled-operation reachability, approval and redline declarations, required approval paths, gate-free reachability, tool input contracts, sandbox policies, and module containment.
 
 Comparisons distinguish known changes from incomplete evidence.
 
 The long-term objective is to make software changes reviewable through their consequences, not just their textual differences.
 
-Compiler-directed change verification, protected integration evidence, and authenticated release authorization remain research and engineering initiatives.
+Protected review and promotion references bind decisions and graded artifacts to exact candidates. Compiler-directed change verification runs in shadow mode; full CI and release checks remain required. See the [authority-preserving delivery study](https://gosplash.dev/research/authority-preserving-delivery/) and [roadmap](ROADMAP.md).
 
 ## Architecture
 
@@ -242,47 +218,29 @@ See the [execution design](docs/design/splash-ir-and-vm.md) and [semantic compil
 
 ## Research
 
-Splash is an engineering project and an empirical investigation into autonomous software development.
+Splash investigates whether this integrated architecture improves software engineering outcomes. The [research program](https://gosplash.dev/research/) publishes methods, raw measurements, independently graded experiments, and negative or inconclusive results.
 
-**Time to Correct Software (TTCS)** measures the time required for a coding agent to produce independently accepted software. We also examine context consumption, repair iterations, completion rates, regressions, and economic cost.
+Research evaluates authoring quality and effort, semantic understanding, authority and verification decisions, concurrent integration, and execution consistency. **Time to Correct Software (TTCS)** is one narrowly defined authoring metric, not the project's ultimate objective. Completion, correctness, context use, regressions, costs, and delivery outcomes matter as well.
 
-Initial experiments investigate:
+Completed exploratory authoring pilots establish feasibility, not comparative superiority. The Warehouse composition control demonstrates why separately accepted changes need fresh evidence when combined. Protected promotion and governed runtime references provide infrastructure for testing the broader hypothesis.
 
-- Whether faster compiler and execution feedback improves autonomous authoring.
-- Whether compiler-derived context can replace repository discovery work.
-- Whether structured diagnostics improve repair outcomes.
-- Whether explicit authority contracts improve the reliability of software changes.
-- Whether semantic verification and integration evidence can reduce time to production.
+## A fast feedback loop
 
-Completed exploratory pilots establish that existing coding agents can successfully maintain supported Splash software. They have not established a comparative autonomous authoring advantage.
+Performance enables these capabilities rather than defining the project's success. Published benchmarks on an Apple M5 include:
 
-We publish reproducible measurements, experimental limitations, and negative or inconclusive results.
+- Millisecond-scale edit-to-result execution on the independently graded invoice workload (4.39 ms median for the Splash VM in the original small-fixture comparison).
+- In-process analysis of 10,000 synthetic functions in 17.14 ms.
+- Prepared semantic comparison of 40,000 changed approval relationships across 40 equivalent roots in 296.04 ms, retaining every known comparison row; explanatory witnesses have a separate budget.
 
-[Research program](https://gosplash.dev/research/) · [TTCS protocol](docs/design/time-to-correct-software.md)
+These are different workloads, with distinct pinned revisions and measurement boundaries. They do not establish equivalent guarantees across languages, native throughput, improved authoring outcomes, or better production delivery. See the [research page](https://gosplash.dev/research/) for the full Rust and Go comparisons, larger workloads, raw samples, and limitations.
 
 ## Current state
 
-Splash is early, but independently executable.
+<a id="implementation-status"></a>
 
-| Area | Status |
-| --- | --- |
-| Typed language and semantic analysis | Implemented within documented scope |
-| Independent VM and standalone execution | Experimental, integration-tested |
-| Machine-readable compiler diagnostics | Implemented |
-| Semantic contract and dependency queries | Implemented |
-| Declared and inferred effects | Implemented for modeled operations |
-| Source verification and artifact boundaries | Implemented |
-| Semantic authority comparisons | Implemented for supported properties |
-| Persisted provenance | Initial Go source emission support |
-| Governed stateful VM execution | In development |
-| Protected release authorization | Planned |
-| Closed portable VM artifacts | Experimental, integration-tested |
-| Governed portable artifacts and Swift/Kotlin embedding | Planned |
-| Compiler-directed change verification | Research direction |
+Splash is experimental and independently executable. The [roadmap](ROADMAP.md) is the canonical capability and evidence tracker; [release notes](https://github.com/gosplash/splash/releases) define what is in each published build. Mainline may be ahead of the latest release.
 
-Production infrastructure adapters, broader language coverage, durable approval issuance, governed artifact loading, and authenticated deployment evidence remain active roadmap areas.
-
-The [roadmap](ROADMAP.md) tracks capability gates and implementation evidence. The [specification](SPEC.md) defines language semantics and intended behavior.
+Start with the [standalone Warehouse application](examples/warehouse-vm2/README.md), [governed Warehouse](examples/warehouse-governed/README.md), [durable SQLite reference](examples/warehouse-durable-reservation/README.md), or [embedding and runtime packages](bindings/README.md). These have documented scopes and independent oracles. They are not evidence of general production readiness.
 
 ## Contributing
 
@@ -308,14 +266,21 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and the repository's engineering guidanc
 
 ## Documentation
 
-- [Language specification](SPEC.md)
-- [Language guide](GUIDE.md)
-- [Roadmap](ROADMAP.md)
-- [Original whitepaper](WHITEPAPER.md)
-- [Agent Experience](docs/design/agent-experience.md)
-- [Semantic compiler interface](docs/design/semantic-compiler-interface.md)
-- [IR and VM architecture](docs/design/splash-ir-and-vm.md)
-- [Research and evaluation methodology](docs/design/time-to-correct-software.md)
+Each document has a distinct responsibility. Refer to its owner rather than duplicating changing status or technical rules.
+
+| Document | Responsibility |
+| --- | --- |
+| [README](README.md) | Purpose, architecture, and getting started |
+| [Specification](SPEC.md) | Normative intended language semantics and scope |
+| [Writing guide](GUIDE.md) | Practical usage and illustrative patterns |
+| [Roadmap](ROADMAP.md) | Current capabilities, remaining work, and evidence gates |
+| [Contributing](CONTRIBUTING.md) | Engineering standards, tests, reviews, and contribution process |
+| [Agent instructions](CLAUDE.md) | Repository-specific instructions for coding assistants |
+| [Research](https://gosplash.dev/research/) | Experiments, reproducible measurements, and limitations |
+| [Designs](docs/design/) and [decisions](docs/decisions/) | Technical contracts, architecture decisions, and rationale |
+| [Original whitepaper](WHITEPAPER.md) and [original PRD](PRD.md) | Historical design intent, not current implementation claims |
+
+For technical interfaces, see [semantic compiler](docs/design/semantic-compiler-interface.md), [IR and VM](docs/design/splash-ir-and-vm.md), [governed runtime](docs/design/independent-execution-and-governed-runtime.md), and [authoring protocol](docs/design/time-to-correct-software.md).
 
 ## License
 

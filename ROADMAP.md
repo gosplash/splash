@@ -2,14 +2,11 @@
 
 **Designed for machines to write and humans to trust.**
 
-Splash is an experimental, statically typed programming language for backend and control-plane software. Its roadmap has two complementary objectives:
+Splash is an experimental programming language, semantic compiler, and execution environment for autonomous software engineering. The roadmap connects six complementary areas: authorship, semantic understanding, authority, verification, integration, and execution.
 
-- **Authorship:** reduce the time and cost of producing independently correct software with autonomous coding agents.
-- **Authority:** make the authority of software that executes agents explicit, inspectable, reviewable and, within supported boundaries, enforceable.
+The objective is better software and more effective engineering workflows, not compilation speed in isolation. Fast tools enable frequent verification and informed decisions; the ultimate evaluation includes correctness, maintainability, authority preservation, reliability, effort, cost, rework, human oversight, and the time from intent to trustworthy production. Faster compilation alone is not evidence of better delivery, and passing functional tests alone is not evidence of preserved authority.
 
-The compiler, execution environment and engineering workflow are all part of the design. Faster compilation alone is not evidence of faster software delivery, and passing functional tests alone is not evidence of preserved authority.
-
-This is a capability-driven roadmap, not a calendar or a promise of production readiness. The [specification](SPEC.md) defines language intent; the [README](README.md) describes supported behavior. The [engineering plan](docs/design/engineering-plan.md), [execution design](docs/design/independent-execution-and-governed-runtime.md) and [research program](https://gosplash.dev/research/) contain the detailed designs and evidence.
+This is the canonical capability and evidence tracker, not a calendar or promise of production readiness. The [specification](SPEC.md) owns intended semantics, the [writing guide](GUIDE.md) explains usage, [release notes](https://github.com/gosplash/splash/releases) describe published artifacts, and the [research program](https://gosplash.dev/research/) owns empirical results. Historical plans record their original assumptions rather than competing with this roadmap.
 
 ## Current state · November 2026
 
@@ -106,7 +103,7 @@ Keep compiler, model, backend within each workload, shared tools, task instructi
 
 **Next AX work, driven by evidence:** dependency-impact queries, finer policy diagnostics, whole-report bounds with explicit omitted counts, and paginated or incremental context where necessary. Continuations, if introduced, must bind to analysis identity, canonical target, query and ordering contract. Keep versioned interfaces compatible. Defer daemon, LSP/MCP or broader automatic context delivery until measured needs justify them.
 
-**Longer-term research direction:** measure the entire path from task to correct, authorized software, not just code generation. Investigate compiler-derived change impact, test selection, semantic review and integration evidence as ways to reduce human-oriented discovery and handoff overhead. Treat alternative review and merge workflows as experiments, not established product commitments. Compare with strong conventional tooling, including semantically augmented Go, before making language-level efficacy claims.
+**Longer-term research direction:** evaluate software quality and the effectiveness of the entire engineering workflow, from recorded intent through verification, integration and deployment. Measure independently accepted outcomes, authority preservation, review and rework, maintainability, cost, coordination, and elapsed time. TTCS remains a task-level metric, not the overall objective. Investigate compiler-derived change impact, test selection, semantic review and integration evidence as ways to reduce human-oriented discovery and handoff overhead. Treat alternative review and merge workflows as experiments, not established product commitments. Compare with strong conventional tooling, including semantically augmented Go, before making language-level efficacy claims.
 
 Compiler-directed change verification reports semantic impact and attributes public command-level test inputs. The closed pure-VM reference also compares hosted preparation and replay evidence under pinned policies. Selection and evidence applicability run in shadow mode, with full CI, replay and release verification still required. [Calibration and applicability evidence #96](https://github.com/gosplash/splash/pull/96)
 

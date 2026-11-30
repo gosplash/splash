@@ -1,5 +1,7 @@
 # Splash repository assessment
 
+**Historical audit baseline.** This assessment is not a current implementation inventory. See the [roadmap](../../ROADMAP.md) and [research results](https://gosplash.dev/research/) for subsequent evidence and current limits.
+
 Evidence baseline for the [Agent Experience proposal](agent-experience.md). Audited tree `9bf9e3654387f7c381737ed89d4c9f1e4713eee5`, initially clean on `master`. Source links below refer to that tree. The November 26 discussion motivated the audit. Its engagement figures play no role in conclusions about demand, performance, or language design.
 
 **Implementation update.** The compiler now shares captured source and typed modules across the CLI. It resolves named calls, checks required source policy coverage and issues an in-process `VerifiedProgram` for source artifacts. Persisted provenance remains proposed. The findings below preserve the pre-kickoff audit baseline. [Architecture decision](../decisions/2026-11-26-analyzed-program-and-verification.md) · [Engineering plan](engineering-plan.md)

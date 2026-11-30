@@ -1,7 +1,7 @@
 # Splash Language Specification
 
 **Version:** 0.1  
-**Status:** Working draft of the intended language. See [implementation status](README.md#implementation-status) for current conformance and known gaps.
+**Status:** Working draft of the intended language. See the [roadmap](ROADMAP.md) for current conformance, evidence gates and known gaps; release notes define the scope of each published build.
 
 ---
 
