@@ -1,6 +1,6 @@
 # Splash — Working Context for AI Assistants
 
-This file is the working context for AI coding assistants. Read it before editing any file in this repo. The README covers what things are; this file covers how to work with them.
+This file is the working context for AI coding assistants. Read it before editing any file in this repo. The [README](README.md) covers purpose and orientation, [CONTRIBUTING](CONTRIBUTING.md) covers common engineering standards, [SPEC](SPEC.md) owns language semantics, and [ROADMAP](ROADMAP.md) owns capability status and evidence gates. This file contains repository-specific working instructions.
 
 ---
 
@@ -126,7 +126,7 @@ Tests check that generated Go source contains expected substrings. Use `contains
 
 **The compiler bridges callgraph and codegen.** It passes resolved facts to private Go lowering via `Options`.
 
-**`Backend` interface is the LLVM extension point.** Code generation targets `Backend`. The current implementation is `GoBackend`. A new backend implements `Backend` and adds a factory function — the CLI and safety model are unchanged.
+**Backends have distinct admission and execution boundaries.** The Go emitter and independent VM are separate paths. Consult the [execution design](docs/design/splash-ir-and-vm.md) and roadmap before introducing or changing a backend.
 
 ---
 
@@ -136,16 +136,9 @@ Use the [specified vocabulary](SPEC.md#52-effect-vocabulary). The type checker v
 
 ---
 
-## What's In Progress / Not Done
+## Planning work
 
-- `std/db`, `std/cache`, `std/http` stdlib adapters — not started
-- Runtime `@budget` enforcement — compile-time type validation is done; counter injection in `ai.prompt` calls requires `std/ai` runtime
-- `SlackApproval`, `WebhookApproval` non-blocking adapters — not started
-- `@bypass` proposal — deferred pending explicit design review
-- LLVM backend — `Backend` interface is the extension point; Go is the only current implementation
-- `splash deploy` with capability manifest diffing — not started
-
-Do not implement any of the above without a plan in `docs/superpowers/plans/`.
+Use the [roadmap](ROADMAP.md) for current implementation status, dependencies, open capability gates and deferred proposals. Do not implement deferred or new language, runtime, or security features without an applicable plan in `docs/superpowers/plans/`.
 
 ---
 

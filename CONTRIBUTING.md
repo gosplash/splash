@@ -4,7 +4,7 @@
 
 Splash is building a programming language, semantic compiler, and independent execution environment for autonomous software engineering. We welcome contributions from human developers, AI-assisted teams, and researchers.
 
-Our goals are to reduce the cost of producing correct software, make software authority explicit and verifiable, and investigate how better verification and integration can shorten the path from intent to production. We value small, well-evidenced improvements as much as ambitious language research.
+Our goal is better software and more effective engineering workflows: explicit, verifiable authority; informed authorship; reliable execution; and independently supported verification and integration. Evaluate correctness, effort, cost, maintainability, rework, and delivery outcomes rather than optimizing one latency metric alone. We value small, well-evidenced improvements as much as ambitious language research.
 
 Read the [README](README.md), [roadmap](ROADMAP.md), and [repository engineering guidance](CLAUDE.md) before starting. The roadmap describes current capability gates; the [specification](SPEC.md) defines intended language semantics. The [research program](https://gosplash.dev/research/) documents experiments and their limitations.
 
@@ -124,6 +124,9 @@ For ordinary bugs, open an issue with the exact revision, operating system and t
 For a suspected security vulnerability or verification bypass, request a private reporting channel from the maintainers or use GitHub's private vulnerability reporting if available. Avoid publishing an exploitable reproduction or sensitive data before coordinated review.
 
 ## Further reading
+
+Keep documentation responsibilities separate: the [README documentation map](README.md#documentation) identifies the owner of each kind of information. Update the roadmap for changing capability status, the specification for accepted semantics, and the research materials for measured evidence. Preserve original design documents as historical context; do not silently turn proposals into implemented guarantees.
+
 
 - [Language specification](SPEC.md) and [writing guide](GUIDE.md)
 - [Roadmap and capability gates](ROADMAP.md)

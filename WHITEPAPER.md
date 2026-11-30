@@ -2,7 +2,9 @@
 
 **Compiler-Enforced Safety for AI Agent Systems**
 
-*White Paper — v0.1*
+*White Paper — v0.1 (April 2026; historical design)*
+
+> This is the original design paper, preserved for historical context. Its proposed guarantees, examples, roadmap and measurements are not current implementation claims. See the [roadmap](ROADMAP.md), [specification](SPEC.md), and [research program](https://gosplash.dev/research/) for supported capabilities, trust boundaries and evidence.
 
 *Authors: Zach Graves <zach@zachgraves.com>*
 

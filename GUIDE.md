@@ -1,24 +1,16 @@
 # Splash — Writing Guide
 
-This is the guide for writing Splash fluently. The [SPEC](SPEC.md) is the grammar reference. This document is how to think.
+This guide explains how to design and write Splash programs. The [specification](SPEC.md) owns language semantics; the [roadmap](ROADMAP.md) owns current capability status. Begin with the runnable [quick start](README.md#quick-start) and [Warehouse VM 2.0](examples/warehouse-vm2/README.md). The control-plane patterns below include illustrative designs using proposed standard-library adapters; they are not all runnable in the current release. Use the specification, supported example oracles, and release notes to establish what is executable.
 
 ---
 
 ## What Splash Is For
 
-Splash is a control-plane language for software whose authority must be statically understood before it runs.
+Splash is designed for typed backend and control-plane applications written by people or coding agents. Explicit contracts and compiler-derived program knowledge are useful for ordinary business logic as well as software that runs agents.
 
-That usually means:
+When authority matters, design around agent entry points, tool surfaces, approval-gated actions, and policy-aware data access. Keep pure business logic separate from host operations. For a stateful example with scoped grants and request-bound approvals, see [Warehouse Governed](examples/warehouse-governed/README.md).
 
-- agent entrypoints
-- tool surfaces
-- approval-gated actions
-- policy-aware data access
-- workflows where capability boundaries matter as much as business logic
-
-It does not mean "all backend code." If a problem does not involve statically-governed authority, capability, reachability, or data-flow constraints, a general-purpose language is often the better tool.
-
-Splash is intentionally narrow. That narrowness is part of the value proposition.
+Splash is experimental, not a general-purpose replacement for established languages.
 
 ---
 
@@ -28,7 +20,7 @@ Splash programs have two concerns: **what they do** and **what they're allowed t
 
 Effects are declarations, not implementations. When you write `needs DB.read`, you are not causing a database read — you are declaring that this function requires the database-read capability to be in scope. The type checker enforces the declared requirement at resolved direct and qualified calls. The effect tells readers which capability this function is permitted to use.
 
-Safety annotations (`redline fn`, `approve fn`, `@sandbox`, `@containment`) are also declarations. They describe invariants the compiler enforces over the call graph. You write them once; the compiler checks them forever, on every build.
+Safety annotations (`redline fn`, `approve fn`, `@sandbox`, `@containment`) are also declarations. They describe invariants checked over the modeled call graph. Required missing evidence prevents successful source verification.
 
 In v0.2, some of the most important agent-facing concepts also have first-class declaration syntax:
 
@@ -36,7 +28,7 @@ In v0.2, some of the most important agent-facing concepts also have first-class 
 - `approve fn` for human-gated operations
 - `agent fn` for agent entrypoints
 
-The call graph is the central data structure. The compiler builds it, identifies every agent entry point, and traces every reachable function. All safety checks operate over this reachable set. If a function is not reachable from an agent root, it is outside the agent's authority. If a dangerous function is reachable, the build fails.
+The compiler builds the resolved call graph and applies source policies to the relevant closures. Reachability is relative to supported source forms and explicit roots. Known violations reject verification; incomplete required evidence is indeterminate and blocks artifact production. Source verification is distinct from backend admission and runtime authorization.
 
 Agent entry points are functions that declare `needs Agent`, use `agent fn`, or are exposed as `tool fn` (external agent interface). These are the trust boundaries where the agent's authority begins.
 
@@ -55,13 +47,13 @@ splash approvals file.splash   # approval-gated functions and transitive callers
 ## What Splash Does Not Do
 
 - It is not a general-purpose replacement for Go, Rust, or TypeScript
-- It does not enforce effects at runtime
+- It does not provide general runtime effect enforcement. The governed VM mediates supported typed host operations using scoped grants and request-bound approvals.
 - It is not a memory-safety system for arbitrary native code
 - It is not a post-hoc vulnerability scanner
 - It does not verify external Go libraries called via FFI — those form a trust boundary
 - It does not prevent you from writing code with consequences — it makes reachability of that code explicit
 
-Calls into external Go code are trusted. Splash guarantees apply to Splash code; the Go compiler handles the rest. The model is: guarantee what can be proved statically, make trust boundaries explicit where it cannot.
+External Go code and host adapters are trusted boundaries. Source checks and VM admission establish modeled properties, not arbitrary native-code isolation or generalized information flow. The VM's resource limits are not a complete process sandbox.
 
 ---
 
@@ -73,7 +65,7 @@ Start with three questions before writing a line of code:
 
 2. **What effects does each operation require?** Be specific. A function that reads a report needs `DB.read`. A function that reads a report and summarizes it needs `DB.read, AI`. Write the smallest `needs` clause that is correct.
 
-3. **What should an agent never be able to do?** Put `redline fn` on those functions immediately. A `redline fn` is an absolute guarantee, not a runtime check. If it ends up reachable, the build fails with a full call path.
+3. **What should an agent never be able to do?** Put `redline fn` on those functions immediately. A `redline fn` prohibits modeled agent reachability at source verification. A known prohibited path rejects verification; missing required coverage does not establish absence.
 
 ---
 
@@ -143,7 +135,7 @@ tool fn get_user(id: Int) needs DB.read -> UserSummary {
 
 Two annotations protect dangerous functions. They are not interchangeable.
 
-**`redline fn` — compile-time prohibition.** The build fails if any agent-reachable path reaches this function. No policy, no runtime check, no adapter. The function simply cannot execute in an agent context.
+**`redline fn` — compile-time prohibition.** A resolved prohibited path from an agent root rejects source verification. This is not a guarantee about arbitrary external native execution or unmodeled host behavior.
 
 Use `redline fn` for operations that should never be automated under any circumstances: dropping tables, rebuilding indices, deleting production data, revoking credentials.
 

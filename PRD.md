@@ -1,6 +1,6 @@
 # Splash
 
-**Language Specification v0.1**
+**Historical product/design proposal · v0.1.** Preserved as original design intent, not a current specification or implementation-status document. Use [SPEC.md](SPEC.md), [ROADMAP.md](ROADMAP.md), and [README.md](README.md) for current guidance.
 
 *A programming language for the age of AI agents, human-AI collaboration, safe deployments, and systems you can sleep at night after shipping.*
 
