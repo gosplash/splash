@@ -112,8 +112,14 @@ fn main() {
 		{"different principal", func(access *vm.SourceApprovalAccess, _ *vm.SourceAuthorization) {
 			access.Identity.Principal += "-other"
 		}},
+		{"missing principal", func(access *vm.SourceApprovalAccess, a *vm.SourceAuthorization) {
+			access.Identity.Principal, a.Identity.Principal = "", ""
+		}},
 		{"different invocation", func(access *vm.SourceApprovalAccess, _ *vm.SourceAuthorization) {
 			access.Identity.Invocation += "-other"
+		}},
+		{"missing invocation", func(access *vm.SourceApprovalAccess, a *vm.SourceAuthorization) {
+			access.Identity.Invocation, a.Identity.Invocation = "", ""
 		}},
 		{"missing clock", func(access *vm.SourceApprovalAccess, _ *vm.SourceAuthorization) { access.Clock = nil }},
 		{"zero time", func(access *vm.SourceApprovalAccess, _ *vm.SourceAuthorization) {
@@ -121,6 +127,9 @@ fn main() {
 		}},
 		{"missing expiry", func(_ *vm.SourceApprovalAccess, a *vm.SourceAuthorization) { a.ExpiresAt = time.Time{} }},
 		{"expiry boundary", func(_ *vm.SourceApprovalAccess, a *vm.SourceAuthorization) { a.ExpiresAt = sourceApprovalNow }},
+		{"past expiry", func(_ *vm.SourceApprovalAccess, a *vm.SourceAuthorization) {
+			a.ExpiresAt = sourceApprovalNow.Add(-time.Second)
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			decision := authorization
@@ -148,6 +157,13 @@ fn main() {
 	if !slices.Equal(events, want) {
 		t.Fatalf("audit = %+v, want %+v", events, want)
 	}
+}
+
+func TestSourceApprovalRejectsAnUnissuedHandle(t *testing.T) {
+	verified, authorization := sourceApprovalFixture(t, sourceApprovalProgram, ir.SourceDeclaration{Path: "main.splash", Module: "approval_fixture", Name: "adjust"})
+	access := fixtureSourceAccess(authorization)
+	access.SourceApproval.Approval = &vm.SourceApproval{}
+	requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "", vm.SourceApprovalDenied)
 }
 
 func TestSourceApprovalSharesConsumptionAcrossCopiesAndAliases(t *testing.T) {
@@ -255,6 +271,13 @@ func TestSourceApprovalPreflightBudgetKeepsIssuanceAndRawInvocationDenies(t *tes
 			t.Fatalf("raw invocation = %+v, output %q, error %v", value, output.String(), err)
 		}
 	}
+	for _, arguments := range [][]vm.Value{nil, {{Kind: ir.Bool, Bool: true}}} {
+		value, err := runtime.Invoke(main.Code[callIndex].Index, arguments)
+		var fault *vm.Error
+		if !errors.As(err, &fault) || fault.Code != vm.InvalidInvocation || output.Len() != 0 || value != (vm.Value{}) {
+			t.Fatalf("raw invocation with invalid arguments = %+v, output %q, error %v", value, output.String(), err)
+		}
+	}
 	access.SourceApproval.Audit = nil
 	requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "body\n-6\n", "")
 }
@@ -350,6 +373,12 @@ func TestSourceApprovalMetadataValidatedAtBothStages(t *testing.T) {
 		{"malformed capture", func(capture *string, _ *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
 			*capture = strings.Replace(*capture, ":sha256:", ":unknown:", 1)
 		}},
+		{"malformed capture digest", func(capture *string, _ *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
+			*capture = (*capture)[:len(*capture)-1] + "g"
+		}},
+		{"capture without gates", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
+			*gates = nil
+		}},
 		{"wrong parameter", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
 			(*gates)[0].Parameter = ir.Bool
 		}},
@@ -361,6 +390,10 @@ func TestSourceApprovalMetadataValidatedAtBothStages(t *testing.T) {
 		}},
 		{"different owner", func(_ *string, _ *[]ir.SourceApprovalGate, owner *ir.SourceDeclaration) {
 			owner.Path = "different.splash"
+		}},
+		{"invalid owner", func(_ *string, gates *[]ir.SourceApprovalGate, owner *ir.SourceDeclaration) {
+			owner.Path = ""
+			(*gates)[0].Declaration = *owner
 		}},
 		{"invalid callable", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) { (*gates)[0].Function = -1 }},
 		{"duplicate gate", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
@@ -399,5 +432,44 @@ func TestSourceApprovalMetadataValidatedAtBothStages(t *testing.T) {
 				t.Fatalf("malformed bytecode gate produced error %v", err)
 			}
 		})
+	}
+}
+
+func TestSourceApprovalRequiresOrdinaryArtifactAtBothStages(t *testing.T) {
+	withoutMain := `module approval_fixture
+approve fn adjust(n: Int) -> Int { return n }
+`
+	verified := verify(t, analyze(t, writeSource(t, t.TempDir(), "main.splash", withoutMain)))
+	if _, err := verified.LowerVM(); err == nil || !strings.Contains(err.Error(), "VM requires a main function") {
+		t.Fatalf("source approval without main admission = %v", err)
+	}
+
+	source := sourceApprovalProgram + "fn peek(sku: Int) -> Int? { return none }\n"
+	verified = verify(t, analyze(t, writeSource(t, t.TempDir(), "main.splash", source)))
+	program, err := verified.LowerVM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err := bytecode.Lower(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(program.Functions, func(fn ir.Function) bool { return fn.Result == ir.IntOptional })
+	if index < 0 {
+		t.Fatal("fixture is missing the callable used for the test tool export")
+	}
+	export := ir.ToolExport{
+		Declaration: ir.ToolDeclaration{Path: "main.splash", Module: "approval_fixture", Name: "peek"},
+		Function:    index, Parameter: ir.Int, Result: ir.IntOptional,
+	}
+	program.Entry, executable.Entry = -1, -1
+	program.Functions[index].Tool, executable.Functions[index].Tool = export.Declaration, export.Declaration
+	program.ToolExports, executable.ToolExports = []ir.ToolExport{export}, []ir.ToolExport{export}
+	const detail = "source approval gates require an ordinary VM artifact with main"
+	if err := ir.Validate(program); err == nil || !strings.Contains(err.Error(), detail) {
+		t.Fatalf("IR mixed tool and source approval validation = %v", err)
+	}
+	if err := bytecode.Validate(executable); err == nil || !strings.Contains(err.Error(), detail) {
+		t.Fatalf("bytecode mixed tool and source approval validation = %v", err)
 	}
 }

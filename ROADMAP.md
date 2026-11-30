@@ -47,12 +47,12 @@ The VM supports aggregate composition and allocation accounting, unit and one-pa
 
 ### 2. Warehouse Governed — independent stateful execution
 
-**Status:** Planned; runtime architecture and source-policy foundations exist. The current Go approval adapter is a trusted demonstration, not request-bound authorization.
+**Status:** The [standalone Warehouse Governed example](examples/warehouse-governed/) runs the checked planning, scoped reads, and atomic commitment scenario in the VM. The runtime work below extends that in-process demonstration. The Go backend continues to delegate source approval to its demonstration host adapter.
 
-- Add role-bound, typed callable exports derived from verified signatures and policy facts (VM-007). Do not expose arbitrary internal function IDs as public invocation targets.
-- Introduce a typed operation registry and explicit host imports in IR and bytecode (VM-008). Start with deterministic in-memory `inventory.lookup` (`DB.read`), `inventory.reserve` and `inventory.release` (`DB.write`). Deny by default without an invocation grant; check exact resource scope and validate request and result types.
+- The verified read-only tool uses a typed export bound to an exact declaration and role (VM-007). Extend typed callable entry points while preserving checked scope and visibility.
+- The typed operation registry carries scoped `inventory.lookup` (`DB.read`), `inventory.reserve` and `inventory.reserve_batch` (`DB.write`) through IR and bytecode (VM-008). Add `inventory.release` with the same default-deny invocation model and checked request and result types.
 - Extend the in-process request-bound approvals for inventory operations and checked `Int -> Int` source declarations (VM-009 / AUTH-005). Durable issuance, replay protection across processes, and portable artifact binding remain follow-ups. [VM source approval](docs/design/splash-ir-and-vm.md#source-level-approval)
-- Define multi-line commitment and failure semantics. Require atomic batch reservation before committing multi-line Warehouse orders. Specify partial fulfillment and compensation separately.
+- The example commits multi-line Warehouse orders with one atomic reservation. Specify partial fulfillment and compensation separately.
 - Extend runtime resource accounting, cancellation and auditable host decisions (VM-010). A trusted adapter must honor its declared resource, failure and side-effect contract; validating a returned value does not undo a completed mutation.
 
 **Exit evidence:** Execute the governed workflow entirely through the Splash VM without generating Go. Independently grade dispatched operations, resulting inventory state and audit events. Demonstrate no dispatch or governed mutation on missing grants, wrong scopes, invalid requests, exhausted pre-dispatch budgets and denied, mismatched or replayed approvals. Test business failure, atomicity, cancellation and adapter failure under a documented trust model.
@@ -83,7 +83,7 @@ splash authority diff base.splash head.splash --json --semantic
 | AUTH-002 | **Landed for modeled properties.** Compare inferred effects, privileged reachability, modeled operations, required approval paths, tool declarations and checked input constraints, redlines, sandbox and containment rules, and classification. Runtime invocation eligibility remains a separate boundary. |
 | AUTH-003 | **Hosted reference validated.** Protected provisioning keeps baselines, required properties, verifier identity and review decisions outside candidate write access. The verifier supports module-scoped preservation and authenticated decisions. [#64](https://github.com/gosplash/splash/pull/64) |
 | AUTH-004 | **Hosted reference validated.** The reference build binds reviewed source and policy evidence to a Linux amd64 executable. Protected promotion checks the evidence and stages the exact graded binary. [#70](https://github.com/gosplash/splash/pull/70), [authority delivery paper](https://gosplash.dev/research/authority-preserving-delivery/) |
-| AUTH-005 | **Planned.** Enforce concrete invocation grants and request-bound approval at the runtime/host boundary, with auditable outcomes. Coordinate with VM-008–010. |
+| AUTH-005 | **In-process subset implemented.** Scoped inventory operations and checked source approvals enforce exact requests with auditable outcomes. Durable issuance and cross-process replay protection remain open. Coordinate with VM-008–010. |
 
 Every compared property should distinguish known changes from missing evidence. Never interpret an unchanged declared-grant report as proof of unchanged reachable authority. Preserve deterministic witnesses and scope information; do not implement a second semantic resolver for comparisons.
 
