@@ -13,7 +13,7 @@ Read the [README](README.md), [roadmap](ROADMAP.md), and [repository engineering
 | Area | Useful contributions |
 | --- | --- |
 | Language and compiler | Type checking, resolved declaration identity, effect analysis, diagnostics, and independent conformance cases. |
-| Execution and runtime | Typed IR, bytecode validation, deterministic execution, resource accounting, and the Warehouse application milestones. |
+| Execution and runtime | Typed IR, bytecode validation, deterministic execution, resource accounting, and independent runtime conformance. |
 | Authority and provenance | Policy coverage, semantic authority comparisons, trusted artifact boundaries, and evidence-bound integration. |
 | Agent Experience (AX) | Compact semantic context, actionable diagnostics, dependency queries, and evidence about how agents actually use them. |
 | Performance | Reproducible latency, allocation, memory, and context-size measurements on representative workloads. |
