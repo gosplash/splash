@@ -73,8 +73,9 @@ class EmulatorTest(unittest.TestCase):
                 with patch.object(self.device, "run", return_value=subprocess.CompletedProcess([], status, output, b"")):
                     result = self.device.completed("probe", "embedded")
                     self.assertEqual((result.returncode, result.stdout), (status, expected))
-        with patch.object(self.device, "run", return_value=subprocess.CompletedProcess([], 0, b"quote\n", b"")):
-            with self.assertRaisesRegex(ValueError, "completion receipt"):
+        reply = subprocess.CompletedProcess([], 0, b"quote\n", b"transport diagnostic")
+        with patch.object(self.device, "run", return_value=reply):
+            with self.assertRaisesRegex(ValueError, "completion receipt.*transport diagnostic"):
                 self.device.completed("probe", "embedded")
 
     def test_adb_reports_successful_upload_progress_on_stderr(self):

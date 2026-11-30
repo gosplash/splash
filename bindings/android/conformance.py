@@ -43,7 +43,7 @@ class AndroidEmulator:
         if response.returncode:
             return response
         if not response.stdout.endswith(COMPLETION):
-            raise ValueError(f"{label} completion receipt is missing")
+            raise ValueError(f"{label} completion receipt is missing (diagnostic {response.stderr!r})")
         return subprocess.CompletedProcess(
             response.args, response.returncode, response.stdout[:-len(COMPLETION)], response.stderr,
         )
