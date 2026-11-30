@@ -12,7 +12,7 @@ func (e *Emitter) emitExprStr(expr ast.Expr) string {
 	if expr == nil {
 		return "nil"
 	}
-	if e.enumForms[expr] {
+	if e.unsupportedEnumForms[expr] {
 		if e.unsupported == nil {
 			e.unsupported = unsupportedEnum(expr)
 		}

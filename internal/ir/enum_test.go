@@ -61,6 +61,7 @@ func TestValidatePayloadEnumOperands(t *testing.T) {
 		{"wrong projected type", func(p *Program) { p.Functions[0].Blocks[1].Ops[3].Type++ }, "invalid result or operand types"},
 		{"project unit variant", func(p *Program) { p.Functions[0].Blocks[1].Ops[3].Index = 0 }, "variant has no payload"},
 		{"unreachable invalid ordinal", func(p *Program) { p.Functions[0].Blocks[1].Ops[2].Index = 2 }, "invalid enum variant"},
+		{"unreachable spurious operand", func(p *Program) { p.Functions[0].Blocks[1].Ops[2].Text = "extra" }, "requires one enum operand"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			program := Program{Enums: []Enum{{VariantCount: 2, Payloads: []Kind{0, RecordBase}}},

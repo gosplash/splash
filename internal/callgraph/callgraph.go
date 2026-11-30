@@ -434,7 +434,6 @@ func walkExprContext(expr ast.Expr, node *Node, targets callTargets, wholeStatem
 		}
 		walkExpr(e.Subject, node, targets)
 		for _, arm := range e.Arms {
-			walkExpr(arm.Pattern, node, targets)
 			walkExpr(arm.Body, node, targets)
 		}
 	case *ast.ListLiteral:

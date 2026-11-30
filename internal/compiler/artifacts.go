@@ -41,35 +41,35 @@ func (v *VerifiedProgram) emitGo(executable bool) (string, error) {
 		return "", ErrUnverifiedProgram
 	}
 	p := v.verified
-	var enumForms map[ast.Expr]bool
+	var unsupportedEnumForms map[ast.Expr]bool
 	for _, module := range p.modules {
-		if enumForms == nil && (len(module.EnumVariants) != 0 || len(module.EnumConstructors) != 0 || len(module.ExhaustiveMatches) != 0) {
-			enumForms = make(map[ast.Expr]bool)
+		if unsupportedEnumForms == nil && (len(module.EnumVariants) != 0 || len(module.EnumConstructors) != 0 || len(module.ExhaustiveMatches) != 0) {
+			unsupportedEnumForms = make(map[ast.Expr]bool)
 		}
 		for expr, variant := range module.EnumVariants {
 			if variant.Payload == nil {
-				enumForms[expr] = true
+				unsupportedEnumForms[expr] = true
 			}
 		}
 		for expr := range module.EnumConstructors {
-			enumForms[expr] = true
+			unsupportedEnumForms[expr] = true
 		}
 		for expr, declaration := range module.ExhaustiveMatches {
 			// The Go backend historically emitted an opaque stub for payload
 			// enum matches. Keep programs with dormant stubs buildable.
 			if !slices.ContainsFunc(declaration.Variants, func(variant ast.EnumVariant) bool { return variant.Payload != nil }) {
-				enumForms[expr] = true
+				unsupportedEnumForms[expr] = true
 			}
 		}
 	}
 	source, err := codegen.NewGoBackend().Emit(p.merged, codegen.Options{
-		ApprovalCallers:    p.graph.Callers(p.graph.ApprovalFunctions()),
-		FunctionKey:        p.graph.FunctionKey,
-		FunctionReferences: p.functionReferences,
-		EnumForms:          enumForms,
-		PrintlnCalls:       p.printlnCalls,
-		LocalNames:         p.localNames,
-		Entry:              p.modules[len(p.modules)-1].File,
+		ApprovalCallers:      p.graph.Callers(p.graph.ApprovalFunctions()),
+		FunctionKey:          p.graph.FunctionKey,
+		FunctionReferences:   p.functionReferences,
+		UnsupportedEnumForms: unsupportedEnumForms,
+		PrintlnCalls:         p.printlnCalls,
+		LocalNames:           p.localNames,
+		Entry:                p.modules[len(p.modules)-1].File,
 	})
 	if err != nil {
 		return "", err

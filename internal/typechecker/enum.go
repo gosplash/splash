@@ -167,7 +167,7 @@ func (tc *TypeChecker) checkEnumPattern(expr ast.Expr, enum *types.EnumType, env
 	tc.checkExprInContext(member, env, typed, typeParams, patternExpr)
 	variant, resolved := typed.EnumVariants[member]
 	if !resolved {
-		return EnumPattern{}, nested && enum.Payloads != nil
+		return EnumPattern{}, enum.Payloads != nil
 	}
 	if variant.Declaration != enum.Declaration {
 		tc.enumErrorf(expr.Pos(), "match pattern belongs to a different enum")
@@ -205,6 +205,7 @@ func (tc *TypeChecker) checkEnumPattern(expr ast.Expr, enum *types.EnumType, env
 func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFile, typeParams map[string]types.Type) types.Type {
 	facts, diagnostics := *tc.currentFacts, len(tc.diags)
 	subject := tc.checkExprInContext(expr.Subject, env, typed, typeParams, namespaceExpr)
+	subjectFacts := *tc.currentFacts
 	enum, isEnum := subject.(*types.EnumType)
 	if !isEnum {
 		return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
@@ -220,12 +221,19 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		tc.enumErrorf(expr.Subject.Pos(), "enum type %s is not a value", enum.TypeName())
 	}
 	patterns := make([]EnumPattern, len(expr.Arms))
+	hasCheckedArm := false
 	for index, arm := range expr.Arms {
 		pattern, opaque := tc.checkEnumPattern(arm.Pattern, enum, env, typed, typeParams)
 		patterns[index] = pattern
 		legacy = legacy || opaque
+		hasCheckedArm = hasCheckedArm || pattern.Variant.Declaration != nil
 	}
-	if !legacy {
+	keepCheckedArms := legacy && enum.Payloads != nil && hasCheckedArm
+	if keepCheckedArms {
+		// Pattern probes can see expressions the legacy lowering never evaluates.
+		*tc.currentFacts = subjectFacts
+	}
+	if !legacy || keepCheckedArms {
 		if typed.EnumMatches == nil {
 			typed.EnumMatches = make(map[*ast.MatchExpr]*ast.EnumDecl)
 		}
@@ -272,9 +280,16 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 			result = body
 		} else if !body.IsAssignableTo(result) || !result.IsAssignableTo(body) {
 			tc.enumErrorf(arm.Body.Pos(), "cannot use %s as match arm result of type %s", body.TypeName(), result.TypeName())
+		} else if record, ok := body.(*types.NamedType); ok && record.ErasedTypeArguments {
+			// Nominal assignability tolerates erased applications for Go
+			// compatibility. Keep the unresolved evidence for consumers of the result.
+			result = record
 		}
 	}
 	if legacy {
+		if keepCheckedArms {
+			facts = *tc.currentFacts
+		}
 		return tc.markOpaqueMatch(expr.Pos(), facts, diagnostics)
 	}
 	for index, covered := range seen {
@@ -295,8 +310,8 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 	return result
 }
 
-// Legacy matches have no analyzed binding scope. Retain specific enum
-// errors from the probe while leaving the match opaque to policy and lowering.
+// Keep the caller's selected facts and any specific enum diagnostics from
+// the probe. The remaining legacy expression leaves coverage incomplete.
 func (tc *TypeChecker) markOpaqueMatch(pos token.Position, facts effects.FunctionFacts, diagnostics int) types.Type {
 	*tc.currentFacts = facts
 	keep := tc.diags[:diagnostics]

@@ -153,9 +153,11 @@ fn main() {}
 	}
 }
 
-func TestLegacyEmptyAndNestedPatternsRetainIncompleteCoverage(t *testing.T) {
+func TestLegacyPayloadPatternsRetainIncompleteCoverage(t *testing.T) {
 	for _, test := range []struct{ name, declarations string }{
 		{"empty enum", "enum S {}\nfn dormant(s: S) { match s { _ => 7 } }"},
+		{"qualified non-enum call", "use outside as legacy\nenum S { A(Int) B }\nfn dormant(s: S) { match s { legacy.choose() => 7 } }"},
+		{"non-enum member", "type Box { value: Int }\nenum S { A(Int) B }\nfn dormant(s: S, box: Box) { match s { box.value => 7 } }"},
 		{"nested non-enum call", "use outside as legacy\nenum S { A(Int) B }\nfn dormant(s: S) { match s { legacy.choose()() => 7 } }"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -165,6 +167,10 @@ func TestLegacyEmptyAndNestedPatternsRetainIncompleteCoverage(t *testing.T) {
 			effects, err := captureStdout(t, func() error { return runEffects(entry) })
 			if err != nil || !strings.Contains(effects, "unsupported expression") {
 				t.Fatalf("effects returned %q, %v, want incomplete legacy pattern", effects, err)
+			}
+			out, err := captureStdout(t, func() error { return runEmit(entry) })
+			if err != nil || !strings.Contains(out, "panic(") {
+				t.Fatalf("Go emit returned %q, %v, want legacy match stub", out, err)
 			}
 			cmd := exec.Command(buildSplashCLI(t), "run", entry, "--backend", "vm")
 			var stdout, stderr bytes.Buffer
@@ -205,6 +211,8 @@ func TestPayloadEnumRejectsErasedRecordApplication(t *testing.T) {
 		{"local annotation", "", "fn bad(p: Pack) -> E { let value: Pack<String> = p return E.A(value) }"},
 		{"field", "type Box { packed: Pack<String> }", "fn bad(box: Box) -> E { return E.A(box.packed) }"},
 		{"return", "fn legacy(p: Pack) -> Pack<String> { return p }", "fn bad(p: Pack) -> E { return E.A(legacy(p)) }"},
+		{"plain then unresolved match arm", "enum Choice { First Second }", "fn bad(p: Pack, q: Pack<String>) -> E { return E.A(match Choice.Second { Choice.First => p, Choice.Second => q }) }"},
+		{"unresolved then plain match arm", "enum Choice { First Second }", "fn bad(p: Pack, q: Pack<String>) -> E { return E.A(match Choice.Second { Choice.First => q, Choice.Second => p }) }"},
 		{"qualified parameter", "use shipping\nenum Other { Seal(shipping.Pack) }", "fn bad(p: shipping.Pack<String>) -> Other { return Other.Seal(p) }"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -230,5 +238,43 @@ fn main() { println(discard_type_arguments(Pack { units: 42 }).units) }
 	}
 	if output := runVM003GeneratedGo(t, requireVerified(t, program)); output != "42\n" {
 		t.Fatalf("native Go returned %q, want 42", output)
+	}
+}
+
+func TestMixedPayloadMatchKeepsKnownPolicyEvidence(t *testing.T) {
+	for _, test := range []struct{ name, header, arm, want string }{
+		{"redline", "redline fn forbidden(n: Int) -> Int { return n }", "forbidden(n)", "choose → forbidden"},
+		{"operation", "use std/ai", `ai.prompt<Int>("recognized")`, "choose -> std/ai.prompt"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\n"+test.header+"\n"+
+				"enum S { A(Int) B }\nagent fn choose(s: S) -> Int {"+
+				" return match s { S.A(n) => "+test.arm+", _ => 0 } }\nfn main() {}\n")
+			_, diagnostics, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+			if err == nil || !strings.Contains(diagnostics, test.want) {
+				t.Fatalf("check returned %v, stderr %q, want %q", err, diagnostics, test.want)
+			}
+			effects, err := captureStdout(t, func() error { return runEffects(entry) })
+			if err != nil || !strings.Contains(effects, "unsupported expression") {
+				t.Fatalf("effects returned %q, %v, want incomplete mixed match", effects, err)
+			}
+		})
+	}
+}
+
+func TestPayloadEnumClassificationControlsLogging(t *testing.T) {
+	for _, test := range []struct{ name, annotation, want string }{
+		{"public", "", ""},
+		{"sensitive", "@sensitive ", "cannot pass sensitive type S to println"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := writeSplashFile(t, t.TempDir(), "main.splash", "module app\n"+
+				"type Record { "+test.annotation+"value: String }\nenum S { A(Record) B }\n"+
+				"fn main() { println(S.A(Record { value: \"value\" })) }")
+			_, diagnostics, err := captureEffectCommand(t, func() error { return runCheck(entry) })
+			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(diagnostics, test.want)) {
+				t.Fatalf("check returned %v, stderr %q, want %q", err, diagnostics, test.want)
+			}
+		})
 	}
 }
