@@ -11,6 +11,7 @@ import (
 	"gosplash.dev/splash/internal/compiler"
 	"gosplash.dev/splash/internal/ir"
 	"gosplash.dev/splash/internal/safety"
+	"gosplash.dev/splash/internal/token"
 	"gosplash.dev/splash/internal/vm"
 )
 
@@ -64,7 +65,7 @@ func TestInventoryLookupDispatchRequiresExactInvocationGrant(t *testing.T) {
 		{"no grant", "17", 0, 100, "", "SPLASH_VM_HOST_OPERATION_DENIED", 0},
 		{"wrong resource", "17", 18, 100, "", "SPLASH_VM_HOST_OPERATION_DENIED", 0},
 		{"invalid SKU", "0", 17, 100, "", "SPLASH_VM_HOST_INVALID_REQUEST", 0},
-		{"dispatch budget exhausted", "17", 17, 3, "", vm.InstructionLimit, 0},
+		{"dispatch budget exhausted", "17", 17, 0, "", vm.InstructionLimit, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := writeSource(t, t.TempDir(), "main.splash", `module warehouse
@@ -73,7 +74,7 @@ fn main() needs DB.read { println(inventory.lookup(`+test.sku+`) ?? -1) }
 `)
 			verified := verify(t, analyze(t, path))
 			var output bytes.Buffer
-			lookup := vm.NewInventoryLookup(map[int64]int64{17: 42, 19: 0})
+			lookup := vm.NewInventoryLookup(test.grant, map[int64]int64{17: 42, 19: 0})
 			calls := 0
 			access := vm.InventoryAccess{
 				GrantedSKU: test.grant,
@@ -82,12 +83,34 @@ fn main() needs DB.read { println(inventory.lookup(`+test.sku+`) ?? -1) }
 					return lookup(sku)
 				},
 			}
-			err := verified.RunVMWithInventory(&output, vm.Limits{Instructions: test.instructions, Frames: 1}, access)
+			budget := test.instructions
+			var hostSource token.Position
+			if test.code == vm.InstructionLimit {
+				program, err := verified.LowerVM()
+				if err != nil {
+					t.Fatal(err)
+				}
+				code, err := bytecode.Lower(program)
+				if err != nil {
+					t.Fatal(err)
+				}
+				instructions := code.Functions[code.Entry].Code
+				hostPC := slices.IndexFunc(instructions, func(op bytecode.Instruction) bool { return op.Op == bytecode.HostCall })
+				if hostPC <= 0 {
+					t.Fatal("fixture must reach a host call after preparing its argument")
+				}
+				budget = uint64(hostPC)
+				hostSource = instructions[hostPC].Source
+			}
+			err := verified.RunVMWithInventory(&output, vm.Limits{Instructions: budget, Frames: 1}, access)
 			var fault *vm.Error
 			if output.String() != test.want || calls != test.calls ||
 				test.code == "" && err != nil ||
 				test.code != "" && (!errors.As(err, &fault) || fault.Code != test.code || fault.Source.Line != 3) {
 				t.Fatalf("run produced %q, %v, %d calls", output.String(), err, calls)
+			}
+			if test.code == vm.InstructionLimit && (fault.InstructionCount != budget || fault.Source != hostSource) {
+				t.Fatalf("budget stopped at %+v, want the undispatched host call at %v", fault, hostSource)
 			}
 			if test.code == "" {
 				access.GrantedSKU = 0
@@ -116,7 +139,8 @@ fn main() needs DB.read { println(inventory.lookup(17) ?? -1) }
 		{"signature", func(in *ir.HostImport, _ *ir.Instruction) { in.Result = ir.BoolOptional }, func(in *ir.HostImport, _ *bytecode.Instruction) { in.Result = ir.BoolOptional }},
 		{"index", func(_ *ir.HostImport, op *ir.Instruction) { op.Index++ }, func(_ *ir.HostImport, op *bytecode.Instruction) { op.Index++ }},
 		{"encoding", func(_ *ir.HostImport, op *ir.Instruction) { op.Int = 1 }, func(_ *ir.HostImport, op *bytecode.Instruction) { op.Int = 1 }},
-		{"operand type", func(_ *ir.HostImport, op *ir.Instruction) { op.Args = nil }, nil},
+		{"capability", func(in *ir.HostImport, _ *ir.Instruction) { in.Capability = "DB.write" }, func(in *ir.HostImport, _ *bytecode.Instruction) { in.Capability = "DB.write" }},
+		{"operand type", nil, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			program, err := verified.LowerVM()
@@ -135,9 +159,21 @@ fn main() needs DB.read { println(inventory.lookup(17) ?? -1) }
 			if index < 0 {
 				t.Fatal("missing IR host call")
 			}
-			test.editIR(&program.HostImports[0], &ops[index])
-			if err := ir.Validate(program); err == nil {
-				t.Fatal("IR validated a malformed host call")
+			if test.editIR == nil {
+				operand := ops[index].Args[0]
+				definition := slices.IndexFunc(ops[:index], func(op ir.Instruction) bool { return op.Dest == operand && op.Op == ir.Const })
+				if definition < 0 {
+					t.Fatal("fixture needs a constant host operand")
+				}
+				ops[definition].Type, ops[definition].Int = ir.Bool, 0
+				if err := ir.Validate(program); err == nil || !strings.Contains(err.Error(), "invalid result or operand types") {
+					t.Fatalf("IR accepted a Bool host operand: %v", err)
+				}
+			} else {
+				test.editIR(&program.HostImports[0], &ops[index])
+				if err := ir.Validate(program); err == nil {
+					t.Fatal("IR validated a malformed host call")
+				}
 			}
 			instructions := code.Functions[code.Entry].Code
 			pc := slices.IndexFunc(instructions, func(op bytecode.Instruction) bool { return op.Op == bytecode.HostCall })
@@ -262,7 +298,7 @@ fn main() needs DB.read {
 	}
 
 	stock := map[int64]int64{17: 21}
-	lookup := vm.NewInventoryLookup(stock)
+	lookup := vm.NewInventoryLookup(17, stock)
 	stock[17] = 99
 	calls := 0
 	access := vm.InventoryAccess{GrantedSKU: 17, Lookup: func(sku int64) (int64, bool, error) {
@@ -297,5 +333,62 @@ fn main() needs DB.read { `+test.expression+` }
 				t.Fatalf("analysis = %v, %v, %v", program, diagnostics, err)
 			}
 		})
+	}
+}
+
+func TestInventoryNamespaceCannotBeUsedAsValue(t *testing.T) {
+	for _, test := range []struct{ name, body string }{
+		{"binding", "let adapter = inventory"},
+		{"alias", "println(stock)"},
+		{"opaque match subject", "match inventory { _ => 0 }"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := writeSource(t, t.TempDir(), "main.splash", `module warehouse
+use std/inventory
+use std/inventory as stock
+fn main() { `+test.body+` }
+`)
+			if program, diagnostics, err := compiler.Analyze(path); program != nil || err == nil || len(diagnostics) != 1 ||
+				!strings.Contains(diagnostics[0].Message, "inventory namespace is not a value") {
+				t.Fatalf("analysis = %v, %v, %v", program, diagnostics, err)
+			}
+		})
+	}
+}
+
+func TestInventoryAliasCannotCollideWithAIError(t *testing.T) {
+	for _, imports := range []string{
+		"use std/inventory as AIError\nuse std/ai",
+		"use std/ai\nuse std/inventory as AIError",
+	} {
+		path := writeSource(t, t.TempDir(), "main.splash", "module warehouse\n"+imports+"\nfn main() {}\n")
+		if program, diagnostics, err := compiler.Analyze(path); program != nil || err == nil || len(diagnostics) != 1 ||
+			!strings.Contains(diagnostics[0].Message, `ambiguous imported name "AIError"`) {
+			t.Fatalf("analysis = %v, %v, %v", program, diagnostics, err)
+		}
+	}
+}
+
+func TestLegacyAINamespaceStillOverridesOrdinaryImportAmbiguity(t *testing.T) {
+	dir := t.TempDir()
+	writeSource(t, dir, "one.splash", "module one\nfn first() {}\n")
+	writeSource(t, dir, "two.splash", "module two\nfn second() {}\n")
+	path := writeSource(t, dir, "main.splash", `module warehouse
+use one as ai
+use two as ai
+use std/ai
+fn report() needs AI { println(ai.prompt<Int>("catalog")) }
+fn main() {}
+`)
+	verify(t, analyze(t, path))
+}
+
+func TestInventoryReadAdmissionUsesCanonicalEffectSet(t *testing.T) {
+	path := writeSource(t, t.TempDir(), "main.splash", `module warehouse
+use std/inventory
+fn main() needs DB.read, DB.read { println(inventory.lookup(17) ?? 0) }
+`)
+	if _, err := verify(t, analyze(t, path)).LowerVM(); err != nil {
+		t.Fatal(err)
 	}
 }

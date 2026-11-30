@@ -8,13 +8,27 @@ import (
 
 // HostImport binds a program-local operand to a versioned host signature.
 type HostImport struct {
-	Contract  hostops.Contract
-	Parameter Kind
-	Result    Kind
+	Contract   hostops.Contract
+	Parameter  Kind
+	Result     Kind
+	Capability hostops.Capability
 }
 
 func (imp HostImport) IsInventoryLookup() bool {
-	return imp.Contract == hostops.InventoryLookup() && imp.Parameter == Int && imp.Result == IntOptional
+	descriptor := hostops.InventoryLookup()
+	return imp.Contract == descriptor.Contract && imp.Parameter == hostKind(descriptor.Parameter) &&
+		imp.Result == hostKind(descriptor.Result) && imp.Capability == descriptor.Capability
+}
+
+func hostKind(kind hostops.Kind) Kind {
+	switch kind {
+	case hostops.Int:
+		return Int
+	case hostops.OptionalInt:
+		return IntOptional
+	default:
+		return 0
+	}
 }
 
 // ValidateHostImports checks schemas independently of host configuration.

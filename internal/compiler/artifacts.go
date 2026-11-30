@@ -63,8 +63,8 @@ func (v *VerifiedProgram) emitGo(executable bool) (string, error) {
 		for expr := range module.ResultPropagations {
 			unsupportedForms[expr] = "Result propagation"
 		}
-		for expr, contract := range module.HostCalls {
-			unsupportedForms[expr] = contract.Name
+		for expr, descriptor := range module.HostCalls {
+			unsupportedForms[expr] = descriptor.Name
 		}
 		for expr := range module.ExhaustiveMatches {
 			// Preserve dormant payload-enum and Result match stubs.

@@ -35,9 +35,10 @@ func unsupported(source token.Position, detail string) *AdmissionError {
 
 // LowerVM consumes the captured typed modules and their resolved bindings.
 func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary) (ir.Program, error) {
+	readEffect, _ := effects.Lookup(string(hostops.InventoryLookup().Capability))
 	readFunctions := make(map[*ast.FunctionDecl]bool)
 	for _, summary := range summaries {
-		if summary.Gap == nil && summary.Inferred == hostops.InventoryLookupEffect {
+		if summary.Gap == nil && summary.Inferred == readEffect {
 			readFunctions[summary.Function] = true
 		}
 	}
@@ -96,7 +97,7 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary) (ir
 				// A checked inventory read requires both the static declaration
 				// and a separately supplied runtime grant for dispatch.
 				staticSandbox := len(d.Annotations) == 1 && d.Annotations[0].Kind == ast.AnnotSandbox && len(d.Annotations[0].Args) != 0
-				supportedEffects := len(d.Effects) == 0 || len(d.Effects) == 1 && effects.Parse(d.Effects) == hostops.InventoryLookupEffect && readFunctions[d]
+				supportedEffects := len(d.Effects) == 0 || effects.Parse(d.Effects) == readEffect && readFunctions[d]
 				if len(d.TypeParams) != 0 || !supportedEffects || (len(d.Annotations) != 0 && !staticSandbox) || d.IsAsync || d.Body == nil {
 					return ir.Program{}, unsupported(d.Pos(), "VM supports ordinary, non-generic functions with bodies")
 				}
@@ -841,8 +842,8 @@ func (b *functionBuilder) call(call *ast.CallExpr, op ir.Instruction) (int, erro
 		}
 		return b.makeVariant(call, op, index, schema.VariantPayload(index))
 	}
-	if contract, ok := b.module.HostCalls[call]; ok {
-		return b.hostCall(call, op, contract)
+	if descriptor, ok := b.module.HostCalls[call]; ok {
+		return b.hostCall(call, op, descriptor)
 	}
 	var params []ir.Kind
 	if b.module.PrintlnCalls[call] {

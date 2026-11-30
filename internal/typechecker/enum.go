@@ -263,7 +263,7 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 		}
 		// Legacy lowering never evaluates the probed pattern expressions.
 		*tc.currentFacts = subjectFacts
-		tc.retainVariantDiagnostics(patternDiagnostics)
+		tc.retainCheckedExpressionDiagnostics(patternDiagnostics)
 	}
 	if typed.CheckedMatches == nil {
 		typed.CheckedMatches = make(map[*ast.MatchExpr]bool)
@@ -337,19 +337,20 @@ func (tc *TypeChecker) checkMatch(expr *ast.MatchExpr, env *Env, typed *TypedFil
 	return result
 }
 
-// Keep the caller's selected facts and specific checked variant diagnostics from
+// Keep the caller's selected facts and specific checked expression diagnostics from
 // the probe. The remaining legacy expression leaves coverage incomplete.
 func (tc *TypeChecker) markOpaqueMatch(pos token.Position, facts effects.FunctionFacts, diagnostics int) types.Type {
 	*tc.currentFacts = facts
-	tc.retainVariantDiagnostics(diagnostics)
+	tc.retainCheckedExpressionDiagnostics(diagnostics)
 	tc.markEffectGap(pos, "unsupported expression")
 	return types.Unknown
 }
 
-func (tc *TypeChecker) retainVariantDiagnostics(diagnostics int) {
+func (tc *TypeChecker) retainCheckedExpressionDiagnostics(diagnostics int) {
 	keep := tc.diags[:diagnostics]
 	for _, diag := range tc.diags[diagnostics:] {
-		if diag.Code == diagnostic.InvalidEnumExpression || diag.Code == diagnostic.InvalidResultExpression {
+		switch diag.Code {
+		case diagnostic.InvalidEnumExpression, diagnostic.InvalidResultExpression, diagnostic.InvalidHostExpression:
 			keep = append(keep, diag)
 		}
 	}

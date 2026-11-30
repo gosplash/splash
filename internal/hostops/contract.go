@@ -1,11 +1,7 @@
-// Package hostops identifies the fixed contracts shared by source checking and the VM.
+// Package hostops defines the fixed ABI shared by checked source and the VM.
 package hostops
 
-import (
-	"fmt"
-
-	"gosplash.dev/splash/internal/effects"
-)
+import "fmt"
 
 // Contract identifies one version of a checked operation.
 type Contract struct {
@@ -17,13 +13,32 @@ func (contract Contract) String() string {
 	return fmt.Sprintf("%s@%d", contract.Name, contract.Version)
 }
 
+// Kind and Capability describe the operation without depending on source or VM types.
+type Kind string
+
+type Capability string
+
 const (
-	InventoryModule       = "std/inventory"
-	InventoryMember       = "lookup"
-	InventoryLookupName   = "inventory.lookup"
-	InventoryLookupEffect = effects.DBRead
+	Int         Kind       = "Int"
+	OptionalInt Kind       = "Int?"
+	ReadStock   Capability = "DB.read"
 )
 
-func InventoryLookup() Contract {
-	return Contract{Name: InventoryLookupName, Version: 1}
+type Descriptor struct {
+	Contract
+	Parameter  Kind
+	Result     Kind
+	Capability Capability
+}
+
+const (
+	InventoryModule = "std/inventory"
+	InventoryMember = "lookup"
+)
+
+func InventoryLookup() Descriptor {
+	return Descriptor{
+		Contract:  Contract{Name: "inventory.lookup", Version: 1},
+		Parameter: Int, Result: OptionalInt, Capability: ReadStock,
+	}
 }

@@ -24,7 +24,7 @@ type TypedFile struct {
 	// Call checking uses Types, where uninstantiated parameters are Unknown.
 	GenericSignatures  map[*ast.FunctionDecl]*types.FunctionType
 	FunctionReferences map[ast.Expr]*ast.FunctionDecl
-	HostCalls          map[*ast.CallExpr]hostops.Contract
+	HostCalls          map[*ast.CallExpr]hostops.Descriptor
 	EnumVariants       map[*ast.MemberExpr]EnumVariantRef
 	EnumConstructors   map[*ast.CallExpr]EnumVariantRef
 	ResultConstructors map[*ast.CallExpr]int
@@ -141,7 +141,12 @@ func (tc *TypeChecker) Check(file *ast.File) (*TypedFile, []diagnostic.Diagnosti
 
 // pass1: register all top-level declarations (handles forward references).
 func (tc *TypeChecker) pass1(file *ast.File, typed *TypedFile) {
+	usesAI := slices.ContainsFunc(file.Uses, func(use *ast.UseDecl) bool { return use.Path == "std/ai" })
 	for _, u := range file.Uses {
+		if usesAI && u.Path == hostops.InventoryModule && (u.Alias == "ai" || u.Alias == "AIError") {
+			tc.errorf(u.Pos(), "ambiguous imported name %q; choose an inventory alias distinct from std/ai", u.Alias)
+			continue
+		}
 		tc.processUseDecl(u)
 	}
 	typeNames := make(map[string]bool)
@@ -203,10 +208,7 @@ func (tc *TypeChecker) processUseDecl(u *ast.UseDecl) {
 	switch u.Path {
 	case "std/ai":
 		// Inject 'ai' as an AIAdapter instance and 'AIError' as a named type.
-		tc.globals.symbols["ai"] = binding{
-			typ: types.Named("AIAdapter"), stdlibAI: true,
-			ambiguous: tc.globals.symbols["ai"].inventory || tc.globals.symbols["ai"].ambiguous,
-		}
+		tc.globals.symbols["ai"] = binding{typ: types.Named("AIAdapter"), stdlibAI: true}
 		tc.globals.Set("AIError", types.Named("AIError"))
 	case hostops.InventoryModule:
 		tc.setImportedBinding(namespaceName(u, nil), binding{typ: types.Named("InventoryAdapter"), inventory: true})
@@ -332,7 +334,7 @@ func (tc *TypeChecker) injectModule(typed *TypedFile, u *ast.UseDecl) {
 func (tc *TypeChecker) setImportedBinding(name string, next binding) {
 	previous := tc.globals.symbols[name]
 	next.ambiguous = previous.ambiguous || previous.imported != nil && previous.imported != next.imported ||
-		previous.inventory && !next.inventory || previous.stdlibAI && next.inventory
+		previous.inventory && !next.inventory
 	tc.globals.symbols[name] = next
 }
 
@@ -673,6 +675,9 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 		if b, ok := env.lookup(e.Name); ok {
 			if b.ambiguous {
 				tc.errorf(e.Pos(), "ambiguous imported name %q; use a qualified name or distinct import alias", e.Name)
+				result = types.Unknown
+			} else if b.inventory {
+				tc.hostErrorf(e.Pos(), "inventory namespace is not a value; call its lookup operation directly")
 				result = types.Unknown
 			} else {
 				result = b.typ
