@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"context"
 	"io"
 	"slices"
 	"strconv"
@@ -49,10 +50,26 @@ func (v *VerifiedProgram) BindVMTool(output io.Writer, limits vm.Limits, permiss
 // Invoke checks the trusted caller role and selector before entering the VM.
 // The host supplies fresh inventory scope for each invocation.
 func (tool *VMToolRuntime) Invoke(role, selector string, args []vm.Value, inventory vm.InventoryAccess) (vm.ToolResult, error) {
-	if tool == nil || tool.runtime == nil || role != tool.role || selector != tool.declaration.Selector() {
-		return vm.ToolResult{}, &vm.Error{Code: vm.ToolInvocationDenied, Detail: "requested role or tool is unavailable"}
+	if err := tool.checkInvoker(role, selector); err != nil {
+		return vm.ToolResult{}, err
 	}
 	return tool.runtime.InvokeInventoryTool(tool.declaration, args, inventory)
+}
+
+// InvokeContext checks the same role and selector and uses the caller's context
+// for the scoped read. Inventory access belongs to this invocation.
+func (tool *VMToolRuntime) InvokeContext(ctx context.Context, role, selector string, args []vm.Value, inventory vm.InventoryAccessContext) (vm.ToolResult, error) {
+	if err := tool.checkInvoker(role, selector); err != nil {
+		return vm.ToolResult{}, err
+	}
+	return tool.runtime.InvokeInventoryToolContext(ctx, tool.declaration, args, inventory)
+}
+
+func (tool *VMToolRuntime) checkInvoker(role, selector string) error {
+	if tool == nil || tool.runtime == nil || role != tool.role || selector != tool.declaration.Selector() {
+		return &vm.Error{Code: vm.ToolInvocationDenied, Detail: "requested role or tool is unavailable"}
+	}
+	return nil
 }
 
 func (v *VerifiedProgram) lowerVMToolBytecode(selected ir.ToolDeclaration) (bytecode.Program, error) {
