@@ -100,8 +100,13 @@ func runCheckJSON(path string, output io.Writer) (bool, error) {
 }
 
 func makeCheckReport(path string) (*compiler.VerifiedProgram, checkReport) {
+	_, verified, report := captureCheckReport(path, compiler.Analyze)
+	return verified, report
+}
+
+func captureCheckReport(path string, analyze func(string) (*compiler.AnalyzedProgram, []diagnostic.Diagnostic, error)) (*compiler.AnalyzedProgram, *compiler.VerifiedProgram, checkReport) {
 	report := checkReport{SchemaVersion: 1, EntryPath: path, Diagnostics: []checkDiagnostic{}}
-	program, diagnostics, analysisErr := compiler.Analyze(path)
+	program, diagnostics, analysisErr := analyze(path)
 	var verdict string
 	var verified *compiler.VerifiedProgram
 	switch {
@@ -135,7 +140,7 @@ func makeCheckReport(path string) (*compiler.VerifiedProgram, checkReport) {
 	}
 
 	report.Diagnostics = appendCheckDiagnostics(report.Diagnostics, diagnostics)
-	return verified, report
+	return program, verified, report
 }
 
 func appendCheckDiagnostics(output []checkDiagnostic, diagnostics []diagnostic.Diagnostic) []checkDiagnostic {

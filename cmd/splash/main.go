@@ -21,12 +21,14 @@ func main() {
 	}
 	if len(os.Args) >= 2 {
 		switch os.Args[1] {
-		case "inspect", "summary", "authority":
+		case "inspect", "summary", "authority", "impact":
 			run := runInspectCommand
 			if os.Args[1] == "summary" {
 				run = runSummaryCommand
 			} else if os.Args[1] == "authority" {
 				run = runAuthorityCommand
+			} else if os.Args[1] == "impact" {
+				run = runImpactCommand
 			}
 			ok, err := run(os.Args[2:], os.Stdout)
 			if err != nil {
@@ -39,7 +41,7 @@ func main() {
 		}
 	}
 	if len(os.Args) < 3 {
-		fmt.Fprintln(os.Stderr, "usage: splash <check|inspect|summary|callers|callees|authority|run|build|emit|tools|graph|effects|approvals> <file.splash>")
+		fmt.Fprintln(os.Stderr, "usage: splash <check|inspect|summary|callers|callees|authority|impact|run|build|emit|tools|graph|effects|approvals> <file.splash>")
 		os.Exit(1)
 	}
 	cmd, file := os.Args[1], os.Args[2]

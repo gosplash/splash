@@ -35,6 +35,8 @@ type CoverageGap struct {
 	Reason   string
 	Position token.Position
 	End      token.Position
+	// UnresolvedCall records a missing target in the source call graph.
+	UnresolvedCall bool `json:"-"`
 	// ApprovalBoundary identifies the compiler-injected Go host boundary.
 	// Source verification accounts for approval call edges independently.
 	ApprovalBoundary bool
@@ -104,7 +106,7 @@ func Infer(facts []FunctionFacts) []*Summary {
 					summary.contractViolations = append(summary.contractViolations, contractViolation{call, missing})
 				}
 			} else {
-				summary.DirectGaps = append(summary.DirectGaps, CoverageGap{Reason: "resolved target has no effect summary", Position: call.Position, End: call.End})
+				summary.DirectGaps = append(summary.DirectGaps, CoverageGap{Reason: "resolved target has no effect summary", Position: call.Position, End: call.End, UnresolvedCall: true})
 				if summary.Gap == nil || summary.Gap.ApprovalBoundary {
 					summary.Gap = &summary.DirectGaps[len(summary.DirectGaps)-1]
 				}
