@@ -183,6 +183,21 @@ python3 -B bindings/android/apk_conformance.py /absolute/path/to/splash \
 
 The debug APK compiles against the AAR classes and packages the archive's exact ARM64 libraries. The command verifies the APK signature and 16 KiB ZIP alignment before installing it as Android user 0 under a randomly generated package name. It reads back the exact bytecode staged in the app's private directory, grades nonce-bound results with the Warehouse, invoice and lifecycle oracles, and removes the temporary app after replay. Physical Android testing remains a separate gate. [Android instrumentation CLI](https://developer.android.com/studio/test/command-line) · [Zipalign](https://developer.android.com/tools/zipalign)
 
+## Governed Warehouse on Android arm64
+
+Run the instrumentation probe with the same NDK, SDK and JDK as the closed APK probe. Supply one or more already booted ARM64 emulator serials.
+
+```sh
+python3 -B bindings/android/governed_conformance.py \
+  --adb "$ADB" --ndk-bin "$NDK_BIN" --android-jar "$ANDROID_JAR" \
+  --build-tools "$BUILD_TOOLS" --java-home "$java_home" \
+  --serial "$api24_serial" --serial "$api36_serial"
+```
+
+The signed debug APK calls the Warehouse C ABI through JNI and uses Android's SQLite API inside the app. The host stages a separately pinned profile-3 envelope, invocation inputs and seeded ledgers in private app storage after installation. Each launch returns a nonce-bound disposition. The host checks the returned disposition and the retrieved SQLite state for wrong-pin denial, commit, restart replay denial, insufficient stock, lost-reply reconciliation and receipt retention after a VM fault. Both targets in one run use the same captured fixture and signed APK.
+
+The fixture uses simulated GitHub promotion metadata. The harness removes its temporary package after grading. Governed Android package distribution and physical-device evidence have separate gates.
+
 ## Build and consume the closed Android library
 
 Build the AAR with the local Go toolchain, Android NDK r28 or newer LLVM host binaries, and a JDK with `javac`. The producer verifies the ARM64 target, Android API 24 identification note, and 16 KiB load-segment alignment. NDK r30 and Temurin 25 are the verified configuration. [Android NDK alignment guidance](https://developer.android.com/guide/practices/page-sizes#compile-your-app-with-16kb-alignment)
