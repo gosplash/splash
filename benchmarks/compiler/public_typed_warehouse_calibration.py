@@ -1,0 +1,262 @@
+"""Calibrate the typed Warehouse shadow proposal against its full local replay."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+from public_shadow_experiment import HARNESS_FILES, save_json, snapshot_digest, stage_revision
+from public_test_attribution import ROOT, WAREHOUSE_HOST, digest
+from public_test_shadow import proposal_for_lane, require_exact_root_capability
+from public_typed_warehouse_shadow import ARCHIVE_PATHS, TEST_ID, WORKER, run_typed_command, typed_lane
+
+
+MANIFEST = Path(__file__).with_name("public_typed_warehouse_fixtures.json")
+FIXTURE_PATHS = {
+    "baseline": None,
+    "promotion-lineage": f"{WAREHOUSE_HOST}/read.splash",
+    "receipt-presentation": f"{WORKER}/typed_order.go",
+}
+HARNESS = (*HARNESS_FILES, "public_typed_warehouse_shadow.py", Path(__file__).name)
+
+TEST_METHODS = {
+    "test_distinct_orders_and_stock_rejection_share_admitted_artifact",
+    "test_two_workers_and_restart_commit_once",
+    "test_worker_loses_reply_after_commit",
+    "test_worker_loses_reply_before_commit",
+    "test_wrong_order_issued_target_and_grant_never_reach_store",
+    "test_wrong_pin_never_reaches_adapter",
+}
+QUALIFIED_TEST = r"(?P<test>test_\w+) \(test_worker_integration\.TypedDurableWorkerTests(?:\.(?P=test))?\)"
+TEST_ROW = re.compile(rf"(?m)^{QUALIFIED_TEST} \.\.\. (ok|FAIL)$")
+FAILURE_BLOCK = re.compile(rf"(?ms)^FAIL: {QUALIFIED_TEST}\n-{{20,}}\n(.*?)(?=^={{20,}}\n|^-{{20,}}\nRan |\Z)")
+RECEIPT_ASSERTION = re.compile(
+    r'(?m)^  File "[^\n]+/test_worker_integration\.py", line \d+, in assert_committed\n'
+    r'    self\.assertEqual\(json\.loads\(stdout\), \{\n(?: +[^\n]*\n)*AssertionError:'
+)
+RECEIPT_DIFF = re.compile(r"- +'receipt': \{'id': (-?\d+),\n\+ +'receipt': \{'id': (\d+),")
+
+
+def classify_replay(step, diagnostics):
+    classification = "infrastructure_ungraded"
+    code = step["exitCode"]
+    if step["fault"] is not None or step["phase"] != "oracle" or re.search(r"(?m)^Ran 0 tests in ", diagnostics):
+        return {"classification": classification, "witnesses": []}
+
+    rows = TEST_ROW.findall(diagnostics)
+    full_suite = (len(rows) == len(TEST_METHODS) and {test for test, _ in rows} == TEST_METHODS
+                  and re.search(r"(?m)^Ran 6 tests in ", diagnostics))
+    failed = {test for test, status in rows if status == "FAIL"}
+    if code == 0 and full_suite and not failed and re.search(r"(?m)^OK$", diagnostics):
+        return {"classification": "passed", "witnesses": []}
+    if code != 1:
+        return {"classification": classification, "witnesses": []}
+
+    classification = "unclassified_oracle_failure"
+    summary = re.search(r"(?m)^FAILED \(failures=(\d+)\)$", diagnostics)
+    blocks = FAILURE_BLOCK.findall(diagnostics)
+    if (not full_suite or not failed or summary is None or int(summary[1]) != len(failed)
+            or len(blocks) != len(failed) or {test for test, _ in blocks} != failed):
+        return {"classification": classification, "witnesses": []}
+
+    witnesses = []
+    for test, block in blocks:
+        diff = "\n".join(re.findall(r"(?m)^[+-].+$", block))
+        receipt = RECEIPT_DIFF.fullmatch(diff)
+        if not RECEIPT_ASSERTION.search(block) or receipt is None or receipt[2] != "1" or receipt[1] == receipt[2]:
+            return {"classification": classification, "witnesses": []}
+        witnesses.append({"test": test, "kind": "committed_receipt_id", "expected": 1, "observed": int(receipt[1])})
+    return {"classification": "behavioral_failure", "witnesses": witnesses}
+
+
+def measurements(outcomes):
+    baseline_failed = outcomes[0]["classification"] != "passed"
+    failures = [row for row in outcomes[1:] if row["classification"] == "behavioral_failure"]
+    escaped = [row["fixture"] for row in failures if not row["rawSelected"]]
+    selected = len(failures) - len(escaped)
+    if baseline_failed:
+        availability = "baseline_failed"
+    elif any(row["classification"] in ("infrastructure_ungraded", "unclassified_oracle_failure") for row in outcomes):
+        availability = "partial_classification"
+    else:
+        availability = "available" if failures else "no_classified_behavioral_failures"
+    raw = sum(row["rawSelected"] for row in outcomes)
+    ran = sum(row["oracleStarted"] for row in outcomes)
+    eligible = len(outcomes)
+    return {
+        "failureRecall": {
+            "numerator": selected, "denominator": len(failures), "escapedFailures": escaped,
+            "value": selected / len(failures) if availability == "available" else None,
+            "availability": availability,
+        },
+        "rawSelection": {"numerator": raw, "denominator": eligible, "fraction": raw / eligible},
+        "effectiveRun": {"numerator": ran, "denominator": eligible, "fraction": ran / eligible},
+        "fallback": {"numerator": eligible, "denominator": eligible},
+        "notRun": sum(row["classification"] == "not_run" for row in outcomes),
+    }
+
+
+def read_manifest(data):
+    manifest = json.loads(data)
+    fixtures = manifest["fixtures"]
+    if manifest["schemaVersion"] != 1 or [fixture["name"] for fixture in fixtures] != list(FIXTURE_PATHS):
+        raise ValueError("invalid typed calibration fixture manifest")
+    for fixture in fixtures:
+        edit = fixture["edit"]
+        if (None if edit is None else edit["path"]) != FIXTURE_PATHS[fixture["name"]]:
+            raise ValueError(f"{fixture['name']}: edit does not match its fixed public input")
+    return manifest
+
+
+def apply_edit(directory, fixture):
+    edit = fixture["edit"]
+    if edit is None:
+        return
+    path = directory / edit["path"]
+    before = path.read_bytes()
+    find, replace = (edit[key].encode("utf-8") for key in ("find", "replace"))
+    if digest(before) != edit["beforeDigest"] or before.count(find) != 1:
+        raise ValueError(f"{fixture['name']}: baseline input does not match the fixture pin")
+    after = before.replace(find, replace, 1)
+    if digest(after) != edit["afterDigest"]:
+        raise ValueError(f"{fixture['name']}: edited input does not match the fixture pin")
+    path.write_bytes(after)
+
+
+def harness_identity(manifest_bytes):
+    return {
+        "fixtureManifestDigest": digest(manifest_bytes),
+        "harnessDigests": {name: digest(Path(__file__).with_name(name).read_bytes()) for name in HARNESS},
+    }
+
+
+def attribution_matches(fixture, comparison):
+    if [capture["status"] for capture in comparison["captures"]] != ["unchanged"]:
+        return False
+    edit = fixture["edit"]
+    if edit is None:
+        return not comparison["reasons"]
+    return comparison["reasons"] == [{
+        "kind": "declared_input_changed", "path": edit["path"], "role": fixture["expectedInputRole"],
+        "baseDigest": edit["beforeDigest"], "candidateDigest": edit["afterDigest"],
+    }]
+
+
+def expectation_matches(fixture, outcome):
+    expected = fixture["expectedWitness"]
+    if expected is None:
+        return outcome["classification"] == "passed"
+    return outcome["classification"] == "behavioral_failure" and all(
+        {key: witness[key] for key in ("kind", "expected", "observed")} == expected
+        for witness in outcome["witnesses"]
+    )
+
+
+def run_calibration(repo, compiler, output, *, manifest_path=MANIFEST):
+    repo, compiler, output = repo.resolve(), compiler.resolve(), output.resolve()
+    if output.is_relative_to(repo) or output.exists():
+        raise ValueError("--output must be a new evidence directory outside the checkout")
+    data = manifest_path.read_bytes()
+    manifest = read_manifest(data)
+    identity = harness_identity(data)
+    fixtures = manifest["fixtures"]
+    revision = manifest["baselineCommit"]
+    with tempfile.TemporaryDirectory(prefix="splash-typed-calibration-") as temp:
+        work = Path(temp).resolve()
+        base = work / "baseline"
+        stage_revision(repo, revision, base, ARCHIVE_PATHS, "baselineCommit")
+        trusted_compiler = work / ("splash" + compiler.suffix)
+        shutil.copyfile(compiler, trusted_compiler)
+        trusted_compiler.chmod(stat.S_IRUSR | stat.S_IXUSR)
+        compiler_digest = digest(trusted_compiler.read_bytes())
+        require_exact_root_capability(trusted_compiler, work / "exact-root-capability")
+        base_snapshot = snapshot_digest(base)
+        left = typed_lane(base, trusted_compiler, work / "baseline-closure")
+        recipe, = left["commands"]
+        proposals = {}
+        for fixture in fixtures:
+            name = fixture["name"]
+            candidate = work / name
+            if fixture["edit"] is None:
+                snapshot, right = base_snapshot, left
+            else:
+                shutil.copytree(base, candidate)
+                apply_edit(candidate, fixture)
+                snapshot = snapshot_digest(candidate)
+                right = typed_lane(candidate, trusted_compiler, work / f"{name}-closure")
+            comparison = proposal_for_lane(base, candidate, trusted_compiler, left, right, 100, "exact")
+            if snapshot_digest(candidate) != snapshot or digest(trusted_compiler.read_bytes()) != compiler_digest:
+                raise ValueError(f"{name}: staged inputs changed during attribution")
+            proposals[name] = {
+                "snapshotDigest": snapshot, "comparison": comparison, "rawSelected": bool(comparison["reasons"]),
+                "fallback": {"required": True, "causes": comparison["gaps"]},
+                "attributionExpectationMatches": attribution_matches(fixture, comparison),
+            }
+        if snapshot_digest(base) != base_snapshot or harness_identity(manifest_path.read_bytes()) != identity:
+            raise ValueError("baseline or calibration inputs changed during attribution")
+
+        output.mkdir(parents=True)
+        proposal_file = output / "proposals.json"
+        protocol = {
+            "testId": TEST_ID, "baselineCommit": revision, "publicArchivePaths": list(ARCHIVE_PATHS),
+            "inspectionCompilerDigest": compiler_digest, "rootEvidence": "exact", "impactLimit": 100,
+            "requiresFullSuite": True, "requiresReplay": True, "evidenceReuse": "unsupported", **identity,
+        }
+        save_json(proposal_file, {"schemaVersion": 1, "mode": "typed_warehouse_calibration", "protocol": protocol,
+                                  "recipe": recipe, "fixtures": proposals})
+        proposal_digest = digest(proposal_file.read_bytes())
+        outcomes = []
+        for fixture in fixtures:
+            name = fixture["name"]
+            candidate = work / name
+            proposal = proposals[name]
+            outcome = {
+                "fixture": name, "rawSelected": proposal["rawSelected"], "snapshotDigest": proposal["snapshotDigest"],
+                "attributionExpectationMatches": proposal["attributionExpectationMatches"],
+            }
+            if outcomes and outcomes[0]["classification"] != "passed":
+                outcome.update(classification="not_run", reason="baseline_failed", oracleStarted=False,
+                               replayExpectationMatches=None)
+            else:
+                check_replay_inputs(candidate, proposal, trusted_compiler, compiler_digest, proposal_file, proposal_digest)
+                step, diagnostics = run_typed_command(recipe, candidate, output, name)
+                check_replay_inputs(candidate, proposal, trusted_compiler, compiler_digest, proposal_file, proposal_digest)
+                outcome.update(step=step, oracleStarted=step["fault"] != "spawn_error", **classify_replay(step, diagnostics))
+                outcome["replayExpectationMatches"] = expectation_matches(fixture, outcome)
+            outcomes.append(outcome)
+        if harness_identity(manifest_path.read_bytes()) != identity:
+            raise ValueError("calibration inputs changed during replay")
+        report = {"schemaVersion": 1, "mode": "typed_warehouse_calibration", "protocol": protocol,
+                  "proposalDigest": proposal_digest, "measurements": measurements(outcomes), "outcomes": outcomes}
+        save_json(output / "outcomes.json", report)
+        return report
+
+
+def check_replay_inputs(candidate, proposal, compiler, compiler_digest, proposal_file, proposal_digest):
+    if (snapshot_digest(candidate) != proposal["snapshotDigest"] or digest(compiler.read_bytes()) != compiler_digest
+            or digest(proposal_file.read_bytes()) != proposal_digest):
+        raise ValueError(f"{candidate.name}: staged inputs, inspection compiler or proposal changed around replay")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--splash", type=Path, required=True, help="trusted built compiler with exact impact root support")
+    parser.add_argument("--output", type=Path, required=True, help="new evidence directory outside the checkout")
+    args = parser.parse_args(argv)
+    try:
+        report = run_calibration(ROOT, args.splash, args.output)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
+        parser.exit(2, f"typed Warehouse calibration: {error}\n")
+    print(json.dumps(report["measurements"], indent=2, sort_keys=True))
+    return int(any(not (row["attributionExpectationMatches"] and row["replayExpectationMatches"])
+                   for row in report["outcomes"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
