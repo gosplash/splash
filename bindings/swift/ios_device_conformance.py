@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import uuid
 
 from ios_simulator_conformance import (
     RESULT_LIMIT, build_app, host_command, invoice_grader, read_bounded, stage_fixtures, verify_result,
@@ -35,14 +36,14 @@ def prepare(compiler, bundle, output, grader, invoice_cases):
     print(output / app.name)
 
 
-def grade(compiler, result, grader, invoice_cases):
+def grade(compiler, result, run_id, grader, invoice_cases):
     raw = read_bounded(result, RESULT_LIMIT)
     with tempfile.TemporaryDirectory(prefix="splash-iphoneos-grade-") as temporary:
         stage = Path(temporary)
         app = stage / "fixtures"
         app.mkdir()
         expected = stage_fixtures(compiler, app, stage, grader, invoice_cases)
-        verify_result(raw, expected, grader, invoice_cases, sdk_name="iphoneos")
+        verify_result(raw, expected, grader, invoice_cases, sdk_name="iphoneos", run_id=run_id)
 
 
 def main():
@@ -54,6 +55,7 @@ def main():
     build.add_argument("--output", type=Path, required=True, help="new directory for the app bundle")
     check = commands.add_parser("grade", help="grade a result file copied from the app container")
     check.add_argument("result", type=Path)
+    check.add_argument("--run-id", type=uuid.UUID, required=True, help="UUID supplied to this device launch")
     args = parser.parse_args()
     try:
         compiler = args.splash.resolve(strict=True)
@@ -61,7 +63,7 @@ def main():
         if args.command == "prepare":
             prepare(compiler, args.bundle_id, args.output, grader, invoice_cases)
         else:
-            grade(compiler, args.result, grader, invoice_cases)
+            grade(compiler, args.result, str(args.run_id), grader, invoice_cases)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as err:
         print(f"iPhoneOS conformance failed ({err})", file=sys.stderr)
         return 1

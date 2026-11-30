@@ -35,3 +35,8 @@ class IOSProbeBuildTests(unittest.TestCase):
         for rows in (b'[{"target":"iphonesimulator"}]', b'[null]'):
             with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, "evidence target"):
                 verify_result(rows, {"warehouse": None}, None, None, sdk_name="iphoneos")
+
+    def test_device_grader_rejects_a_saved_result_from_an_earlier_launch(self):
+        rows = b'[{"target":"iphoneos","runID":"previous"}]'
+        with self.assertRaisesRegex(ValueError, "evidence run ID"):
+            verify_result(rows, {"warehouse": None}, None, None, sdk_name="iphoneos", run_id="current")

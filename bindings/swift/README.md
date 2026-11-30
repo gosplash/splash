@@ -26,11 +26,13 @@ python3 -B bindings/swift/ios_device_conformance.py "$build_dir/splash" prepare 
 
 Development-sign `device/VMProbe.app` with a profile covering the bundle identifier and the chosen test device. The device must be paired and have Developer Mode enabled. [Apple device setup](https://developer.apple.com/documentation/Xcode/running-your-app-on-simulated-or-physical-devices) · [Apple provisioning profile reference](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
 
-Install the signed app on the selected test device, launch it, then retrieve `Documents/result.json` from its app container after the probe finishes. Use a dedicated test bundle identifier so installation and removal apply only to this probe. [Xcode command-line tools](https://developer.apple.com/documentation/xcode/xcode-command-line-tool-reference)
+Remove any previous installation of this dedicated test app before installing the signed probe. Launch with a fresh run ID, then retrieve `Documents/result.json` from its app container. [Apple fresh-install guidance](https://developer.apple.com/documentation/xcode/testing-a-release-build) · [Xcode command-line tools](https://developer.apple.com/documentation/xcode/xcode-command-line-tool-reference)
 
 ```sh
 xcrun devicectl device install app --device "$DEVICE_UDID" "$build_dir/device/VMProbe.app"
-xcrun devicectl device process launch --device "$DEVICE_UDID" "$PROBE_BUNDLE_ID"
+run_id=$(uuidgen | tr '[:upper:]' '[:lower:]')
+xcrun devicectl device process launch --device "$DEVICE_UDID" \
+  --environment-variables "$(printf '{"SPLASH_PROBE_RUN_ID":"%s"}' "$run_id")" "$PROBE_BUNDLE_ID"
 ```
 
 Retry the copy if the app is still running its cases. The app writes `Documents/failure.txt` instead of a result if the probe itself fails.
@@ -38,9 +40,10 @@ Retry the copy if the app is still running its cases. The app writes `Documents/
 ```sh
 xcrun devicectl device copy from --device "$DEVICE_UDID" \
   --domain-type appDataContainer --domain-identifier "$PROBE_BUNDLE_ID" \
-  --source Documents/result.json --destination "$build_dir/device-result.json"
-python3 -B bindings/swift/ios_device_conformance.py "$build_dir/splash" grade "$build_dir/device-result.json"
+  --source Documents/result.json --destination "$build_dir/device-$run_id.json" &&
+python3 -B bindings/swift/ios_device_conformance.py "$build_dir/splash" \
+  grade "$build_dir/device-$run_id.json" --run-id "$run_id"
 xcrun devicectl device uninstall app --device "$DEVICE_UDID" "$PROBE_BUNDLE_ID"
 ```
 
-The grader reconstructs the expected outputs on the host and checks the reported iPhoneOS build marker as well as each result. Retain the selected test device, OS version, signed app identity, compiler revision, and copied result alongside the grade for a device conformance record. The SDK build and simulator replay are validated separately. Signed device execution remains an open milestone.
+The grader reconstructs the expected outputs on the host and checks the reported iPhoneOS build marker and current run ID in each result. Retain the selected test device, OS version, signed app identity, compiler revision, and copied result alongside the grade for a device conformance record. The SDK build and simulator replay are validated separately. Signed device execution remains an open milestone.

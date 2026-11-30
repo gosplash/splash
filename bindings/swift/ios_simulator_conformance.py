@@ -195,7 +195,7 @@ def simulator_probe(device, app, bundle, stage):
         print(f"Removed temporary simulator app {bundle}")
 
 
-def verify_result(raw, expected, grader, invoice_cases, *, sdk_name="iphonesimulator"):
+def verify_result(raw, expected, grader, invoice_cases, *, sdk_name="iphonesimulator", run_id=None):
     _, _, label = PROBE_TARGETS[sdk_name]
     rows = json.loads(raw)
     if not isinstance(rows, list) or len(rows) != len(expected):
@@ -204,6 +204,8 @@ def verify_result(raw, expected, grader, invoice_cases, *, sdk_name="iphonesimul
     for row in rows:
         if not isinstance(row, dict) or row.get("target") != sdk_name:
             raise ValueError(f"evidence target does not match {label}")
+        if run_id is not None and row.get("runID") != run_id:
+            raise ValueError(f"evidence run ID does not match the current {label} launch")
         name = row["name"]
         if name not in expected or name in outputs:
             raise ValueError(f"unexpected or repeated {label} evidence name")
