@@ -26,7 +26,7 @@ The published prerelease is [v0.1.0-experimental.2](https://github.com/gosplash/
 | Runtime limits | Instruction and frame limits, a 4,096-element limit per list, and configurable cumulative logical aggregate-slot accounting across an invocation, preserving immutable structural sharing. These do not bound all traversal, serialization or physical memory costs. [#40](https://github.com/gosplash/splash/pull/40) |
 | Distribution and research | Five-platform experimental compiler distribution; reproducible invoice comparisons against Go and Rust; completed exploratory TTCS pilots. No comparative autonomous authoring advantage has yet been established. [#16](https://github.com/gosplash/splash/pull/16), [research](https://gosplash.dev/research/) |
 
-A prebuilt Splash binary can execute the admitted VM subset, including closed portable applications, without an installed Go toolchain. The compiler and runtime are implemented in Go; generated Go remains a transitional backend. General effectful VM execution, role-bound public invocation, production approval and governed portable loading remain future work.
+A prebuilt Splash binary executes the admitted VM subset, including closed portable applications, without an installed Go toolchain. The compiler and runtime are implemented in Go, and generated Go remains a transitional backend. Within the governed Warehouse profile, the Go embedding API opens protected artifacts and invokes typed, role-bound stock reads and two-line commits. General effectful execution and production approval integrations remain future work. [Stock reads #118](https://github.com/gosplash/splash/pull/118) · [Typed commits #130](https://github.com/gosplash/splash/pull/130)
 
 Source verification, backend admission, bytecode validation, runtime authorization and functional correctness establish different properties. None is a substitute for the others.
 
@@ -47,11 +47,11 @@ The VM supports aggregate composition and allocation accounting, unit and one-pa
 
 ### 2. Warehouse Governed — independent stateful execution
 
-**Status:** The [standalone Warehouse Governed example](examples/warehouse-governed/) runs the checked planning, scoped reads, and atomic commitment scenario in the VM. The runtime work below extends that in-process demonstration. The Go backend continues to delegate source approval to its demonstration host adapter.
+**Status:** The standalone Warehouse Governed example runs checked planning, scoped reads, and atomic commitment in the VM. The durable reference adds separate issuance and a trusted SQLite adapter for the public typed Go committer. The Go backend delegates source approval to its demonstration host adapter. [Governed example](examples/warehouse-governed/) · [Durable reservation reference](examples/warehouse-durable-reservation/)
 
-- The verified read-only tool uses a typed export bound to an exact declaration and role (VM-007). Extend typed callable entry points while preserving checked scope and visibility.
+- The verified read-only and typed commit tools use checked exports bound to exact declarations and roles (VM-007). Extend callable entry points while preserving checked scope and visibility.
 - The typed operation registry carries scoped `inventory.lookup` (`DB.read`), `inventory.reserve` and `inventory.reserve_batch` (`DB.write`) through IR and bytecode (VM-008). Add `inventory.release` with the same default-deny invocation model and checked request and result types.
-- Extend the in-process request-bound approvals for inventory operations and checked `Int -> Int` source declarations (VM-009 / AUTH-005). Durable issuance, replay protection across processes, and portable artifact binding remain follow-ups. [VM source approval](docs/design/splash-ir-and-vm.md#source-level-approval)
+- Request-bound approvals cover scoped inventory operations and checked `Int -> Int` source declarations (VM-009 / AUTH-005). The typed SQLite reference binds issuance to the promoted artifact and verifies replay protection across worker processes and restarts. Its typed promotion metadata is synthetic. Hosted validation under separate administration and cross-host durability require separate evidence. [VM source approval](docs/design/splash-ir-and-vm.md#source-level-approval) · [Cross-process conformance #131](https://github.com/gosplash/splash/pull/131)
 - The example commits multi-line Warehouse orders with one atomic reservation. Specify partial fulfillment and compensation separately.
 - Extend runtime resource accounting, cancellation and auditable host decisions (VM-010). A trusted adapter must honor its declared resource, failure and side-effect contract; validating a returned value does not undo a completed mutation.
 
@@ -59,11 +59,11 @@ The VM supports aggregate composition and allocation accounting, unit and one-pa
 
 ### 3. Portable Warehouse — independent distribution and embedding
 
-**Status:** Closed VM artifacts are experimental. Governed loading and embedding depend on protected evidence from AUTH-003/004.
+**Status:** Closed VM artifacts are experimental. Protected loading and typed Go invocation are implemented for the governed Warehouse profile. Broader distribution depends on repeatable protected promotion and packaging evidence. [Governed artifact profile](internal/bytecode/governed-artifact.md) · [Typed protected admission #129](https://github.com/gosplash/splash/pull/129)
 
-- The closed v1 format validates structure, types and operands within format and validation-work bounds. The runtime applies invocation limits during execution. Extend portable validation to governed imports and exports as the protected loading profile lands (VM-011). [Closed application artifact format](internal/bytecode/closed-artifact.md)
+- The closed v1 format validates structure, types and operands within format and validation-work bounds. The governed profiles validate admitted typed imports and role-bound exports. The runtime applies execution limits at invocation (VM-011). [Closed application artifact format](internal/bytecode/closed-artifact.md) · [Governed artifact profiles](internal/bytecode/governed-artifact.md)
 - Link the approved source closure, exact verifier, policy rules, build inputs and executable bytes. Require protected reanalysis or authenticated evidence for governed loading; an artifact cannot establish its own trust merely by carrying a manifest.
-- The first public Go embedding profile runs closed applications with owned output, explicit limits, cooperative cancellation, and a reusable instance. Extend it to typed exports and governed invocation grants (VM-012). Validate these contracts before generating Swift or Kotlin bindings. [Closed Go embedding](docs/design/splash-ir-and-vm.md#closed-go-embedding)
+- The public Go embedding API runs closed applications and admits typed governed Warehouse operations under trusted invocation grants (VM-012). The closed C ABI has Swift conformance on macOS and iOS Simulator and Kotlin/JVM conformance on macOS and Linux arm64. Remaining work includes authenticated runtime packages, physical iOS devices, Android, and governed foreign bindings. [Closed Go embedding](docs/design/splash-ir-and-vm.md#closed-go-embedding) · [iOS Simulator #123](https://github.com/gosplash/splash/pull/123) · [Kotlin Linux arm64 #132](https://github.com/gosplash/splash/pull/132)
 - Evaluate the VM as the preferred execution path for supported programs (VM-013). Retain Go for transitional compatibility and differential testing until the supported replacement is established.
 
 **Exit evidence:** Run the same independent application oracle through source execution, validated artifact loading and the embedding API. Reject corrupt, mismatched, stale and untrusted artifacts and invalid invocation values. Demonstrate equivalent supported behavior, bounded resource use and reproducible packaging across supported platforms.
@@ -83,7 +83,7 @@ splash authority diff base.splash head.splash --json --semantic
 | AUTH-002 | **Landed for modeled properties.** Compare inferred effects, privileged reachability, modeled operations, required approval paths, tool declarations and checked input constraints, redlines, sandbox and containment rules, and classification. Runtime invocation eligibility remains a separate boundary. |
 | AUTH-003 | **Hosted reference validated.** Protected provisioning keeps baselines, required properties, verifier identity and review decisions outside candidate write access. The verifier supports module-scoped preservation and authenticated decisions. [#64](https://github.com/gosplash/splash/pull/64) |
 | AUTH-004 | **Hosted reference validated.** The reference build binds reviewed source and policy evidence to a Linux amd64 executable. Protected promotion checks the evidence and stages the exact graded binary. [#70](https://github.com/gosplash/splash/pull/70), [authority delivery paper](https://gosplash.dev/research/authority-preserving-delivery/) |
-| AUTH-005 | **In-process subset implemented.** Scoped inventory operations and checked source approvals enforce exact requests with auditable outcomes. Durable issuance and cross-process replay protection remain open. Coordinate with VM-008–010. |
+| AUTH-005 | **Scoped runtime and durable reference implemented.** Exact requests, independent grants, and issued approvals govern the supported Warehouse operations. Local SQLite conformance covers cross-process replay, rollback, and reconciliation. A separately administered hosted typed deployment and production authorization integrations remain open. [Durable reservation #122](https://github.com/gosplash/splash/pull/122) · [Typed conformance #131](https://github.com/gosplash/splash/pull/131) |
 
 Every compared property should distinguish known changes from missing evidence. Never interpret an unchanged declared-grant report as proof of unchanged reachable authority. Preserve deterministic witnesses and scope information; do not implement a second semantic resolver for comparisons.
 
@@ -91,9 +91,9 @@ Every compared property should distinguish known changes from missing evidence. 
 
 AX-001 through AX-004 establish the compiler interface for machine-readable feedback and semantic discovery. They are not proof that agents become more effective when given that information.
 
-The initial Time to Correct Software (TTCS) pilots established authoring and harness feasibility. Pilot 003 compared text, JSON and semantic tooling; the clock-corrected rerun remained inconclusive. Pilot 004 investigates a different question: whether compiler context can replace discovery work instead of merely adding context.
+The initial Time to Correct Software (TTCS) pilots established authoring and harness feasibility. Pilot 003 compared text, JSON and semantic tooling. Its clock-corrected rerun remained inconclusive. Pilot 004 tested how the delivery of compiler context affects repository discovery.
 
-**Immediate research gate:** seal fresh private VM and native task variants, repeat installed-client delivery and isolation checks on the exact measured configuration, then run the four-arm experiment. Transport preflight against a local mock is complete in the working research record; it is not a hosted model efficacy result.
+**Pilot 004 completed.** All 16 measured sessions passed independent grading across four task variants. The exploratory comparison leaves the productivity effect unresolved. The aggregate results include elapsed time, reported input and cache counts, source reads and tool calls. Task source, case material and individual traces remain private. [Pilot 004 results](https://gosplash.dev/research/#ttcs-pilot-004)
 
 | Pilot 004 arm | Context delivery |
 | --- | --- |
@@ -108,6 +108,8 @@ Keep compiler, model, backend within each workload, shared tools, task instructi
 
 **Longer-term research direction:** measure the entire path from task to correct, authorized software, not just code generation. Investigate compiler-derived change impact, test selection, semantic review and integration evidence as ways to reduce human-oriented discovery and handoff overhead. Treat alternative review and merge workflows as experiments, not established product commitments. Compare with strong conventional tooling, including semantically augmented Go, before making language-level efficacy claims.
 
+Compiler-directed change verification reports semantic impact and attributes public command-level test inputs. The closed pure-VM reference also compares hosted preparation and replay evidence under pinned policies. Selection and evidence applicability run in shadow mode, with full CI, replay and release verification still required. [Calibration and applicability evidence #96](https://github.com/gosplash/splash/pull/96)
+
 See [TTCS protocol](docs/design/time-to-correct-software.md), [semantic compiler interface](docs/design/semantic-compiler-interface.md) and [invoice benchmarks](benchmarks/ttcs/invoice/README.md).
 
 ## Performance and conformance
@@ -117,14 +119,14 @@ Maintain fast deterministic feedback as verification and runtime coverage expand
 - Benchmark analysis, verification, backend admission, lowering, validation, execution, hashing and serialization separately; also measure full CLI feedback and agent-visible context.
 - Include rejected and indeterminate inputs, wide graphs, overlapping policy roots, deeply shared values and exact resource boundaries. Track allocations, retained memory, output bytes/tokens and latency distributions.
 - Preserve independent behavior oracles across supported backends. Go output is useful differential evidence, not the normative semantics of Splash. Keep unsupported cases explicit.
-- Pin revisions and publish commands, environment, cache conditions and raw samples. Recheck integration candidates with relevant tests, race tests, vet, independent graders and platform CI. Keep research runs pinned independently of ongoing compiler changes.
+- Pin revisions and publish commands, environment, cache conditions and raw samples. The invoice harness now supports reproducible larger samples with the same matched oracle. Recheck integration candidates with relevant tests, race tests, vet, independent graders and platform CI. Keep research runs pinned independently of ongoing compiler changes. [Scaled invoice harness #133](https://github.com/gosplash/splash/pull/133)
 
 ## Release direction
 
 | Horizon | Proposed capability gate |
 | --- | --- |
 | Current experimental prerelease | [v0.1.0-experimental.2](https://github.com/gosplash/splash/releases/tag/v0.1.0-experimental.2) is published from `5d7d92c`. The tag and all five public executable downloads were verified against the approved build matrix. |
-| v0.2 target | Warehouse VM 2.0 and a coherent governed VM vertical slice with explicit host grants and tested approval/denial under a documented trust model. Experimental or limited where evidence is incomplete. |
+| v0.2 target | Warehouse VM 2.0 and a governed VM vertical slice with explicit host grants and tested approval and denial. Validate the exact release candidate and downloadable binaries against the independent oracles. Document the scope of the governed artifact and SQLite reference, including which evidence is local or synthetic. |
 | Subsequent releases | Portable Warehouse, protected deployment evidence, embedding and progressively broader application integrations. Decide version boundaries using conformance and adoption evidence rather than dates. |
 
 These are proposed release gates, not commitments to a release date or a production-grade security guarantee.
