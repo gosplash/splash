@@ -236,7 +236,7 @@ func validate(program Program, budget *flowBudget) error {
 	if err := program.Composites.ValidateSchemas(program.Records, program.Enums); err != nil {
 		return &ValidationError{Detail: err.Error()}
 	}
-	if err := ir.ValidateToolExports(program.ToolExports, program.Entry, len(program.Functions), func(index int) (ir.ToolDeclaration, []ir.Kind, ir.Kind) {
+	if err := ir.ValidateToolExports(program.ToolExports, program.HostImports, program.Entry, len(program.Functions), func(index int) (ir.ToolDeclaration, []ir.Kind, ir.Kind) {
 		fn := program.Functions[index]
 		return fn.Tool, fn.Params, fn.Result
 	}); err != nil {

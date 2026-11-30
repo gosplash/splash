@@ -48,7 +48,7 @@ func encodeArtifact(program Program, profile artifactProfile) ([]byte, error) {
 
 	writer := closedWriter{data: make([]byte, closedHeaderSize), profile: profile}
 	writer.program(program)
-	if profile == governedArtifactProfile {
+	if profile.governed() {
 		writer.governedMetadata(program)
 	}
 	if writer.err != nil {
@@ -180,7 +180,7 @@ func decodeArtifact(source io.Reader, profile artifactProfile) (Program, error) 
 
 	reader := closedReader{data: payload, profile: profile}
 	program := reader.program()
-	if profile == governedArtifactProfile && reader.err == nil {
+	if profile.governed() && reader.err == nil {
 		reader.governedMetadata(&program)
 	}
 	if reader.err != nil {
@@ -319,7 +319,7 @@ func (w *closedWriter) kinds(types []ir.Kind) {
 }
 
 func (w *closedWriter) instruction(instruction Instruction) {
-	if w.profile == governedArtifactProfile && instruction.Op == HostCall {
+	if w.profile.governed() && instruction.Op == HostCall {
 		w.u8(wireHostCall)
 		w.u16(uint16(instruction.Index))
 		return
@@ -453,7 +453,7 @@ func (r *closedReader) program() Program {
 	}
 	functions := int(r.u16())
 	program.Entry = int(r.u16())
-	if r.profile == governedArtifactProfile && program.Entry == governedToolEntry {
+	if r.profile.governed() && program.Entry == governedToolEntry {
 		program.Entry = -1
 	}
 	program.Functions = make([]Function, r.checkCount(functions, maxClosedFunctions, 8, "function"))
@@ -495,7 +495,7 @@ func (r *closedReader) instruction() Instruction {
 	if r.err != nil {
 		return Instruction{}
 	}
-	if r.profile == governedArtifactProfile && id == wireHostCall {
+	if r.profile.governed() && id == wireHostCall {
 		return Instruction{Op: HostCall, Index: int(r.u16())}
 	}
 	if id == 0 || int(id) >= len(closedInstructions) || closedInstructions[id].op == 0 {

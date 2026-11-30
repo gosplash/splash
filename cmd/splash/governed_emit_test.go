@@ -69,3 +69,28 @@ func TestEmitGovernedVMJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestEmitGovernedBatchToolJSON(t *testing.T) {
+	const selector = "commit_order.splash:governed_order:commit_order"
+	path := filepath.Join("..", "..", "examples", "warehouse-governed", "commit_order.splash")
+	var output bytes.Buffer
+	if err := runGovernedEmit(path, []string{"--batch-tool", selector}, &output); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		SchemaVersion int
+		Verification  compiler.VerificationProvenance
+		Artifact      compiler.GovernedVMArtifact
+	}
+	if err := json.Unmarshal(output.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	artifact := report.Artifact
+	if report.SchemaVersion != 1 || artifact.FormatVersion != 1 || artifact.Profile != 3 ||
+		artifact.Selection.Entry != "commit_order.splash" || artifact.Selection.Tool == nil ||
+		*artifact.Selection.Tool != (compiler.AuthorityFunctionID{Path: "commit_order.splash", Module: "governed_order", Name: "commit_order"}) ||
+		len(artifact.Bytes) < 12 || !bytes.Equal(artifact.Bytes[:8], []byte{'S', 'P', 'B', 'C', 1, 0, 3, 0}) ||
+		artifact.Size != len(artifact.Bytes) || artifact.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256(artifact.Bytes)) {
+		t.Fatalf("invalid governed batch tool report: %+v", artifact.Selection)
+	}
+}

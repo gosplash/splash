@@ -358,7 +358,7 @@ func Validate(program Program) error {
 			return invalid(entry.Source, "entry function must take no parameters and return Void")
 		}
 	}
-	if err := ValidateToolExports(program.ToolExports, program.Entry, len(program.Functions), func(index int) (ToolDeclaration, []Kind, Kind) {
+	if err := ValidateToolExports(program.ToolExports, program.HostImports, program.Entry, len(program.Functions), func(index int) (ToolDeclaration, []Kind, Kind) {
 		fn := program.Functions[index]
 		return fn.Tool, fn.Params, fn.Result
 	}); err != nil {

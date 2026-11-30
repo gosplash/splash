@@ -36,7 +36,7 @@ func (v *VerifiedProgram) BindVMTool(output io.Writer, limits vm.Limits, permiss
 		return nil, &vm.Error{Code: vm.ToolInvocationDenied, Detail: "requested role is unavailable"}
 	}
 	declaration := ir.ToolDeclaration(permission.Declaration)
-	executable, err := v.lowerVMToolBytecode(declaration)
+	executable, err := v.lowerVMToolBytecode(declaration, ir.InventoryLookupTool)
 	if err != nil {
 		return nil, err
 	}
@@ -72,15 +72,15 @@ func (tool *VMToolRuntime) checkInvoker(role, selector string) error {
 	return nil
 }
 
-func (v *VerifiedProgram) lowerVMToolBytecode(selected ir.ToolDeclaration) (bytecode.Program, error) {
-	program, err := v.lowerVMTools(selected)
+func (v *VerifiedProgram) lowerVMToolBytecode(selected ir.ToolDeclaration, abi ir.ToolABI) (bytecode.Program, error) {
+	program, err := v.lowerVMTools(selected, abi)
 	if err != nil {
 		return bytecode.Program{}, err
 	}
 	return bytecode.Lower(program)
 }
 
-func (v *VerifiedProgram) lowerVMTools(selected ir.ToolDeclaration) (ir.Program, error) {
+func (v *VerifiedProgram) lowerVMTools(selected ir.ToolDeclaration, abi ir.ToolABI) (ir.Program, error) {
 	if v == nil || v.verified == nil {
 		return ir.Program{}, ErrUnverifiedProgram
 	}
@@ -114,5 +114,5 @@ func (v *VerifiedProgram) lowerVMTools(selected ir.ToolDeclaration) (ir.Program,
 	if matches != 1 {
 		return ir.Program{}, &vm.Error{Code: vm.ToolInvocationDenied, Detail: "duplicate tool export selector " + strconv.Quote(selector)}
 	}
-	return lowering.LowerVM(v.verified.modules, v.verified.effects, &lowering.VMToolBinding{Function: function, Declaration: selected}, nil)
+	return lowering.LowerVM(v.verified.modules, v.verified.effects, &lowering.VMToolBinding{Function: function, Declaration: selected, ABI: abi}, nil)
 }

@@ -1,0 +1,10 @@
+module governed_order
+use fulfillment as order
+
+/// Plan and commit the two lines of a Warehouse order.
+@sandbox(allow: [DB.write])
+tool fn commit_order(first_sku: Int, first_quantity: Int, second_sku: Int, second_quantity: Int) needs DB.write -> Int? {
+    let receipt = order.fulfill(first_sku, first_quantity, second_sku, second_quantity)
+    if receipt == 0 { return none }
+    return receipt
+}

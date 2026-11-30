@@ -38,3 +38,25 @@ The artifact identity uses the prefix `splash-governed-vm-artifact-v1:sha256:`. 
 5. Artifact byte length as a decimal string and the prefixed byte digest.
 
 The protected builder must establish the compiler digest, integration commit and selected capture using its own trusted inputs. The report provides the bytes those checks bind. Admission to governed execution still requires protected evidence and invocation-time host authority.
+
+## Batch order tool profile
+
+Version 1 profile ID 3 adds one owned write export. It uses the same frame,
+limits, type tables, function rows, and governed opcodes as profile ID 2.
+The entry index must be `0xffff`. The sole operation ID is 2, denoting the
+exact `inventory.reserve_batch@1` import. Its operation byte is followed
+by the export metadata described for the lookup tool. Profile ID 3 applies
+the recorded parameter type to all four argument slots. Each slot must be
+`Int` and the result must be `Int?`. The function-table owner and checked
+signature must match the export. Profile IDs 1 and 2 retain their existing
+entry contracts and wire encodings.
+
+Use `splash emit-governed-vm <file.splash> --batch-tool path:module:name` to
+derive this profile from verified source with complete effect coverage.
+The report uses the existing tool selection and derivation identity
+calculation, including the distinct profile number. The internal invocation
+uses the independently pinned artifact bytes and declaration and takes an
+ordered two-line input, a trusted grant and an independent durable issuance.
+The application optional receipt and durable adapter disposition are distinct
+results. Release promotion and public write embedding require their own
+admission paths.

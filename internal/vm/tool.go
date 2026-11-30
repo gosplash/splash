@@ -35,7 +35,7 @@ func (runtime *Runtime) InvokeInventoryToolContext(ctx context.Context, declarat
 
 func (runtime *Runtime) invokeInventoryTool(ctx context.Context, declaration ir.ToolDeclaration, args []Value, inventory InventoryAccess) (ToolResult, error) {
 	exports := runtime.program.ToolExports
-	if len(exports) != 1 || exports[0].Declaration != declaration {
+	if len(exports) != 1 || exports[0].ABI != ir.InventoryLookupTool || exports[0].Declaration != declaration {
 		return ToolResult{}, &Error{Code: ToolInvocationDenied, Detail: "requested tool is unavailable"}
 	}
 	functionID := exports[0].Function
