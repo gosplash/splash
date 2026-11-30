@@ -4,6 +4,8 @@ Proposed experimental protocol. Time to Correct Software (TTCS) measures how lon
 
 The initial Track B plan starts with the [supported subset](supported-subset.md) and [pilot harness design](ttcs-harness.md). See the [research program](https://gosplash.dev/research/) for completed pilots and their limitations. TTCS and CTCS are task-level experimental metrics; the wider architecture is evaluated by software quality and engineering workflow outcomes, including verification, integration, reliability, and delivery.
 
+The Pilot 004 follow-up extends these task-level measures to separately authored changes, joint verification and deployment in a disposable environment. [Concurrent integration study](concurrent-integration-study.md)
+
 ## Language-independent harness
 
 Keep task release, experiment assignment, snapshotting, trace collection, sealed grading and statistical reporting independent of the language. A versioned task manifest defines requirements, eligible files, resource limits and acceptance criteria. Each language adapter supplies a pinned environment, idiomatic authoring commands, build/run or interpretation steps and any language-specific evidence bindings. Use language-neutral behavior oracles and fixture formats where feasible. A new language should require a starter, adapter and equivalence review using the same trial and reporting machinery. Keep Splash-specific queries and policy evidence in the relevant adapter.
