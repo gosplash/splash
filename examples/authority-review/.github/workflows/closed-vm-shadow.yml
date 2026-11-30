@@ -1,5 +1,5 @@
 name: Protected Splash closed-VM shadow
-run-name: Closed VM shadow · ${{ inputs.candidate_sha }}
+run-name: ${{ inputs.mode == 'prepare_only' && 'Closed VM preparation' || 'Closed VM shadow' }} · ${{ inputs.candidate_sha }}
 
 on:
   workflow_dispatch:
@@ -8,14 +8,25 @@ on:
         description: Full commit SHA at the configured candidate branch tip
         required: true
         type: string
+      mode:
+        description: Capture preparation or replay the closed probe
+        required: false
+        type: choice
+        default: shadow
+        options:
+          - shadow
+          - prepare_only
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
   shadow:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CLOSED_VM_ARTIFACT: ${{ inputs.mode == 'prepare_only' && 'splash-closed-vm-preparation' || 'splash-closed-vm-shadow' }}
     steps:
       - name: Check out the reviewer revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -23,24 +34,26 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Provision and replay the protected pure-VM probe
+      - name: ${{ inputs.mode == 'prepare_only' && 'Provision and prepare the protected pure-VM probe' || 'Provision and replay the protected pure-VM probe' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REVIEW_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CLOSED_VM_MODE: ${{ inputs.mode || 'shadow' }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == "refs/heads/$REVIEW_DEFAULT_BRANCH" ]]
           [[ "$GITHUB_RUN_ATTEMPT" == 1 && -n "$GH_TOKEN" ]]
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$CLOSED_VM_MODE" == shadow || "$CLOSED_VM_MODE" == prepare_only ]]
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           python3 -B protected_closed_vm_hosted.py --candidate "$CANDIDATE_SHA" \
-            --output "$RUNNER_TEMP/splash-closed-vm-shadow"
+            --mode "$CLOSED_VM_MODE" --output "$RUNNER_TEMP/$CLOSED_VM_ARTIFACT"
 
-      - name: Store the completed shadow evidence bundle
+      - name: ${{ inputs.mode == 'prepare_only' && 'Store the preparation evidence bundle' || 'Store the completed shadow evidence bundle' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: splash-closed-vm-shadow
-          path: ${{ runner.temp }}/splash-closed-vm-shadow/
+          name: ${{ env.CLOSED_VM_ARTIFACT }}
+          path: ${{ runner.temp }}/${{ env.CLOSED_VM_ARTIFACT }}/
           if-no-files-found: error

@@ -1,4 +1,4 @@
-"""Provision an authenticated reviewer context for a fresh closed pure-VM shadow run."""
+"""Provision an authenticated reviewer context for closed pure-VM evidence."""
 
 import argparse
 import json
@@ -14,8 +14,9 @@ from urllib.parse import quote
 from promotion_evidence import read_object
 from protected_build import GO_ENV, digest_file, load_profile as load_go_profile, prepare_go_toolchain
 from protected_closed_vm import (
-    LEDGER_LIMIT, WORKER_LIMIT, capture_blob, captured_git, digest, exact_tree, load_profile, read_regular,
-    run_shadow,
+    CASE_ID, LEDGER_LIMIT, ORACLE, SOURCE_LIMIT, WORKER_LIMIT,
+    capture_blob, captured_git, digest, exact_tree, load_profile, read_regular,
+    run_preparation, run_shadow, verify_worker_preparation,
 )
 from protected_integration import REVIEW_REPOSITORY
 from protected_promotion import GitHub
@@ -23,6 +24,11 @@ from protected_review import COMMIT_ID, REPOSITORY, ReviewFailure, canonical_jso
 
 
 WORKFLOW_PATH = ".github/workflows/closed-vm-shadow.yml"
+PREPARATION_MODE = "prepare_only"
+PREPARATION_TITLE = "Closed VM preparation"
+PREPARATION_ENVELOPE = "hosted-preparation.json"
+PREPARATION_RECEIPT = "preparation-receipt.json"
+WORKER_PREPARATION = "preparation.json"
 WORKER_REPOSITORY = "https://github.com/gosplash/splash"
 WORKER_FLAGS = ("-trimpath", "-buildvcs=false")
 NATIVE_PROFILE = "native-build.json"
@@ -57,6 +63,28 @@ def verify_review_context(context, provider):
             or branch.get("protected") is not True or not isinstance(commit, dict)
             or commit.get("sha") != context["revision"]):
         raise ReviewFailure("review_revision_mismatch")
+
+
+def verify_preparation_dispatch(context, candidate, provider):
+    run_id = context["run"]["id"]
+    run = provider.get(f"repos/{context['repository']}/actions/runs/{run_id}")
+    title = f"{PREPARATION_TITLE} · {candidate}"
+    expected_paths = (WORKFLOW_PATH, f"{WORKFLOW_PATH}@{context['branch']}")
+    try:
+        workflow_id = run["workflow_id"]
+        if (type(workflow_id) is not int or workflow_id < 1
+                or context["workflow"] != WORKFLOW_PATH
+                or type(context["run"]["attempt"]) is not int or context["run"]["attempt"] != 1
+                or type(run["id"]) is not int or run["id"] != run_id
+                or type(run["run_attempt"]) is not int or run["run_attempt"] != 1
+                or run["event"] != "workflow_dispatch" or run["path"] not in expected_paths
+                or run["head_branch"] != context["branch"] or run["head_sha"] != context["revision"]
+                or run["repository"]["id"] != context["repositoryId"]
+                or run["head_repository"]["id"] != context["repositoryId"] or run["display_title"] != title):
+            raise ValueError("incorrect preparation dispatch")
+    except (KeyError, TypeError, ValueError) as err:
+        raise ReviewFailure("preparation_dispatch_mismatch") from err
+    return {"mode": PREPARATION_MODE, "title": title, "workflowId": workflow_id}
 
 
 def public_git_env():
@@ -174,38 +202,114 @@ def capture_receipt(bundle, receipt):
     return files, observed
 
 
+def receipt_context_matches(receipt, envelope, profile):
+    review = envelope["review"]
+    candidate = envelope["candidate"]
+    worker = envelope["inputs"]["worker"]
+    return (
+        receipt["review"] == {"repository": review["repository"], "revision": review["revision"],
+                              "profileDigest": envelope["profileDigest"], "run": review["run"]}
+        and receipt["candidateRepository"] == candidate["repository"] and receipt["candidateRef"] == candidate["ref"]
+        and receipt["snapshots"]["base"]["commit"] == candidate["baselineCommit"]
+        and receipt["snapshots"]["candidate"]["commit"] == candidate["commit"]
+        and receipt["worker"]["measuredDigest"] == worker["actualDigest"]
+        and receipt["worker"]["expectedDigest"] == worker["expectedDigest"]
+        and receipt["worker"]["revision"] == worker["revision"] and receipt["worker"]["image"] == profile["workerImage"]
+        and receipt["worker"]["analysisRulesVersion"] == profile["analysisRulesVersion"]
+        and receipt["worker"]["platform"] == PLATFORM and receipt["fullReplayRequired"] is True
+    )
+
+
 def verify_receipt_links(receipt, preparation, profile):
-    review = preparation["review"]
-    candidate = preparation["candidate"]
     worker = preparation["inputs"]["worker"]
-    if (receipt["review"] != {"repository": review["repository"], "revision": review["revision"],
-                             "profileDigest": preparation["profileDigest"], "run": review["run"]}
-            or receipt["candidateRepository"] != candidate["repository"] or receipt["candidateRef"] != candidate["ref"]
-            or receipt["snapshots"]["base"]["commit"] != candidate["baselineCommit"]
-            or receipt["snapshots"]["candidate"]["commit"] != candidate["commit"]
-            or receipt["worker"]["measuredDigest"] != worker["actualDigest"]
-            or receipt["worker"]["expectedDigest"] != worker["expectedDigest"]
-            or receipt["worker"]["revision"] != worker["revision"]
-            or receipt["worker"]["image"] != profile["workerImage"]
-            or receipt["worker"]["analysisRulesVersion"] != profile["analysisRulesVersion"]
-            or receipt["worker"]["platform"] != PLATFORM or receipt["fullReplayRequired"] is not True
+    if (not receipt_context_matches(receipt, preparation, profile)
             or (worker["actualDigest"] != worker["expectedDigest"]
                 and (receipt["worker"]["launchAttempted"] is not False or receipt["decision"] != "fallback"
                      or receipt.get("reason") != "worker_digest_mismatch" or receipt.get("ledgers")))):
         raise ReviewFailure("shadow_preparation_mismatch")
 
 
-def run_hosted(review_objects, context, candidate, output, *, provider):
+def capture_preparation_receipt(bundle, receipt, envelope, profile, objects):
+    status = receipt["status"]
+    matched = status in ("ready", "fallback")
+    names = {PREPARATION_RECEIPT, WORKER_PREPARATION} if matched else {PREPARATION_RECEIPT}
+    if {item.name for item in bundle.iterdir()} != names:
+        raise ReviewFailure("unexpected_preparation_files")
+    files = {name: read_regular(bundle / name, LEDGER_LIMIT) for name in sorted(names)}
+    observed = {name: digest(raw) for name, raw in files.items()}
+    try:
+        recorded_receipt = read_object(files[PREPARATION_RECEIPT])
+        if canonical_json(recorded_receipt) != canonical_json(receipt):
+            raise ValueError("receipt differs from the local result")
+    except (ValueError, TypeError, RecursionError) as err:
+        raise ReviewFailure("preparation_file_digest_mismatch") from err
+
+    fields = {
+        "schemaVersion", "caseId", "mode", "review", "candidateRepository", "candidateRef", "snapshots",
+        "worker", "oracleDigest", "limits", "limitsDigest", "mandatory", "fullReplayRequired", "additionalSuites",
+        "evidenceStatus", "status",
+    }
+    fields |= {"reasons", "workerPreparationDigest"} if matched else {"reason"}
+    limits_digest = digest(canonical_json(profile["limits"]))
+    worker = receipt["worker"]
+    worker_fields = {"revision", "expectedDigest", "measuredDigest", "image", "platform",
+                     "launchAttempted", "analysisRulesVersion"}
+    launch_attempted = worker["launchAttempted"]
+    if (set(receipt) != fields or type(receipt["schemaVersion"]) is not int or receipt["schemaVersion"] != 1
+            or receipt["caseId"] != CASE_ID or receipt["mode"] != PREPARATION_MODE
+            or not receipt_context_matches(receipt, envelope, profile) or set(worker) != worker_fields
+            or canonical_json(receipt["review"]["run"]) != canonical_json(envelope["review"]["run"])
+            or receipt["oracleDigest"] != digest(ORACLE) or receipt["limitsDigest"] != limits_digest
+            or canonical_json(receipt["limits"]) != canonical_json(profile["limits"])
+            or receipt["mandatory"] is not profile["mandatory"] or receipt["additionalSuites"] != "normal_ci_required"
+            or type(launch_attempted) is not bool):
+        raise ReviewFailure("hosted_preparation_mismatch")
+
+    snapshots = {}
+    for side, commit in (("base", profile["baselineCommit"]), ("candidate", envelope["candidate"]["commit"])):
+        tree = exact_tree(objects, commit)
+        source, _ = capture_blob(objects, tree, profile["sourcePath"], SOURCE_LIMIT)
+        snapshots[side] = {"commit": commit, "tree": tree, "source": source}
+    if canonical_json(receipt["snapshots"]) != canonical_json(snapshots):
+        raise ReviewFailure("hosted_preparation_mismatch")
+
+    image_verified = envelope["inputs"]["image"]["verified"]
+    if matched:
+        if (not image_verified or not launch_attempted
+                or receipt["workerPreparationDigest"] != observed[WORKER_PREPARATION]):
+            raise ReviewFailure("hosted_preparation_mismatch")
+        try:
+            report = read_object(files[WORKER_PREPARATION])
+            checked = verify_worker_preparation(report, snapshots, profile, limits_digest)
+            if (any(receipt[key] != value for key, value in checked.items())
+                    or report["measurement"]["goVersion"] != envelope["inputs"]["toolchain"]["version"]):
+                raise ValueError("incorrect worker preparation")
+        except (KeyError, TypeError, ValueError, RecursionError) as err:
+            raise ReviewFailure("hosted_preparation_mismatch") from err
+    elif (status != "unavailable" or receipt["evidenceStatus"] != "unavailable"
+          or not isinstance(receipt["reason"], str) or not receipt["reason"]
+          or (not image_verified and (launch_attempted or receipt["reason"] != "worker_digest_mismatch"))):
+        raise ReviewFailure("hosted_preparation_mismatch")
+    return files, observed
+
+
+def run_hosted(review_objects, context, candidate, output, *, provider, mode="shadow"):
+    if mode not in ("shadow", PREPARATION_MODE):
+        raise ReviewFailure("invalid_hosted_mode")
     if not matches(COMMIT_ID, candidate):
         raise ReviewFailure("invalid_candidate_commit")
+    prepare_only = mode == PREPARATION_MODE
+    output_exists = "preparation_output_exists" if prepare_only else "shadow_output_exists"
     if os.path.lexists(output):
-        raise ReviewFailure("shadow_output_exists")
+        raise ReviewFailure(output_exists)
     verify_review_context(context, provider)
     revision, reviewer, run = (context[key] for key in ("revision", "repository", "run"))
     preparation = {
-        "schemaVersion": 1, "mode": "shadow", "review": context, "candidate": {"commit": candidate},
+        "schemaVersion": 1, "mode": mode, "review": context, "candidate": {"commit": candidate},
         "status": "unavailable", "fullReplayRequired": True,
     }
+    if prepare_only:
+        preparation["dispatch"] = verify_preparation_dispatch(context, candidate, provider)
     files = {}
     output = output.absolute()
     with TemporaryDirectory(prefix="splash-hosted-shadow-") as temporary:
@@ -247,13 +351,21 @@ def run_hosted(review_objects, context, candidate, output, *, provider):
                 provision_image(profile["workerImage"])
                 image_record["verified"] = True
             bundle = workspace / "local-evidence"
-            receipt = run_shadow(review_objects, revision, reviewer, objects, candidate, worker, bundle, run=run)
-            verify_receipt_links(receipt, preparation, profile)
-            files, preparation["files"] = capture_receipt(bundle, receipt)
-            if not image_record["verified"]:
-                preparation["reason"] = "worker_digest_mismatch"
+            if prepare_only:
+                receipt = run_preparation(review_objects, revision, reviewer, objects, candidate, worker, bundle, run=run)
+                files, preparation["files"] = capture_preparation_receipt(bundle, receipt, preparation, profile, objects)
+                preparation["status"] = receipt["status"]
+                if receipt["status"] != "ready":
+                    field = "reasons" if receipt["status"] == "fallback" else "reason"
+                    preparation[field] = receipt[field]
             else:
-                preparation["status"] = "ready"
+                receipt = run_shadow(review_objects, revision, reviewer, objects, candidate, worker, bundle, run=run)
+                verify_receipt_links(receipt, preparation, profile)
+                files, preparation["files"] = capture_receipt(bundle, receipt)
+                if not image_record["verified"]:
+                    preparation["reason"] = "worker_digest_mismatch"
+                else:
+                    preparation["status"] = "ready"
         except ReviewFailure as err:
             preparation["reason"] = err.reason
         except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as err:
@@ -265,10 +377,13 @@ def run_hosted(review_objects, context, candidate, output, *, provider):
             stage.mkdir()
             for name, raw in files.items():
                 (stage / name).write_bytes(raw)
-            (stage / "preparation.json").write_bytes(canonical_json(preparation))
+            envelope_name = PREPARATION_ENVELOPE if prepare_only else "preparation.json"
+            (stage / envelope_name).write_bytes(canonical_json(preparation))
+            if prepare_only and verify_preparation_dispatch(context, candidate, provider) != preparation["dispatch"]:
+                raise ReviewFailure("preparation_dispatch_mismatch")
             verify_review_context(context, provider)
             if os.path.lexists(output):
-                raise ReviewFailure("shadow_output_exists")
+                raise ReviewFailure(output_exists)
             stage.rename(output)
     return preparation
 
@@ -277,6 +392,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--mode", choices=("shadow", PREPARATION_MODE), default="shadow")
     args = parser.parse_args()
     try:
         context = read_context(os.environ)
@@ -284,9 +400,9 @@ def main():
                            "invalid_review_checkout", timeout=10).decode("utf-8").splitlines()
         if len(observed) != 2 or observed[0] != context["revision"]:
             raise ReviewFailure("invalid_review_checkout")
-        run_hosted(Path(observed[1]), context, args.candidate, args.output, provider=GitHub())
+        run_hosted(Path(observed[1]), context, args.candidate, args.output, provider=GitHub(), mode=args.mode)
     except (OSError, UnicodeError, ValueError, ReviewFailure) as err:
-        parser.exit(1, f"hosted closed VM shadow: {err}\n")
+        parser.exit(1, f"hosted closed VM {args.mode}: {err}\n")
 
 
 if __name__ == "__main__":
