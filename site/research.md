@@ -9,7 +9,7 @@ permalink: /research/
 
 Splash investigates how programming languages, compilers, and verification systems affect the economics of autonomous software engineering. **Time to Correct Software (TTCS)** measures elapsed authoring time to the first observed snapshot accepted by an independent grader. We track completion, context use, and regressions alongside elapsed time. [TTCS research protocol][protocol]
 
-[Hypotheses](#hypotheses) · [Execution benchmarks](#rust-and-go-execution-benchmarks) · [Compiler scaling](#compiler-scaling) · [Semantic verification](#high-performance-semantic-verification) · [Authoring pilot](#ttcs-pilot-001) · [Cross-module study](#proposed-cross-module-experiment)
+[Hypotheses](#hypotheses) · [Execution benchmarks](#rust-and-go-execution-benchmarks) · [Compiler scaling](#compiler-scaling) · [Semantic verification](#high-performance-semantic-verification) · [Warehouse control](#warehouse-composition-control) · [Authoring pilot](#ttcs-pilot-001) · [Cross-module study](#proposed-cross-module-experiment)
 
 [SHA-256 checksums for site downloads]({{ '/assets/research/SHA256SUMS.txt' | relative_url }})
 
@@ -170,6 +170,25 @@ The fixtures are synthetic. Costs may grow when roots cannot share computation; 
 
 [Technical methodology and reproduction commands](https://github.com/gosplash/splash/blob/d4c347acb89c5ddbd2bf3aaef90aca3269882fa6/docs/design/authority-comparison-scaling.md) · [Raw measurements](https://github.com/gosplash/splash/blob/d4c347acb89c5ddbd2bf3aaef90aca3269882fa6/benchmarks/compiler/results/approval-path-scaling-apple-m5.json) · [Independent dominator conformance tests](https://github.com/gosplash/splash/blob/d4c347acb89c5ddbd2bf3aaef90aca3269882fa6/internal/callgraph/dominators_test.go)
 
+## Warehouse composition control
+
+In a staged Warehouse exercise, two changes received `preserved` when checked separately against a common baseline under distinct module contracts. The supplier change also changed declared authority outside its contract's property selection. Composing the changes made a newly privileged supplier declaration reachable from the inventory side and introduced a gated route. Both comparisons of the combined capture against the baseline returned `review_required`.
+
+<div class="research-table" role="region" aria-label="Warehouse preservation results" tabindex="0" markdown="1">
+
+| Module scope | Selected properties | Changes reported after composition |
+| --- | --- | --- |
+| Inventory | Declared authority, privileged reachability, required approval paths | Privileged reachability and required approval paths |
+| Supplier | Public signatures, privileged reachability, required approval paths | Privileged reachability |
+
+</div>
+
+All four source captures verified. All nine original functional test methods passed on the baseline, each individual change, and the combined capture. The contracts pinned to the individual changes failed their identity checks when applied to the combined capture. [Module preservation contracts][preservation-contracts] · [Preservation implementation][preservation-implementation]
+
+This controlled architectural demo informs a future concurrent TTCS experiment. Under matched conditions, the experiment could test whether compiler review evidence shortens the time to an independently accepted integrated change and record composition regressions and review interventions.
+
+A separate synthetic GitHub fixture exercised the public preservation workflow with a digest-pinned verifier and signed review decisions. [Hosted preservation evidence][hosted-preservation-evidence]
+
 ## TTCS Pilot 001
 
 Six fresh Codex sessions repaired the same invoice-rounding bug in parallel. Each arm had three sessions using `gpt-6.2-sol` at medium reasoning effort, a short language reference, and the same restricted workspace tools. Splash used its Go-backed native build.
@@ -230,3 +249,6 @@ Define infrastructure failures and reruns before dispatch. Treat an initial smal
 [rust-method]: https://github.com/gosplash/splash/blob/0694a9b4ea833d4b6c96ee9a7063ecc2de1da826/benchmarks/ttcs/invoice/README.md
 [rust-data]: https://raw.githubusercontent.com/gosplash/splash/0694a9b4ea833d4b6c96ee9a7063ecc2de1da826/benchmarks/ttcs/invoice/results/rust-comparison-apple-m5.json
 [vm-baseline]: https://raw.githubusercontent.com/gosplash/splash/e15ec6de9706c5c084d577c43bace12361566800/benchmarks/ttcs/invoice/results/vm-004-apple-m5.json
+[preservation-contracts]: https://github.com/gosplash/splash/blob/42f1b9ae388d160083ee47b0f0583b6cd8e871ac/docs/design/semantic-compiler-interface.md#module-preservation-contracts
+[preservation-implementation]: https://github.com/gosplash/splash/blob/42f1b9ae388d160083ee47b0f0583b6cd8e871ac/internal/compiler/authority_preservation.go
+[hosted-preservation-evidence]: https://github.com/gosplash/splash-authority-review-fixture/blob/bf720338d95d7b16399d343e06d89b30ad693d40/hosted-auth003-evidence.json
