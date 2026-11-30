@@ -53,7 +53,7 @@ func runImpactCommand(args []string, output io.Writer) (bool, error) {
 			limit, hasLimit = parsed, true
 		case args[i] == "--root" && root == nil:
 			if i+3 >= len(args) || args[i+1] == "" || args[i+3] == "" ||
-				strings.HasPrefix(args[i+1], "-") || strings.HasPrefix(args[i+2], "-") || strings.HasPrefix(args[i+3], "-") {
+				strings.HasPrefix(args[i+2], "-") || strings.HasPrefix(args[i+3], "-") {
 				return false, errors.New("--root requires a canonical path, module, and function name")
 			}
 			root = &compiler.AuthorityFunctionID{Path: args[i+1], Module: args[i+2], Name: args[i+3]}

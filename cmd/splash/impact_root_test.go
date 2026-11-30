@@ -146,3 +146,20 @@ func TestImpactRootDoesNotInferAbsenceFromIncompleteCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestImpactRootAcceptsTheEmittedDashLeadingPath(t *testing.T) {
+	binary := buildSplashCLI(t)
+	const prefix = "module app\nfn main() -> Int { return "
+	base := writeSplashFile(t, t.TempDir(), "-ordinary.splash", prefix+"1 }\n")
+	candidate := writeSplashFile(t, t.TempDir(), "-ordinary.splash", prefix+"2 }\n")
+	ordinary, raw := runTestImpact(t, binary, base, candidate, 0)
+	if len(ordinary.Result.Affected) != 1 || ordinary.Result.Affected[0].Declaration.Path != "-ordinary.splash" {
+		t.Fatalf("expected a canonical dash-leading declaration path: %s", raw)
+	}
+	id := ordinary.Result.Affected[0].Declaration
+	_, raw = runTestImpact(t, binary, base, candidate, 0, "--root", id.Path, id.Module, id.Name)
+	root := testImpactRoot(t, raw)
+	if root == nil || root.Declaration != id || root.Base.Membership != "affected" || root.Candidate.Membership != "affected" {
+		t.Fatalf("the emitted path must round-trip verbatim: %s", raw)
+	}
+}
