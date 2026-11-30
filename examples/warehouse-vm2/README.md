@@ -1,6 +1,6 @@
 # Warehouse VM 2.0
 
-This standalone example processes eleven synthetic orders for three SKUs across west and east warehouses. It runs through the Splash VM using a prebuilt compiler. The source contains the starting stock, ordered requests, and pricing rules.
+This standalone example processes eleven synthetic orders for three SKUs across west and east warehouses. It runs through the Splash VM using a prebuilt compiler with checked `try` propagation. Build from [`298a782`](https://github.com/gosplash/splash/commit/298a7820754cfbd112fd3674d78090e6b4658270) or a compatible newer revision. The source contains the starting stock, ordered requests, and pricing rules.
 
 ```sh
 splash check examples/warehouse-vm2/main.splash
@@ -31,7 +31,6 @@ The source fixture uses distinct positive order IDs and SKU IDs. Its linked reco
 ## Exact fixture budgets
 
 The provided report succeeds with 813 aggregate slots and 25,961 dispatched instructions on compiler revision `298a7820754cfbd112fd3674d78090e6b4658270`. A budget of 812 slots stops before the final `end` field. A budget of 25,960 instructions emits all report bytes and stops during termination. The oracle checks both exit status and diagnostic, so a completed-looking report alone cannot pass. It also verifies that malformed source fails before producing output.
-
 
 ## Source-to-result measurement
 
