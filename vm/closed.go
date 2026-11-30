@@ -1,5 +1,5 @@
-// Package vm runs closed Splash application artifacts in Go. It validates the
-// closed bytecode profile and executes its main entry without host bindings.
+// Package vm runs Splash artifacts in Go. It supports closed main execution
+// and the separately authorized stock lookup from a promoted Warehouse fixture.
 package vm
 
 import (
@@ -17,7 +17,7 @@ import (
 // resource. Frames and OutputBytes must be nonnegative.
 type Limits struct {
 	Instructions   uint64 // Dispatched VM instructions.
-	Frames         int    // Active frames, including main.
+	Frames         int    // Active frames, including the entry.
 	AggregateSlots uint64 // Logical allocation slots for Splash aggregate values.
 	OutputBytes    int    // Captured output, including newlines.
 }
@@ -33,6 +33,16 @@ func DefaultLimits() Limits {
 	}
 }
 
+func (limits Limits) valid() bool {
+	return limits.Frames >= 0 && limits.OutputBytes >= 0
+}
+
+func (limits Limits) runtimeLimits() runtimevm.Limits {
+	return runtimevm.Limits{
+		Instructions: limits.Instructions, Frames: limits.Frames, AggregateSlots: &limits.AggregateSlots,
+	}
+}
+
 var (
 	// ErrInvalidArtifact indicates that the closed decoder rejected the input.
 	ErrInvalidArtifact = errors.New("invalid closed Splash artifact")
@@ -42,9 +52,10 @@ var (
 	ErrInvalidApplication = errors.New("invalid closed Splash application")
 	// ErrInvalidInstance indicates a nil or zero-value instance.
 	ErrInvalidInstance = errors.New("invalid Splash VM instance")
-	// ErrNilContext indicates a nil context passed to Run.
+	// ErrNilContext indicates a nil invocation context.
 	ErrNilContext = errors.New("nil Splash invocation context")
-	// ErrInstanceBusy indicates another Run is active on the same instance.
+	// ErrInstanceBusy indicates another invocation is active on the same
+	// Instance or WarehouseReader.
 	ErrInstanceBusy = errors.New("Splash VM instance is busy")
 )
 
@@ -74,13 +85,11 @@ func (app *ClosedApplication) Instantiate(limits Limits) (*Instance, error) {
 	if app == nil || app.program == nil {
 		return nil, ErrInvalidApplication
 	}
-	if limits.Frames < 0 || limits.OutputBytes < 0 {
+	if !limits.valid() {
 		return nil, ErrInvalidLimits
 	}
 	state := &instanceState{output: boundedOutput{limit: limits.OutputBytes}}
-	machine, err := runtimevm.New(*app.program, &state.output, runtimevm.Limits{
-		Instructions: limits.Instructions, Frames: limits.Frames, AggregateSlots: &limits.AggregateSlots,
-	})
+	machine, err := runtimevm.New(*app.program, &state.output, limits.runtimeLimits())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrInvalidArtifact, err)
 	}
@@ -100,6 +109,11 @@ type instanceState struct {
 	output  boundedOutput
 }
 
+func (state *instanceState) endInvocation() {
+	state.output.data = nil
+	state.mu.Unlock()
+}
+
 // Run starts a new main invocation with fresh limits and output. The returned
 // bytes belong to the caller and include completed writes preceding a fault
 // or cancellation. A write that would exceed the byte limit contributes no
@@ -117,10 +131,7 @@ func (i *Instance) Run(ctx context.Context) ([]byte, error) {
 	if !state.mu.TryLock() {
 		return nil, ErrInstanceBusy
 	}
-	defer func() {
-		state.output.data = nil
-		state.mu.Unlock()
-	}()
+	defer state.endInvocation()
 
 	err := state.machine.RunMainContext(ctx)
 	output := state.output.data

@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	readRole     = "warehouse-stock-reader"
+	readRole     = warehouse.StockReaderRole
 	readSelector = "governed_read.stock"
 	firstQuote   = "warehouse-governed-v1\nwest\n2307\n3\n230\neast\n1412\n4\n875\nquote\n4190\n0\n1200\n304\n5694\n"
 	secondQuote  = "warehouse-governed-v1\nwest\n2307\n2\n230\neast\n1412\n8\n875\nquote\n7460\n746\n1200\n487\n8401\n"

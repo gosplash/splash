@@ -75,6 +75,8 @@ The build verifies the source and its imports. The runner validates the artifact
 
 Go applications can load the same closed artifact with `gosplash.dev/splash/vm`. Instances run `main` with explicit limits, cooperative cancellation, and caller-owned output. [Closed Go embedding](docs/design/splash-ir-and-vm.md#closed-go-embedding)
 
+The Go package also exposes the typed Warehouse stock read for an authenticated promoted snapshot. The embedding host supplies the verified receipt pin and authorizes the exact SKU separately for each lookup. [Promoted Warehouse stock reads](examples/warehouse-governed/README.md#read-promoted-stock-from-go)
+
 The project is experimental. Mainline capabilities may be ahead of the latest published release.
 
 ## A fast feedback loop
