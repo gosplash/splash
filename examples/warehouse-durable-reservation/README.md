@@ -1,0 +1,51 @@
+# Durable Warehouse reservation reference
+
+The trusted adapter uses Python 3.9+ and standard-library SQLite. A supervisor owns the database path, stock, issuing namespaces, exact promoted artifact identity, and clock. The adapter accepts the versioned `inventory.reserve_batch` operation for the Warehouse `commit` role. Provision stock and authority independently of the dispatched request.
+
+Run the transaction conformance suite from the checkout root. It creates temporary databases and starts separate Python processes using the current interpreter's absolute path and an empty `PATH`.
+
+```sh
+python3 -B -m unittest discover -s examples/warehouse-durable-reservation -p test_reservation_store.py
+```
+
+## Supervisor interface
+
+Import `reservation_store` in the trusted supervisor. Call `create(database, stock)` with an integer SKU-to-balance mapping for a fresh database, then `register_issuer(database, issuer)` and `issue(database, request)`. Each issuer has its own unique issuance IDs. Both provisioning calls insert once and reject a duplicate. The stored issuance contains the full binary binding, including authorized request and scope, authenticated identities, expiry, and exact target.
+
+The supervisor can run the following adapter commands with absolute paths. `reserve` takes one JSON object on stdin with the shape shown below. The database path and the process clock come from the host. The Python API also accepts a trusted `clock_ns` callable returning Unix nanoseconds.
+
+```sh
+"$python" -B "$adapter" reserve "$database" < "$issued_request"
+"$python" -B "$adapter" reconcile "$database" "$issuer" "$issuance_id"
+```
+
+```json
+{
+  "issuer": "warehouse-issuer",
+  "issuanceId": "fixture-001",
+  "target": {
+    "receiptSha256": "<64 lowercase hex characters for the raw hosted receipt>",
+    "role": "commit",
+    "artifactSha256": "<64 lowercase hex characters for the exact commit bytecode>"
+  },
+  "authorization": {
+    "operation": {"name": "inventory.reserve_batch", "version": 1},
+    "lines": [{"sku": 2307, "quantity": 3}, {"sku": 1412, "quantity": 4}],
+    "scope": [1412, 2307],
+    "principal": "warehouse-approver",
+    "invocation": "order-invocation-1",
+    "expiresUnixSeconds": 2000000000,
+    "expiresNanoseconds": 0
+  }
+}
+```
+
+The adapter preserves line order and repetitions. Scope is a sorted set of positive SKUs covering every request line. The two target digests encode 32 raw bytes each. `binding_digest(request)` returns the lowercase SHA-256 hex digest of the exact V1 binary binding used by the VM.
+
+## Dispatch and reconciliation
+
+`reserve` returns one JSON object with `requestDigest`, `state`, `consumption`, and `result`. A well-formed request with a mismatched binding, unknown issuance, expired approval, or replay returns `no_dispatch`, `unconsumed`, and `null` to describe this attempt. A terminal decision returns `consumed` with `committed` or `rejected` and a result containing `outcome` and `receipt`. The commit receipt includes a positive `id` and the exact ordered `lines`. `insufficient_stock`, `quantity_overflow`, and `receipt_exhausted` have a null receipt and leave stock unchanged.
+
+`reconcile` opens the existing database read-only and takes the exact issuer and issuance ID through trusted arguments. It returns JSON `null` for an unknown issuance, the stored digest and `no_dispatch` for a known issuance with no decision at the time of the read, or the original terminal reply. The lookup spends no approval and performs no reservation. Treat a missing reply or command error as an unknown outcome and reconcile through the trusted store before deciding further action. A pending snapshot alone never authorizes retrying a dispatch that may be in flight.
+
+The adapter uses a SQLite immediate write transaction and `synchronous=FULL`. The authorization check, stock change, and consumption record with its exact receipt or known rejection share one commit. The conformance suite matches the Go digest vector, checks the database independently, and exercises a two-process race, replay, expiry, mismatched bindings, shortage, restart after process termination before commit, and a lost reply after commit. Termination hooks live in the test worker. The reference evidence covers one local SQLite database and process restart. Protected hosted deployment, cross-host durability, and public write embedding require separate evidence. The independent [Warehouse Governed grader](../warehouse-governed) continues to use its original synthetic in-memory stock and transcript.
