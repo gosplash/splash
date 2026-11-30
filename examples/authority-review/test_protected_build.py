@@ -19,7 +19,7 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-class NativeBuildTests(unittest.TestCase):
+class NativeBuildFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         directory = TemporaryDirectory()
@@ -69,6 +69,13 @@ class NativeBuildTests(unittest.TestCase):
         self.git("commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD")
 
+    def assert_blocked(self, result, reason):
+        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
+        self.assertIn(reason.encode(), result.stderr)
+        self.assertFalse(self.output.exists())
+
+
+class NativeBuildTests(NativeBuildFixture):
     def run_builder(self, candidate, *, archive=None, output=None, verifier=None, env=None):
         return subprocess.run([
             "python3", "-B", HERE / "protected_build.py", "--policy", self.policy_path,
@@ -76,11 +83,6 @@ class NativeBuildTests(unittest.TestCase):
             "--verifier", verifier or self.verifier, "--go-archive", archive or self.unapproved_archive,
             "--output", output or self.output,
         ], capture_output=True, env=env)
-
-    def assert_blocked(self, result, reason):
-        self.assertEqual(result.returncode, 1, (result.stdout, result.stderr))
-        self.assertIn(reason.encode(), result.stderr)
-        self.assertFalse(self.output.exists())
 
     def test_unpinned_toolchain_is_rejected(self):
         self.assert_blocked(self.run_builder(self.baseline), "go_archive_digest_mismatch")

@@ -79,3 +79,13 @@ On Linux amd64, point `SPLASH_TEST_GO_ARCHIVE` at the downloaded archive pinned 
 SPLASH_TEST_GO_ARCHIVE=/path/to/go.tar.gz \
   python3 -B -m unittest discover -s examples/authority-review -p test_protected_build.py -v
 ```
+
+## Link the authority decision to the integration build
+
+Install `protected_integration.py` and `.github/workflows/integration-build.yml` alongside the protected review and build files. Commit `integration.json` from `integration.example.json` on the protected default branch. Set `candidateRef` to the full branch ref in the candidate repository. Also commit `allowed_signers`. An empty file allows preservation and configures no authorized reviewer keys.
+
+Dispatch **Protected Splash integration build** with the expected full commit SHA. The workflow fetches the configured branch into a fresh bare Git repository and requires its captured tip to match the dispatch input. The runner reads the policy, native build profile, branch configuration, signer list, and any decision for that commit from the exact protected checkout revision. It reruns the authority review on the captured integration commit before invoking the native builder. When the change requires approval, use the protected authority review workflow to obtain and sign the request for that exact integration commit, then dispatch the integration build again after committing its signature.
+
+Successful runs upload `splash-integration-build`. It contains the four native build files, `authority-review.json`, and `integration-receipt.json`. For an authorized change it also contains `review-request.json` and `decision.sig`. The integration receipt binds the captured branch and commit, protected repository and revision, policy, contract, selected scope, full authority comparison, signer list, and native build receipt. The `files` map identifies each payload by its exact SHA-256. The `integrationId` hashes the rest of the receipt as compact ASCII JSON with sorted keys and one trailing line feed. A missing or invalid required review leaves the linked bundle absent.
+
+Use the authenticated run and artifact records from the protected repository to establish where the bundle came from. The integration runner verifies the branch tip and protected revision captured for that run. A promotion verifier still needs to establish the currently approved revisions and inputs, authenticate the run, and verify the bytes independently before release. When reproducing locally, provision the captured candidate branch at `refs/splash/integration` in the candidate object store before invoking the runner.
