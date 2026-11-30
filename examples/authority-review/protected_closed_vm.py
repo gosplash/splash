@@ -24,7 +24,7 @@ LIMITS = {"instructions": 100, "frames": 4, "aggregateSlots": 16, "outputBytes":
 ROOT = {"path": "main.splash", "module": "verification_probe", "name": "main"}
 PROFILE_FIELDS = {
     "schemaVersion", "candidateRepository", "candidateRef", "baselineCommit", "sourcePath",
-    "workerRevision", "workerDigest", "workerImage", "oracle", "limits", "mandatory",
+    "workerRevision", "workerDigest", "workerImage", "analysisRulesVersion", "oracle", "limits", "mandatory",
 }
 SOURCES = {
     "source": ("main.splash", "compiler_source"), "oracle": ("oracle.txt", "declared_oracle"),
@@ -33,18 +33,24 @@ SOURCES = {
 SOURCE_LIMIT = 64 * 1024
 LEDGER_LIMIT = 1024 * 1024
 WORKER_LIMIT = 64 * 1024 * 1024
-SOURCE_ID = re.compile(r"splash-source-v1:sha256:[0-9a-f]{64}")
-ANALYSIS_ID = re.compile(r"splash-analysis-v1:sha256:[0-9a-f]{64}")
+SOURCE_PREFIX = "splash-source-v1:sha256:"
+ANALYSIS_PREFIX = "splash-analysis-v1:sha256:"
+ANALYSIS_RULES_VERSION = re.compile(r"[!-~]{1,64}")
 
 
 def digest(data):
     return "sha256:" + sha256(data)
 
 
+def captured_git(objects, *args):
+    # Missing objects stay unavailable in the exact provisioned capture.
+    return git(objects, *args, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+
+
 def exact_tree(objects, commit):
-    if not matches(COMMIT_ID, commit) or git(objects, "cat-file", "-t", commit) != b"commit\n":
+    if not matches(COMMIT_ID, commit) or captured_git(objects, "cat-file", "-t", commit) != b"commit\n":
         raise ReviewFailure("invalid_commit")
-    tree = git(objects, "rev-parse", "--verify", commit + "^{tree}").decode("ascii").strip()
+    tree = captured_git(objects, "rev-parse", "--verify", commit + "^{tree}").decode("ascii").strip()
     if not matches(COMMIT_ID, tree):
         raise ReviewFailure("invalid_tree")
     return tree
@@ -52,7 +58,7 @@ def exact_tree(objects, commit):
 
 def capture_blob(objects, tree, path, limit):
     # Resolve the protected literal in the tree without listing or staging the candidate repository.
-    found = git(objects, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", tree, "--", path)
+    found = captured_git(objects, "--literal-pathspecs", "ls-tree", "-z", "--full-tree", tree, "--", path)
     record = {"path": path, "status": "missing"}
     if not found:
         return record, None
@@ -66,14 +72,18 @@ def capture_blob(objects, tree, path, limit):
     if mode not in ("100644", "100755") or kind != "blob":
         record["status"] = "nonregular"
         return record, None
-    size = int(git(objects, "cat-file", "-s", object_id))
-    record["size"] = size
-    if size > limit:
-        record["status"] = "oversized"
+    try:
+        size = int(captured_git(objects, "cat-file", "-s", object_id))
+        record["size"] = size
+        if size > limit:
+            record["status"] = "oversized"
+            return record, None
+        data = captured_git(objects, "cat-file", "blob", object_id)
+        if len(data) != size:
+            raise ReviewFailure("git_input_unavailable")
+    except ReviewFailure:
+        record["status"] = "unavailable"
         return record, None
-    data = git(objects, "cat-file", "blob", object_id)
-    if len(data) != size:
-        raise ReviewFailure("git_input_unavailable")
     record.update(status="captured", digest=digest(data))
     return record, data
 
@@ -93,12 +103,13 @@ def load_profile(objects, revision):
                 or not matches(COMMIT_ID, profile["baselineCommit"])
                 or not matches(COMMIT_ID, profile["workerRevision"])
                 or not matches(DIGEST, profile["workerDigest"]) or not matches(IMAGE, profile["workerImage"])
+                or not matches(ANALYSIS_RULES_VERSION, profile["analysisRulesVersion"])
                 or profile["oracle"] != ORACLE.decode("ascii") or type(profile["mandatory"]) is not bool
                 or not isinstance(limits, dict) or set(limits) != set(LIMITS)
                 or any(type(limits[key]) is not int or not 0 < limits[key] <= maximum
                        for key, maximum in LIMITS.items())):
             raise ValueError("unsupported shadow profile")
-        git(objects, "check-ref-format", ref)
+        captured_git(objects, "check-ref-format", ref)
     except (KeyError, TypeError, ValueError) as err:
         raise ReviewFailure("invalid_shadow_profile") from err
     return profile, digest(data)
@@ -106,12 +117,14 @@ def load_profile(objects, revision):
 
 def stage_side(objects, commit, source_path, directory, oracle, limits):
     directory.mkdir()
+    directory.chmod(0o755)
     tree = exact_tree(objects, commit)
     record, source = capture_blob(objects, tree, source_path, SOURCE_LIMIT)
-    if source is not None:
-        (directory / "main.splash").write_bytes(source)
-    (directory / "oracle.txt").write_bytes(oracle)
-    (directory / "limits.json").write_bytes(limits)
+    for name, data in (("main.splash", source), ("oracle.txt", oracle), ("limits.json", limits)):
+        if data is not None:
+            path = directory / name
+            path.write_bytes(data)
+            path.chmod(0o444)
     return {"commit": commit, "tree": tree, "source": record}
 
 
@@ -166,6 +179,27 @@ def execute_worker(executable, expected, image, base, candidate, output, mandato
             raise ReviewFailure("worker_cleanup_failed")
 
 
+def identity_field(value):
+    raw = value.encode("utf-8")
+    size = len(raw)
+    prefix = bytearray()
+    while size >= 0x80:
+        prefix.append((size & 0x7f) | 0x80)
+        size >>= 7
+    prefix.append(size)
+    return bytes(prefix) + raw
+
+
+def capture_identity(source_digest, rules_version):
+    # Use the v1 single-file manifest of internal/compiler/identities.go.
+    path = ROOT["path"]
+    source_manifest = identity_field(SOURCE_PREFIX) + identity_field(path)
+    source_manifest += bytes.fromhex(source_digest.removeprefix("sha256:"))
+    source_id = SOURCE_PREFIX + sha256(source_manifest)
+    analysis_manifest = b"".join(map(identity_field, (ANALYSIS_PREFIX, source_id, path, rules_version)))
+    return {"sourceId": source_id, "analysisId": ANALYSIS_PREFIX + sha256(analysis_manifest)}
+
+
 def verify_side(prepared, replay, snapshot, profile, limits_digest):
     source = snapshot["source"].get("digest")
     expected_digests = {"source": source, "oracle": digest(ORACLE), "limits": limits_digest, "outsideScope": None}
@@ -184,6 +218,8 @@ def verify_side(prepared, replay, snapshot, profile, limits_digest):
         raise ValueError("staged input evidence mismatch")
 
     status = replay["status"]
+    if not source and (prepared["admission"] != "unavailable" or prepared.get("reason") != "source_unavailable"):
+        raise ValueError("missing staged source must be reported unavailable")
     if prepared["admission"] == "unavailable":
         if (status != "not_run" or not isinstance(prepared["reason"], str) or not prepared["reason"]
                 or replay["reason"] != prepared["reason"] or replay["outputBase64"] is not None
@@ -199,7 +235,7 @@ def verify_side(prepared, replay, snapshot, profile, limits_digest):
             or prepared["approvalCapture"] is not False
             or any(type(prepared[key]) is not int or prepared[key] != 0
                    for key in ("hostImports", "toolExports", "approvalGates"))
-            or not matches(SOURCE_ID, identity["sourceId"]) or not matches(ANALYSIS_ID, identity["analysisId"])
+            or identity != capture_identity(source, profile["analysisRulesVersion"])
             or not matches(DIGEST, bytecode) or replay["bytecodeDigest"] != bytecode):
         raise ValueError("prepared and replayed VM evidence differ")
 
@@ -283,13 +319,13 @@ def run_shadow(review_objects, revision, reviewer, objects, candidate, worker, o
         raise ReviewFailure("invalid_shadow_identity")
     if os.path.lexists(output):
         raise ReviewFailure("shadow_output_exists")
-    if git(objects, "rev-parse", "--is-bare-repository") != b"true\n":
+    if captured_git(objects, "rev-parse", "--is-bare-repository") != b"true\n":
         raise ReviewFailure("candidate_objects_must_be_bare")
     profile, profile_digest = load_profile(review_objects, revision)
     reviewed_origin = "https://github.com/" + reviewer.lower()
     if reviewed_origin == profile["candidateRepository"].lower().removesuffix(".git"):
         raise ReviewFailure("candidate_and_reviewer_must_be_separate")
-    tip = git(objects, "show-ref", "--verify", "--hash", profile["candidateRef"]).decode("ascii").strip()
+    tip = captured_git(objects, "show-ref", "--verify", "--hash", profile["candidateRef"]).decode("ascii").strip()
     if tip != candidate:
         raise ReviewFailure("candidate_commit_mismatch")
 
@@ -303,7 +339,8 @@ def run_shadow(review_objects, revision, reviewer, objects, candidate, worker, o
             "candidate": stage_side(objects, candidate, profile["sourcePath"], head, ORACLE, limits),
         }
         identity = {"revision": profile["workerRevision"], "expectedDigest": profile["workerDigest"],
-                    "image": profile["workerImage"], "platform": "linux/amd64", "launchAttempted": False}
+                    "image": profile["workerImage"], "platform": "linux/amd64", "launchAttempted": False,
+                    "analysisRulesVersion": profile["analysisRulesVersion"]}
         receipt = {
             "schemaVersion": 1, "caseId": CASE_ID, "mode": "shadow",
             "review": {"repository": reviewer, "revision": revision, "profileDigest": profile_digest, "run": run},
@@ -343,10 +380,15 @@ def run_shadow(review_objects, revision, reviewer, objects, candidate, worker, o
                 for side in snapshots
             }
 
-        output.mkdir()
-        for name, data in ledgers.items():
-            (output / name).write_bytes(data)
-        (output / "shadow-receipt.json").write_bytes(canonical_json(receipt))
+        with tempfile.TemporaryDirectory(prefix=".splash-shadow-", dir=output.parent) as temporary:
+            bundle = Path(temporary) / "bundle"
+            bundle.mkdir()
+            for name, data in ledgers.items():
+                (bundle / name).write_bytes(data)
+            (bundle / "shadow-receipt.json").write_bytes(canonical_json(receipt))
+            if os.path.lexists(output):
+                raise ReviewFailure("shadow_output_exists")
+            bundle.rename(output)
         return receipt
 
 

@@ -5,15 +5,19 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from protected_closed_vm import run_shadow
 from protected_review import ReviewFailure
 
 
-IMAGE = "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3"
+IMAGE = os.environ.get("SPLASH_TEST_ORACLE_IMAGE") or (
+    "python@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3"
+)
 LIMITS = {"instructions": 100, "frames": 4, "aggregateSlots": 16, "outputBytes": 32}
 SOURCE = b"module verification_probe\nfn main() { println(6 * 7) }\n"
 ORACLE = b"42\n"
@@ -30,7 +34,34 @@ def write_json(path, value):
     return path.write_text(json.dumps(value) + "\n", encoding="utf-8")
 
 
-def simulate_worker(executable, expected, image, base, candidate, output, mandatory):
+def replace_proposal(directory, change, *, change_replay=None):
+    frozen = directory / "proposal.json"
+    proposal = json.loads(frozen.read_bytes())
+    change(proposal)
+    write_json(frozen, proposal)
+    replay_path = directory / "replay.json"
+    replay = json.loads(replay_path.read_bytes())
+    replay["proposalDigest"] = digest(frozen.read_bytes())
+    if change_replay is not None:
+        change_replay(replay)
+    write_json(replay_path, replay)
+
+
+def simulated_identity(source, version):
+    def field(text):
+        # All fields in these fixtures fit the one-byte form of the varint.
+        encoded = text.encode("ascii")
+        return bytes([len(encoded)]) + encoded
+
+    source_prefix = "splash-source-v1:sha256:"
+    analysis_prefix = "splash-analysis-v1:sha256:"
+    source_manifest = field(source_prefix) + field("main.splash") + hashlib.sha256(source).digest()
+    source_id = source_prefix + hashlib.sha256(source_manifest).hexdigest()
+    analysis_manifest = b"".join(map(field, (analysis_prefix, source_id, "main.splash", version)))
+    return {"sourceId": source_id, "analysisId": analysis_prefix + hashlib.sha256(analysis_manifest).hexdigest()}
+
+
+def simulate_worker(executable, expected, image, base, candidate, output, mandatory, *, version="9"):
     measurement = dict(
         harnessDigest=expected, compilerDigest=expected, runtimeDigest=expected,
         goVersion="go1.26.3", goos="linux", goarch="amd64",
@@ -53,7 +84,8 @@ def simulate_worker(executable, expected, image, base, candidate, output, mandat
             inputs[key] = dict(path=name, role=role, status="missing")
             if (stage / name).exists():
                 inputs[key].update(status="captured", digest=digest((stage / name).read_bytes()))
-        identity = digest((stage / "main.splash").read_bytes()) if (stage / "main.splash").exists() else None
+        source_path = stage / "main.splash"
+        identity = simulated_identity(source_path.read_bytes(), version) if source_path.is_file() else None
         snapshot = "".join(
             f"{item['path']}\n{item['status']}\n{item.get('digest', '')}\n" for item in inputs.values()
         )
@@ -62,17 +94,17 @@ def simulate_worker(executable, expected, image, base, candidate, output, mandat
             sourceVerification="verified" if identity else "unavailable", effectComplete=bool(identity),
             hostImports=0, toolExports=0, approvalGates=0, approvalCapture=False, diagnostics=[],
             root=dict(path="main.splash", module="verification_probe", name="main") if identity else None,
-            identity={key: f"splash-{prefix}-v1:{identity}" for key, prefix in
-                      (("sourceId", "source"), ("analysisId", "analysis"))} if identity else None,
+            identity=identity,
             admission="admitted" if identity else "unavailable",
         )
         if identity:
-            proposal[side]["bytecodeDigest"] = identity
-            actual = b"41\n" if b"println(41)" in (stage / "main.splash").read_bytes() else ORACLE
+            bytecode = digest(source_path.read_bytes())
+            proposal[side]["bytecodeDigest"] = bytecode
+            actual = b"41\n" if b"println(41)" in source_path.read_bytes() else ORACLE
             replay[side] = dict(
                 status="passed" if actual == ORACLE else "failed",
                 output=actual.decode(), outputBase64=base64.b64encode(actual).decode(),
-                outputDigest=digest(actual), bytecodeDigest=identity,
+                outputDigest=digest(actual), bytecodeDigest=bytecode,
             )
             if actual != ORACLE:
                 replay[side]["reason"] = "literal_oracle_mismatch"
@@ -118,7 +150,7 @@ class ClosedVMFixture(unittest.TestCase):
         self.profile = dict(
             schemaVersion=1, candidateRepository="https://github.com/example/source",
             candidateRef=REF, baselineCommit=self.baseline, sourcePath=SOURCE_PATH,
-            workerRevision="a" * 40, workerDigest=digest(self.worker.read_bytes()),
+            workerRevision="a" * 40, workerDigest=digest(self.worker.read_bytes()), analysisRulesVersion="9",
             workerImage=IMAGE, oracle=ORACLE.decode(), limits=LIMITS, mandatory=False,
         )
 
@@ -133,7 +165,7 @@ class ClosedVMFixture(unittest.TestCase):
         self.git(checkout, "commit", "--quiet", "--allow-empty", "-m", "fixture")
         return self.git(checkout, "rev-parse", "HEAD")
 
-    def invoke(self, *, expected=None, runner=simulate_worker, real=False):
+    def invoke(self, *, expected=None, runner=simulate_worker, real=False, mutate_objects=None):
         profile_path = self.review_checkout / "closed-vm-shadow.json"
         write_json(profile_path, self.profile)
         revision = self.commit(self.review_checkout)
@@ -144,9 +176,14 @@ class ClosedVMFixture(unittest.TestCase):
         self.git(self.candidate_checkout, "update-ref", REF, candidate)
         bare = self.root / "candidate.git"
         self.git(self.root, "clone", "--quiet", "--bare", self.candidate_checkout, bare)
-        run_shadow(
+        if mutate_objects is not None:
+            mutate_objects(bare, candidate)
+        self.run_args = (
             self.review_checkout / ".git", revision, "example/review", bare,
-            expected or candidate, self.worker, self.output, run={"id": 31, "attempt": 1},
+            expected or candidate, self.worker, self.output,
+        )
+        run_shadow(
+            *self.run_args, run={"id": 31, "attempt": 1},
             **({} if real else {"runner": runner}),
         )
         report = json.loads((self.output / "shadow-receipt.json").read_bytes())
@@ -204,6 +241,22 @@ class ClosedVMFixture(unittest.TestCase):
         self.assert_evidence(report, "fallback", "not_run")
         self.assertEqual(report["snapshots"]["candidate"]["source"]["status"], "missing")
 
+    def test_missing_selected_git_blob_is_unavailable_and_still_replays_baseline(self):
+        self.candidate_source.write_bytes(SOURCE + b"fn dormant() {}\n")
+
+        def remove_blob(bare, candidate):
+            object_id = self.git(bare, "rev-parse", candidate + ":" + SOURCE_PATH)
+            # The local promisor still has this blob. Protected capture must not retrieve it.
+            self.git(bare, "config", "remote.origin.promisor", "true")
+            (bare / "objects" / object_id[:2] / object_id[2:]).unlink()
+
+        report = self.invoke(mutate_objects=remove_blob)
+        self.assert_evidence(report, "fallback", "not_run")
+        capture = report["snapshots"]["candidate"]["source"]
+        self.assertEqual(capture["status"], "unavailable")
+        self.assertEqual(capture["mode"], "100644")
+        self.assertNotIn("digest", capture)
+
     def test_large_blob_is_not_staged(self):
         self.candidate_source.write_bytes(b"x" * (65536 + 1))
         report = self.invoke()
@@ -246,19 +299,84 @@ class ClosedVMFixture(unittest.TestCase):
     def test_claimed_proposal_reasons_must_match_staged_evidence(self):
         def replace_reason(*args):
             simulate_worker(*args)
-            directory = args[5]
-            frozen = directory / "proposal.json"
-            proposal = json.loads(frozen.read_bytes())
-            proposal["reasons"] = ["source_bytes_changed"]
-            write_json(frozen, proposal)
-            replay_path = directory / "replay.json"
-            replay = json.loads(replay_path.read_bytes())
-            replay["proposalDigest"] = digest(frozen.read_bytes())
-            write_json(replay_path, replay)
+            replace_proposal(args[5], lambda proposal: proposal.update(reasons=["source_bytes_changed"]))
 
         report = self.invoke(runner=replace_reason)
         self.assertEqual(report["decision"], "fallback")
         self.assertEqual(report["reason"], "invalid_worker_evidence")
+
+    def test_valid_format_but_wrong_source_or_analysis_identity_is_unavailable(self):
+        def change_identity(proposal, key):
+            for side in ("base", "candidate"):
+                identity = proposal[side]["identity"]
+                original = identity[key]
+                identity[key] = original[:-1] + ("a" if original[-1] != "a" else "b")
+
+        def wrong_identity_reports(*args, key):
+            simulate_worker(*args)
+            replace_proposal(args[5], lambda proposal: change_identity(proposal, key))
+
+        for identity_key in ("sourceId", "analysisId"):
+            with self.subTest(identity_key=identity_key):
+                supplied = self.invoke if identity_key == "sourceId" else lambda **kwargs: run_shadow(
+                    *self.run_args[:-1], self.root / "second-report", **kwargs,
+                )
+                report = supplied(runner=lambda *args: wrong_identity_reports(*args, key=identity_key))
+                self.assertEqual(report["decision"], "fallback")
+                self.assertEqual(report["reason"], "invalid_worker_evidence")
+
+    def test_profile_binds_the_authorized_analysis_rules_version(self):
+        self.profile["analysisRulesVersion"] = "10"
+        report = self.invoke(runner=lambda *args: simulate_worker(*args, version="10"))
+        self.assert_evidence(report, "unaffected", "passed")
+        self.assertEqual(report["worker"]["analysisRulesVersion"], "10")
+
+    def test_missing_source_must_have_an_explicit_unavailability_reason(self):
+        self.candidate_source.unlink()
+
+        def change_reason(proposal):
+            proposal["candidate"]["reason"] = "outside_vm_subset"
+            proposal["reasons"] = ["candidate:outside_vm_subset"]
+
+        def replace_reason(*args):
+            simulate_worker(*args)
+            replace_proposal(args[5], change_reason,
+                             change_replay=lambda replay: replay["candidate"].update(reason="outside_vm_subset"))
+
+        report = self.invoke(runner=replace_reason)
+        self.assertEqual(report["decision"], "fallback")
+        self.assertEqual(report["reason"], "invalid_worker_evidence")
+
+    def test_failed_publication_leaves_no_visible_bundle_and_can_retry(self):
+        original = Path.write_bytes
+
+        def fail_receipt(path, data):
+            if path.name == "shadow-receipt.json":
+                raise OSError("synthetic write failure")
+            return original(path, data)
+
+        with patch.object(Path, "write_bytes", fail_receipt):
+            with self.assertRaisesRegex(OSError, "synthetic write failure"):
+                self.invoke()
+        self.assertFalse(self.output.exists())
+        report = run_shadow(*self.run_args, runner=simulate_worker)
+        self.assert_evidence(report, "unaffected", "passed")
+
+    def test_staged_container_input_readability_is_independent_of_umask(self):
+        def check_modes(*args):
+            for fixture in args[3:5]:
+                self.assertEqual(stat.S_IMODE(fixture.parent.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(fixture.stat().st_mode), 0o755)
+                for path in fixture.iterdir():
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o444)
+            simulate_worker(*args)
+
+        old_mask = os.umask(0o077)
+        try:
+            report = self.invoke(runner=check_modes)
+        finally:
+            os.umask(old_mask)
+        self.assert_evidence(report, "unaffected", "passed")
 
     def test_executable_failure_records_unavailable_evidence(self):
         def unavailable(*args):

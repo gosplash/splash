@@ -101,10 +101,10 @@ def is_source(root, path):
     return path.startswith(root + "/") and path.endswith(".splash")
 
 
-def git(objects, *args):
+def git(objects, *args, env=None):
     completed = subprocess.run(
         ["git", "--no-replace-objects", "--git-dir", objects, *args],
-        stdin=subprocess.DEVNULL, capture_output=True,
+        stdin=subprocess.DEVNULL, capture_output=True, env=env,
     )
     if completed.returncode:
         raise ReviewFailure("git_input_unavailable")
