@@ -11,6 +11,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import public_test_attribution as attribution
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "benchmarks/compiler/public_test_attribution.py"
@@ -146,6 +149,68 @@ class PublicTestAttributionTest(unittest.TestCase):
         self.assertNotEqual(probe_digest(old), probe_digest(different_generator))
         self.assertNotEqual(probe_identity(old), probe_identity(different_generator))
         self.assertIn(b"// test generator edit", base64.b64decode(different_generator["generatedInputs"][0]["data"]))
+
+    def test_changed_invoice_staging_keeps_only_checked_mappings(self):
+        baseline, _ = self.report()
+        repo = self.suite_copy(baseline)
+        grader = repo / GRADER
+        original = grader.read_text()
+        changed = original.replace("use invoice as candidate", "use priced_invoice as candidate")
+        changed = changed.replace('directory / "invoice.splash"', 'directory / "priced_invoice.splash"')
+        self.assertNotEqual(original, changed)
+        grader.write_text(changed)
+        report, _ = self.report(repo=repo)
+        for test_id in (VM_INVOICE, GO_INVOICE):
+            entry = lane(report, test_id)
+            capture, = entry["sourceCaptures"]
+            self.assertEqual(capture["root"]["status"], "matched")
+            self.assertEqual(capture["sourceVerification"]["status"], "verified")
+            self.assertEqual(capture["stagedInputs"], [{"path": "probe.splash", "generated": True}])
+            self.assertIn("public_grader_staged_source_mapping", entry["dependencies"]["unknowns"])
+
+    @unittest.skipIf(os.name == "nt", "requires a symlink without administrator privileges")
+    def test_redirected_public_source_is_unavailable(self):
+        baseline, _ = self.report()
+        repo = self.suite_copy(baseline)
+        entry_path = Path("examples/warehouse-vm2/main.splash")
+        entry = repo / entry_path
+        unlisted = entry.with_name("unlisted.splash")
+        entry.rename(unlisted)
+        entry.symlink_to(unlisted.name)
+        report, _ = self.report(repo=repo)
+        warehouse = lane(report, VM_WAREHOUSE)
+        declared = next(row for row in warehouse["inputs"] if row["path"] == entry_path.as_posix())
+        self.assertEqual(declared["status"], "unavailable")
+        self.assertNotIn("digest", declared)
+        capture, = warehouse["sourceCaptures"]
+        self.assertEqual(capture["root"]["status"], "unavailable")
+
+    def test_emission_provenance_fields_and_manifests_agree(self):
+        with tempfile.TemporaryDirectory() as folder:
+            entry = Path(folder) / "main.splash"
+            entry.write_text("module fixture\nfn main() {}\n")
+            capture = attribution.inspect_capture(
+                self.splash, entry.parent, entry.name, "fixture.main", "entry_function", [],
+            )
+            self.assertEqual(capture["root"]["status"], "matched")
+            compiler_digest = sha256(self.splash.read_bytes())
+            rc, baseline = attribution.compiler_report(
+                self.splash, entry.parent, ["emit", entry.name, "--json", "--executable"],
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(attribution.emitted_go(self.splash, entry.parent, capture, compiler_digest)["status"], "emitted")
+            changes = (
+                ("verification", "effectCoverage", "incomplete"),
+                ("verification", "verificationId", "splash-verification-v1:sha256:" + "f" * 64),
+                ("artifact", "artifactId", "splash-artifact-v1:sha256:" + "f" * 64),
+            )
+            for section, key, replacement in changes:
+                with self.subTest(field=key):
+                    emitted = {**baseline, section: {**baseline[section], key: replacement}}
+                    with mock.patch.object(attribution, "compiler_report", return_value=(0, emitted)):
+                        actual = attribution.emitted_go(self.splash, entry.parent, capture, compiler_digest)
+                    self.assertEqual(actual["status"], "unavailable")
+                    self.assertEqual(actual["reason"], "emission_provenance_mismatch")
 
     def test_missing_and_rejected_roots_are_not_linked(self):
         baseline, _ = self.report()

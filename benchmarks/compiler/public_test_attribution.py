@@ -46,7 +46,8 @@ def input_records(repo, roles):
         source = repo / path
         try:
             resolved = source.resolve(strict=True)
-            resolved.relative_to(repo)
+            if resolved != source or not resolved.is_file():
+                raise ValueError("declared input is not a regular file at its configured public path")
             data = resolved.read_bytes()
         except (OSError, ValueError):
             record["status"] = "unavailable"
@@ -175,6 +176,20 @@ def inspect_capture(splash, directory, entry, selector, root_kind, staged_inputs
     return capture
 
 
+def manifest_identity(prefix, *fields):
+    """Hash the prefix and the versioned manifest's length-prefixed UTF-8 fields."""
+    manifest = hashlib.sha256()
+    for field in (prefix, *fields):
+        encoded = field.encode("utf-8")
+        size = len(encoded)
+        while size >= 128:
+            manifest.update(bytes(((size & 127) | 128,)))
+            size >>= 7
+        manifest.update(bytes((size,)))
+        manifest.update(encoded)
+    return prefix + manifest.hexdigest()
+
+
 def emitted_go(splash, directory, capture, compiler_digest):
     unavailable = {"kind": "go-executable-source", "status": "unavailable"}
     if capture["root"]["status"] != "matched":
@@ -187,25 +202,48 @@ def emitted_go(splash, directory, capture, compiler_digest):
     if not isinstance(artifact, dict) or not isinstance(verification, dict):
         return {**unavailable, "reason": "emission_provenance_unavailable"}
     source = artifact.get("source")
-    try:
-        source_digest = digest(source.encode("utf-8")) if isinstance(source, str) else None
-    except UnicodeError:
-        source_digest = None
+    rules = verification.get("rulesVersion")
+    coverage = verification.get("effectCoverage")
+    mismatch = {**unavailable, "reason": "emission_provenance_mismatch"}
     if (
         any(verification.get(key) != value for key, value in capture["identity"].items())
         or verification.get("compilerDigest") != compiler_digest
         or verification.get("scope") != "required-source-policies"
-        or not sha_id(verification.get("verificationId"), "splash-verification-v1:sha256:")
-        or not sha_id(artifact.get("artifactId"), "splash-artifact-v1:sha256:")
-        or artifact.get("kind") != unavailable["kind"]
-        or source_digest is None or artifact.get("digest") != source_digest
+        or not isinstance(rules, str) or not rules or coverage not in ("complete", "incomplete")
+        or coverage != capture["sourceVerification"]["effectCoverage"]
+        or artifact.get("kind") != unavailable["kind"] or not isinstance(source, str)
     ):
-        return {**unavailable, "reason": "emission_provenance_mismatch"}
+        return mismatch
+    try:
+        source_digest = digest(source.encode("utf-8"))
+        verification_id = manifest_identity(
+            "splash-verification-v1:sha256:", capture["identity"]["analysisId"],
+            compiler_digest, rules, verification["scope"], coverage,
+        )
+        artifact_id = manifest_identity("splash-artifact-v1:sha256:", verification_id, artifact["kind"], source_digest)
+    except UnicodeError:
+        return mismatch
+    if (artifact.get("digest") != source_digest or artifact.get("artifactId") != artifact_id
+            or verification.get("verificationId") != verification_id):
+        return mismatch
     return {
         "status": "emitted", "evidence": "compiler_emission",
         "kind": artifact["kind"], "digest": artifact["digest"], "artifactId": artifact["artifactId"],
         "verificationId": verification["verificationId"],
     }
+
+
+def invoice_staged_inputs(directory, entry, candidate_bytes):
+    candidate = directory / "invoice.splash"
+    staged = [{"path": entry, "generated": True}]
+    try:
+        if candidate.name != entry and not candidate.is_symlink() and candidate.is_file():
+            if candidate.read_bytes() == candidate_bytes:
+                staged.insert(0, {"path": candidate.name, "repoPath": INVOICE_REFERENCE})
+        actual = {path.relative_to(directory).as_posix() for path in directory.rglob("*.splash")}
+    except OSError:
+        return staged, False
+    return staged, len(staged) == 2 and actual == {item["path"] for item in staged}
 
 
 def invoice_lanes(repo, splash, stage, compiler_digest):
@@ -271,10 +309,9 @@ def invoice_lanes(repo, splash, stage, compiler_digest):
                     "generator": INVOICE_GRADER, "caseTable": INVOICE_CASES,
                     "encoding": "base64", "data": base64.b64encode(probe).decode("ascii"), "digest": digest(probe),
                 })
-                staged = [
-                    {"path": "invoice.splash", "repoPath": INVOICE_REFERENCE},
-                    {"path": entry, "generated": True},
-                ]
+                staged, mapping_known = invoice_staged_inputs(directory, entry, contents[INVOICE_REFERENCE])
+                if not mapping_known:
+                    test["dependencies"]["unknowns"].append("public_grader_staged_source_mapping")
         capture = inspect_capture(
             splash, directory, entry, "invoice_probe.main", "entry_function", staged, stage_error=failure,
         )
