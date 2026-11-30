@@ -35,6 +35,7 @@ const (
 	TypeMismatch                   Code = "TYPE_MISMATCH"
 	InvalidEnumExpression          Code = "INVALID_ENUM_EXPRESSION"
 	InvalidResultExpression        Code = "INVALID_RESULT_EXPRESSION"
+	InvalidHostExpression          Code = "INVALID_HOST_EXPRESSION"
 	PolicyViolation                Code = "POLICY_VIOLATION"
 	PolicyCoverageIncomplete       Code = "POLICY_COVERAGE_INCOMPLETE"
 	DeclaredEffectMissing          Code = "DECLARED_EFFECT_MISSING"

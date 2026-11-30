@@ -49,9 +49,11 @@ const (
 	MakeEnum
 	EnumIs
 	EnumPayload
+	HostCall
 )
 
-// Instruction uses Index for a local, function, branch target, or field slot.
+// Instruction uses Index for a local, function, branch target, field slot,
+// or host import.
 // MakeList uses it for the element count. Const specifies a primitive kind.
 // Record, optional, and list operations specify the kind they operate on.
 type Instruction struct {
@@ -73,11 +75,12 @@ type Function struct {
 }
 
 type Program struct {
-	Records    []ir.Record
-	Enums      []ir.Enum
-	Composites ir.CompositeTypes
-	Functions  []Function
-	Entry      int // -1 for a program only used through direct invocation.
+	Records     []ir.Record
+	Enums       []ir.Enum
+	Composites  ir.CompositeTypes
+	Functions   []Function
+	HostImports []ir.HostImport
+	Entry       int // -1 for a program only used through direct invocation.
 }
 
 type ValidationError struct {
@@ -99,8 +102,9 @@ func Lower(input ir.Program) (Program, error) {
 	}
 	result := Program{
 		Entry: input.Entry, Records: ir.CloneRecords(input.Records), Enums: ir.CloneEnums(input.Enums),
-		Composites: slices.Clone(input.Composites),
-		Functions:  make([]Function, len(input.Functions)),
+		Composites:  slices.Clone(input.Composites),
+		Functions:   make([]Function, len(input.Functions)),
+		HostImports: slices.Clone(input.HostImports),
 	}
 	for index, fn := range input.Functions {
 		result.Functions[index] = lowerFunction(fn)
@@ -121,7 +125,7 @@ func lowerFunction(fn ir.Function) Function {
 			}
 			instruction := Instruction{Op: instructionOp(operation.Op), Source: operation.Source}
 			switch operation.Op {
-			case ir.Load, ir.Store, ir.Call:
+			case ir.Load, ir.Store, ir.Call, ir.HostCall:
 				instruction.Index = operation.Index
 			case ir.Const:
 				instruction.Kind, instruction.Int = operation.Type, operation.Int
@@ -179,12 +183,16 @@ func instructionOp(op ir.Op) Op {
 		ir.MakeList: MakeList, ir.ListAt: ListAt, ir.ListLength: ListLength,
 		ir.EnumConst: EnumConst, ir.EnumEqual: EnumEqual,
 		ir.MakeEnum: MakeEnum, ir.EnumIs: EnumIs, ir.EnumPayload: EnumPayload,
+		ir.HostCall: HostCall,
 	}[op]
 }
 
 // Validate checks all instruction encodings and runs typed stack and local
 // initialization analysis over every reachable control-flow edge.
 func Validate(program Program) error {
+	if err := ir.ValidateHostImports(program.HostImports); err != nil {
+		return &ValidationError{Detail: err.Error()}
+	}
 	if program.Entry < -1 || program.Entry >= len(program.Functions) || len(program.Functions) == 0 {
 		return &ValidationError{Detail: "invalid program entry or missing function"}
 	}
@@ -275,6 +283,12 @@ func validateFunctionEncoding(fn Function, program Program) error {
 			continue
 		case Load, Store:
 			limit = len(fn.Locals)
+		case HostCall:
+			if instruction.Index < 0 || instruction.Index >= len(program.HostImports) ||
+				instruction.Kind != 0 || instruction.Int != 0 || instruction.Bool || instruction.Text != "" {
+				return &ValidationError{Source: instruction.Source, Detail: "invalid host call operands"}
+			}
+			continue
 		case Call:
 			limit = len(program.Functions)
 		case Jump, JumpIfFalse:
@@ -501,6 +515,12 @@ func (s *flowState) apply(fn Function, program Program, instruction Instruction)
 		if !s.pop(ir.Bool) {
 			return badStack
 		}
+	case HostCall:
+		host := program.HostImports[instruction.Index]
+		if !s.pop(host.Parameter) {
+			return badStack
+		}
+		s.stack = append(s.stack, host.Result)
 	case Call:
 		callee := program.Functions[instruction.Index]
 		if len(s.stack) < len(callee.Params) {

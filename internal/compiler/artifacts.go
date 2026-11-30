@@ -45,7 +45,8 @@ func (v *VerifiedProgram) emitGo(executable bool) (string, error) {
 	var unsupportedForms map[ast.Expr]string
 	for _, module := range p.modules {
 		if unsupportedForms == nil && (len(module.EnumVariants) != 0 || len(module.EnumConstructors) != 0 ||
-			len(module.ResultConstructors) != 0 || len(module.ResultPropagations) != 0 || len(module.ExhaustiveMatches) != 0) {
+			len(module.ResultConstructors) != 0 || len(module.ResultPropagations) != 0 || len(module.ExhaustiveMatches) != 0 ||
+			len(module.HostCalls) != 0) {
 			unsupportedForms = make(map[ast.Expr]string)
 		}
 		for expr, variant := range module.EnumVariants {
@@ -61,6 +62,9 @@ func (v *VerifiedProgram) emitGo(executable bool) (string, error) {
 		}
 		for expr := range module.ResultPropagations {
 			unsupportedForms[expr] = "Result propagation"
+		}
+		for expr, descriptor := range module.HostCalls {
+			unsupportedForms[expr] = descriptor.Name
 		}
 		for expr := range module.ExhaustiveMatches {
 			// Preserve dormant payload-enum and Result match stubs.
@@ -93,11 +97,16 @@ func (v *VerifiedProgram) LowerVM() (ir.Program, error) {
 	if v == nil || v.verified == nil {
 		return ir.Program{}, ErrUnverifiedProgram
 	}
-	return lowering.LowerVM(v.verified.modules)
+	return lowering.LowerVM(v.verified.modules, v.verified.effects)
 }
 
 // RunVM validates and executes the captured program through the VM.
 func (v *VerifiedProgram) RunVM(output io.Writer, limits vm.Limits) error {
+	return v.RunVMWithInventory(output, limits, vm.InventoryAccess{})
+}
+
+// RunVMWithInventory executes verified source with a trusted, invocation-local inventory grant.
+func (v *VerifiedProgram) RunVMWithInventory(output io.Writer, limits vm.Limits, inventory vm.InventoryAccess) error {
 	program, err := v.LowerVM()
 	if err != nil {
 		return err
@@ -110,7 +119,7 @@ func (v *VerifiedProgram) RunVM(output io.Writer, limits vm.Limits) error {
 	if err != nil {
 		return err
 	}
-	return runtime.RunMain()
+	return runtime.RunMainWithInventory(inventory)
 }
 
 // ExportTools serializes the tool declarations in the captured program.

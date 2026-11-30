@@ -21,6 +21,7 @@ type binding struct {
 	ambiguous bool
 	println   bool
 	stdlibAI  bool
+	inventory bool
 	local     LocalBinding
 }
 

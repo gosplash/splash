@@ -8,6 +8,7 @@ import (
 	"gosplash.dev/splash/internal/ast"
 	"gosplash.dev/splash/internal/diagnostic"
 	"gosplash.dev/splash/internal/effects"
+	"gosplash.dev/splash/internal/hostops"
 	"gosplash.dev/splash/internal/lexer"
 	"gosplash.dev/splash/internal/parser"
 	"gosplash.dev/splash/internal/token"
@@ -23,6 +24,7 @@ type TypedFile struct {
 	// Call checking uses Types, where uninstantiated parameters are Unknown.
 	GenericSignatures  map[*ast.FunctionDecl]*types.FunctionType
 	FunctionReferences map[ast.Expr]*ast.FunctionDecl
+	HostCalls          map[*ast.CallExpr]hostops.Descriptor
 	EnumVariants       map[*ast.MemberExpr]EnumVariantRef
 	EnumConstructors   map[*ast.CallExpr]EnumVariantRef
 	ResultConstructors map[*ast.CallExpr]int
@@ -139,7 +141,12 @@ func (tc *TypeChecker) Check(file *ast.File) (*TypedFile, []diagnostic.Diagnosti
 
 // pass1: register all top-level declarations (handles forward references).
 func (tc *TypeChecker) pass1(file *ast.File, typed *TypedFile) {
+	usesAI := slices.ContainsFunc(file.Uses, func(use *ast.UseDecl) bool { return use.Path == "std/ai" })
 	for _, u := range file.Uses {
+		if usesAI && u.Path == hostops.InventoryModule && (u.Alias == "ai" || u.Alias == "AIError") {
+			tc.errorf(u.Pos(), "ambiguous imported name %q; choose an inventory alias distinct from std/ai", u.Alias)
+			continue
+		}
 		tc.processUseDecl(u)
 	}
 	typeNames := make(map[string]bool)
@@ -203,6 +210,8 @@ func (tc *TypeChecker) processUseDecl(u *ast.UseDecl) {
 		// Inject 'ai' as an AIAdapter instance and 'AIError' as a named type.
 		tc.globals.symbols["ai"] = binding{typ: types.Named("AIAdapter"), stdlibAI: true}
 		tc.globals.Set("AIError", types.Named("AIError"))
+	case hostops.InventoryModule:
+		tc.setImportedBinding(namespaceName(u, nil), binding{typ: types.Named("InventoryAdapter"), inventory: true})
 	default:
 		tc.loadUserModule(u)
 	}
@@ -324,7 +333,8 @@ func (tc *TypeChecker) injectModule(typed *TypedFile, u *ast.UseDecl) {
 // imports. Importing the same declaration through another alias is harmless.
 func (tc *TypeChecker) setImportedBinding(name string, next binding) {
 	previous := tc.globals.symbols[name]
-	next.ambiguous = previous.ambiguous || previous.imported != nil && previous.imported != next.imported
+	next.ambiguous = previous.ambiguous || previous.imported != nil && previous.imported != next.imported ||
+		previous.inventory && !next.inventory
 	tc.globals.symbols[name] = next
 }
 
@@ -666,6 +676,9 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 			if b.ambiguous {
 				tc.errorf(e.Pos(), "ambiguous imported name %q; use a qualified name or distinct import alias", e.Name)
 				result = types.Unknown
+			} else if b.inventory {
+				tc.hostErrorf(e.Pos(), "inventory namespace is not a value; call its lookup operation directly")
+				result = types.Unknown
 			} else {
 				result = b.typ
 				if b.function != nil {
@@ -828,6 +841,9 @@ func (tc *TypeChecker) checkExprInContext(expr ast.Expr, env *Env, typed *TypedF
 
 // checkCallExpr handles function calls, including constraint satisfaction for generic calls.
 func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile, typeParamEnv map[string]types.Type) types.Type {
+	if result, hostCall := tc.checkHostCall(e, env, typed, typeParamEnv); hostCall {
+		return result
+	}
 	// Model the compiler-provided adapter by binding identity. A user value
 	// with an AIAdapter type or the name ai carries no trusted effect contract.
 	if mem, ok := e.Callee.(*ast.MemberExpr); ok && mem.Member == "prompt" {
@@ -949,7 +965,7 @@ func (tc *TypeChecker) checkCallExpr(e *ast.CallExpr, env *Env, typed *TypedFile
 	return types.Void
 }
 
-func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]types.Type, reportAmbiguity bool) types.Type {
+func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]types.Type, reportTypeErrors bool) types.Type {
 	if expr == nil {
 		return types.Void
 	}
@@ -973,17 +989,17 @@ func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]
 			return types.Void
 		}
 		if e.Name == "List" && len(e.TypeArgs) == 1 {
-			return &types.ListType{Element: tc.resolveTypeExpr(e.TypeArgs[0], typeParams, reportAmbiguity)}
+			return &types.ListType{Element: tc.resolveTypeExpr(e.TypeArgs[0], typeParams, reportTypeErrors)}
 		}
 		if e.Name == "Result" && len(e.TypeArgs) == 2 {
 			result := &types.ResultType{
-				Ok:  tc.resolveTypeExpr(e.TypeArgs[0], typeParams, reportAmbiguity),
-				Err: tc.resolveTypeExpr(e.TypeArgs[1], typeParams, reportAmbiguity),
+				Ok:  tc.resolveTypeExpr(e.TypeArgs[0], typeParams, reportTypeErrors),
+				Err: tc.resolveTypeExpr(e.TypeArgs[1], typeParams, reportTypeErrors),
 			}
 			result.ErasedTypeArguments = !types.RetainsTypeArguments(e, result)
 			return result
 		}
-		if t := tc.resolveTypeName(e.Name, e.Pos(), reportAmbiguity); t != nil {
+		if t := tc.resolveTypeName(e.Name, e.Pos(), reportTypeErrors); t != nil {
 			if record, ok := t.(*types.NamedType); ok && record.Declaration != nil && len(e.TypeArgs) != 0 {
 				// Keep the original declaration type available for plain uses.
 				application := *record
@@ -994,15 +1010,15 @@ func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]
 		}
 		return types.Unknown
 	case *ast.OptionalTypeExpr:
-		inner := tc.resolveTypeExpr(e.Inner, typeParams, reportAmbiguity)
+		inner := tc.resolveTypeExpr(e.Inner, typeParams, reportTypeErrors)
 		return &types.OptionalType{Inner: inner}
 	case *ast.FnTypeExpr:
 		ft := &types.FunctionType{}
 		for _, p := range e.Params {
-			ft.Params = append(ft.Params, tc.resolveTypeExpr(p, typeParams, reportAmbiguity))
+			ft.Params = append(ft.Params, tc.resolveTypeExpr(p, typeParams, reportTypeErrors))
 		}
 		if e.ReturnType != nil {
-			ft.Return = tc.resolveTypeExpr(e.ReturnType, typeParams, reportAmbiguity)
+			ft.Return = tc.resolveTypeExpr(e.ReturnType, typeParams, reportTypeErrors)
 		} else {
 			ft.Return = types.Void
 		}
@@ -1011,15 +1027,21 @@ func (tc *TypeChecker) resolveTypeExpr(expr ast.TypeExpr, typeParams map[string]
 	return types.Unknown
 }
 
-func (tc *TypeChecker) resolveTypeName(name string, pos token.Position, reportAmbiguity bool) types.Type {
+func (tc *TypeChecker) resolveTypeName(name string, pos token.Position, reportTypeErrors bool) types.Type {
 	prefix, member, qualified := strings.Cut(name, ".")
 	b, ok := tc.globals.lookup(prefix)
 	if !ok {
 		return nil
 	}
 	if b.ambiguous {
-		if reportAmbiguity {
+		if reportTypeErrors {
 			tc.errorf(pos, "ambiguous imported name %q; use a qualified name or distinct import alias", name)
+		}
+		return nil
+	}
+	if b.inventory {
+		if reportTypeErrors {
+			tc.hostErrorf(pos, "inventory namespace is not a type")
 		}
 		return nil
 	}
