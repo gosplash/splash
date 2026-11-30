@@ -376,8 +376,9 @@ func TestSourceApprovalMetadataValidatedAtBothStages(t *testing.T) {
 		{"malformed capture digest", func(capture *string, _ *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
 			*capture = (*capture)[:len(*capture)-1] + "g"
 		}},
-		{"capture without gates", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
+		{"capture without gates", func(_ *string, gates *[]ir.SourceApprovalGate, owner *ir.SourceDeclaration) {
 			*gates = nil
+			*owner = ir.SourceDeclaration{}
 		}},
 		{"wrong parameter", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
 			(*gates)[0].Parameter = ir.Bool

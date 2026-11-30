@@ -366,7 +366,7 @@ func validateFlow(fn Function, program Program) error {
 		// Advance one working state through the block. Only entries need
 		// snapshots for joins and the fixed-point worklist.
 		for {
-			if err := next.apply(fn, program, fn.Code[pc]); err != nil {
+			if err := next.apply(&fn, program, fn.Code[pc]); err != nil {
 				return err
 			}
 			if pc+1 == len(fn.Code) || leaders[pc+1] {
@@ -416,7 +416,7 @@ func validateFlow(fn Function, program Program) error {
 	return nil
 }
 
-func (s *flowState) apply(fn Function, program Program, instruction Instruction) error {
+func (s *flowState) apply(fn *Function, program Program, instruction Instruction) error {
 	badStack := &ValidationError{Source: instruction.Source, Detail: "incorrect operand types or stack underflow"}
 	switch instruction.Op {
 	case Const, EnumConst:

@@ -188,14 +188,14 @@ func (runtime *Runtime) invoke(functionID int, args []Value, access HostAccess) 
 	if functionID < 0 || functionID >= len(runtime.program.Functions) {
 		return Value{}, &Error{Code: InvalidInvocation, Detail: "unknown function"}
 	}
-	fn := runtime.program.Functions[functionID]
+	fn := &runtime.program.Functions[functionID]
 	if err := runtime.checkArguments(fn, args); err != nil {
 		return Value{}, err
 	}
 	return runtime.run(functionID, fn, args, access)
 }
 
-func (runtime *Runtime) checkArguments(fn bytecode.Function, args []Value) error {
+func (runtime *Runtime) checkArguments(fn *bytecode.Function, args []Value) error {
 	if len(args) != len(fn.Params) {
 		return &Error{Code: InvalidInvocation, Source: fn.Source, Detail: "argument count does not match function signature"}
 	}
@@ -241,7 +241,7 @@ func (runtime *Runtime) checkArguments(fn bytecode.Function, args []Value) error
 	return nil
 }
 
-func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, access HostAccess) (_ Value, runErr error) {
+func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value, access HostAccess) (_ Value, runErr error) {
 	source := access.SourceApproval
 	if runtime.maxFrames < 1 {
 		runtime.auditSourceApproval(source, fn.SourceApproval, SourceBudgetExhausted)
@@ -272,7 +272,7 @@ func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, 
 	var dispatched uint64
 	for {
 		current := &frames[len(frames)-1]
-		active := runtime.program.Functions[current.function]
+		active := &runtime.program.Functions[current.function]
 		instruction := active.Code[current.pc]
 		fail := func(code ErrorCode, detail string) (Value, error) {
 			return Value{}, &Error{
@@ -281,7 +281,7 @@ func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, 
 		}
 		if dispatched == runtime.maxInstructions {
 			if instruction.Op == bytecode.Call {
-				callee := runtime.program.Functions[instruction.Index]
+				callee := &runtime.program.Functions[instruction.Index]
 				runtime.auditSourceApproval(source, callee.SourceApproval, SourceBudgetExhausted)
 			}
 			if instruction.Op == bytecode.HostCall {
@@ -463,7 +463,7 @@ func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, 
 				Kind: host.Result, optionalKind: host.Result, Int: result, present: present,
 			})
 		case bytecode.Call:
-			callee := runtime.program.Functions[instruction.Index]
+			callee := &runtime.program.Functions[instruction.Index]
 			if len(frames) >= runtime.maxFrames {
 				runtime.auditSourceApproval(source, callee.SourceApproval, SourceBudgetExhausted)
 				return fail(FrameLimit, "call frame exceeds budget")
@@ -501,7 +501,7 @@ func (runtime *Runtime) run(functionID int, fn bytecode.Function, args []Value, 
 	}
 }
 
-func makeFrame(id int, function bytecode.Function, args []Value) frame {
+func makeFrame(id int, function *bytecode.Function, args []Value) frame {
 	locals := make([]Value, len(function.Locals))
 	copy(locals, args)
 	return frame{function: id, locals: locals}
