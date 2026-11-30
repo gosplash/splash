@@ -102,7 +102,7 @@ On Android 7.x, the probe consumes the single known Bionic advisory about the PI
 
 ## Run the Android arm64 APK probe
 
-Use the same emulator, C toolchain and host compiler as the native probe. Supply Android SDK Platform 35's `android.jar`, Build Tools 35.0.0 and a local JDK with `javac`, `keytool` and native access support. The tested JDK is Temurin 25.
+Use the same emulator, C toolchain and host compiler as the native probe. Supply Android SDK Platform 35's `android.jar`, Build Tools 35.0.0 and a local JDK with `javac`, `keytool` and native access support. The tested JDK is Temurin 25. Pass `--aar /absolute/path/to/splash-android-arm64.aar` to grade an existing library archive. The command builds one locally when the flag is omitted.
 
 ```sh
 python3 -B bindings/android/apk_conformance.py /absolute/path/to/splash \
@@ -111,4 +111,35 @@ python3 -B bindings/android/apk_conformance.py /absolute/path/to/splash \
   --build-tools "$ANDROID_SDK_ROOT/build-tools/35.0.0" --java-home "$JAVA_HOME"
 ```
 
-The command builds a single debug APK with the ARM64 runtime and JNI bridge, aligns the uncompressed libraries at 16 KiB, and verifies the APK signature before installation. It uses a randomly named package and a temporary local signing key. It installs and runs the app as Android user 0, reads back the exact bytes staged in the app's private directory, and grades nonce-bound instrumentation receipts with the same Warehouse, invoice and lifecycle oracles. The temporary package is uninstalled after replay. This is closed-profile conformance in an emulator app process. Physical Android testing and a distributable JNI or AAR binding remain separate gates. [Android instrumentation CLI](https://developer.android.com/studio/test/command-line) · [Zipalign](https://developer.android.com/tools/zipalign)
+The debug APK compiles against the AAR classes and packages the archive's exact ARM64 libraries. The command verifies the APK signature and 16 KiB ZIP alignment before installing it as Android user 0 under a randomly generated package name. It reads back the exact bytecode staged in the app's private directory, grades nonce-bound results with the Warehouse, invoice and lifecycle oracles, and removes the temporary app after replay. Physical Android testing remains a separate gate. [Android instrumentation CLI](https://developer.android.com/studio/test/command-line) · [Zipalign](https://developer.android.com/tools/zipalign)
+
+## Build and consume the closed Android library
+
+Build the AAR with the local Go toolchain, Android NDK r28 or newer LLVM host binaries, and a JDK with `javac`. The producer verifies the ARM64 target, Android API 24 identification note, and 16 KiB load-segment alignment. NDK r30 and Temurin 25 are the verified configuration. [Android NDK alignment guidance](https://developer.android.com/guide/practices/page-sizes#compile-your-app-with-16kb-alignment)
+
+```sh
+python3 -B bindings/android/package_aar.py \
+  --ndk-bin "$NDK_BIN" --java-home "$JAVA_HOME" \
+  --output /absolute/path/to/splash-android-arm64.aar
+```
+
+Add the archive to an Android application that targets `arm64-v8a` and has a minimum SDK of 24. For Gradle, copy the file to the app module's `libs` directory.
+
+```kotlin
+dependencies {
+    implementation(files("libs/splash-android-arm64.aar"))
+}
+```
+
+The Java API runs one closed artifact synchronously. Each call owns its native handles and returns independent copies of output and diagnostic bytes. Artifact input must be nonempty and at most 256 KiB. An admitted invocation returns exit code 0 on success and 1 on VM fault or cancellation. A nonempty artifact rejected by the VM also returns 1. The AAR includes consumer rules for the native entry point and result constructor.
+
+```java
+import dev.gosplash.android.ClosedVm;
+
+ClosedVm.Result result = ClosedVm.run(artifactBytes);
+if (result.exitCode() == 0) {
+    byte[] output = result.output();
+}
+```
+
+Use `ClosedVm.Limits.defaults()` with the `run(byte[], Limits, boolean)` overload to set resource limits or pre-cancel the invocation. Output and diagnostic bytes use the VM's representation. Establish publisher provenance for an AAR and provenance for each bytecode artifact before using them as trusted application inputs. [Android library packaging](https://developer.android.com/studio/projects/android-library)

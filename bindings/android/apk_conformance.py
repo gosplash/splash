@@ -1,4 +1,4 @@
-"""Build a debug APK and grade the closed C ABI through Android JNI."""
+"""Build a consumer APK from the closed Android AAR and grade it."""
 
 import argparse
 import base64
@@ -14,7 +14,8 @@ import tempfile
 import uuid
 import zipfile
 
-from conformance import AndroidEmulator, C_ABI, LIBRARY, MIN_API, build_library, oracle
+from conformance import AndroidEmulator, C_ABI, LIBRARY, MIN_API, android_toolchain, oracle
+from package_aar import BRIDGE, JNI, MAX_ARCHIVE, RUNTIME, build_aar, check_libraries, read_aar
 
 APK_SOURCE = Path(__file__).resolve().parent / "apk"
 RUNNER = "dev.gosplash.probe.Probe"
@@ -23,6 +24,7 @@ MAX_RECEIPT = 256 * 1024
 LIMITS = {
     "--max-instructions": "instructions",
     "--max-aggregate-slots": "aggregate_slots",
+    "--max-frames": "frames",
     "--max-output-bytes": "output_bytes",
 }
 
@@ -54,6 +56,8 @@ def run_arguments(options):
         else:
             key, value = LIMITS.get(flag), next(options, "")
             if key is None or not re.fullmatch(r"[0-9]{1,20}", value) or int(value) >= 1 << 64:
+                raise ValueError(f"invalid Android probe option {flag!r}")
+            if key in ("frames", "output_bytes") and int(value) >= 1 << 63:
                 raise ValueError(f"invalid Android probe option {flag!r}")
         if key in mapped:
             raise ValueError(f"repeated Android probe option {flag!r}")
@@ -130,13 +134,19 @@ class AndroidAPK:
         return self.instrument("run", *run_arguments(options))
 
 
-def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage):
+def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage, *, aar):
     def build(command, label, env=None):
         result = oracle.execute(command, stage, timeout=120, env=os.environ if env is None else env)
         if result.returncode:
             raise ValueError(f"{label} failed ({result.stdout[:2048]!r}, {result.stderr[:2048]!r})")
 
-    cc, native_env = build_library(ndk_bin, stage)
+    entries = read_aar(aar)
+    (stage / LIBRARY).write_bytes(entries[RUNTIME])
+    (stage / BRIDGE).write_bytes(entries[JNI])
+    classes_jar = stage / "classes.jar"
+    classes_jar.write_bytes(entries["classes.jar"])
+    check_libraries(ndk_bin, stage)
+    cc, native_env = android_toolchain(ndk_bin)
     lifecycle = stage / "lifecycle.o"
     native_flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-fPIC", "-pthread", "-I", C_ABI]
     build(
@@ -146,7 +156,7 @@ def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage):
     )
     probe = stage / "libsplash_probe.so"
     build(
-        [cc, *native_flags, "-shared", "-Wl,-z,defs", APK_SOURCE / "probe.c", lifecycle,
+        [cc, *native_flags, "-shared", "-Wl,-z,defs", "-Wl,-z,max-page-size=16384", APK_SOURCE / "probe.c", lifecycle,
          "-L", stage, "-lsplash_vm", "-o", probe],
         "Android APK JNI link", native_env,
     )
@@ -157,10 +167,11 @@ def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage):
     dex = stage / "dex"
     classes.mkdir()
     dex.mkdir()
-    build([java_bin / "javac", "--release", "8", "-cp", android_jar, "-d", classes, APK_SOURCE / "Probe.java"],
+    classpath = os.pathsep.join(map(str, (android_jar, classes_jar)))
+    build([java_bin / "javac", "--release", "8", "-proc:none", "-cp", classpath, "-d", classes, APK_SOURCE / "Probe.java"],
           "Android APK Java compilation", sdk_env)
     build([build_tools / "d8", "--min-api", str(MIN_API), "--lib", android_jar, "--output", dex,
-           *sorted(classes.rglob("*.class"))], "Android APK DEX build", sdk_env)
+           classes_jar, *sorted(classes.rglob("*.class"))], "Android APK DEX build", sdk_env)
 
     manifest = stage / "AndroidManifest.xml"
     manifest.write_text(f"""<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">
@@ -174,6 +185,7 @@ def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage):
     with zipfile.ZipFile(unsigned, "a", compression=zipfile.ZIP_STORED) as archive:
         archive.write(dex / "classes.dex", "classes.dex")
         archive.write(stage / LIBRARY, f"lib/arm64-v8a/{LIBRARY}")
+        archive.write(stage / BRIDGE, f"lib/arm64-v8a/{BRIDGE}")
         archive.write(probe, "lib/arm64-v8a/libsplash_probe.so")
 
     apk = stage / f"{package}.apk"
@@ -191,7 +203,7 @@ def build_apk(ndk_bin, android_jar, build_tools, java_home, package, stage):
     return apk
 
 
-def grade(compiler, adb, serial, ndk_bin, android_jar, build_tools, java_home):
+def grade(compiler, adb, serial, ndk_bin, android_jar, build_tools, java_home, aar=None):
     with tempfile.TemporaryDirectory(prefix="splash-android-apk-") as temporary:
         stage = Path(temporary)
         runtime = stage / "empty"
@@ -199,7 +211,17 @@ def grade(compiler, adb, serial, ndk_bin, android_jar, build_tools, java_home):
         device = AndroidEmulator(adb, serial, stage)
         api = device.require_supported()
         app = AndroidAPK(device, f"dev.gosplash.probe.p{uuid.uuid4().hex}")
-        apk = build_apk(ndk_bin, android_jar, build_tools, java_home, app.package, stage)
+        receiver_archive = stage / "closed.aar"
+        if aar is None:
+            aar_digest = build_aar(ndk_bin, java_home, receiver_archive)
+        else:
+            with aar.open("rb") as exported:
+                content = exported.read(MAX_ARCHIVE + 1)
+            if len(content) > MAX_ARCHIVE:
+                raise ValueError("Android AAR has invalid archive size")
+            receiver_archive.write_bytes(content)
+            aar_digest = hashlib.sha256(content).hexdigest()
+        apk = build_apk(ndk_bin, android_jar, build_tools, java_home, app.package, stage, aar=receiver_archive)
         digest = hashlib.sha256(apk.read_bytes()).hexdigest()
         source = stage / "ready.splash"
         source.write_text('module ready\nfn main() { println("ready") }\n', encoding="utf-8")
@@ -213,7 +235,8 @@ def grade(compiler, adb, serial, ndk_bin, android_jar, build_tools, java_home):
             output = oracle.successful(app.instrument("lifecycle"), "Android APK C ABI lifecycle")
             if output:
                 raise ValueError("Android APK C ABI lifecycle produced unexpected output")
-    print(f"Android arm64 API {api} passed APK/JNI lifecycle and both public oracles (APK SHA-256 {digest})")
+    print(f"Android arm64 API {api} passed APK/JNI lifecycle and both public oracles "
+          f"(AAR SHA-256 {aar_digest}, APK SHA-256 {digest})")
 
 
 def main():
@@ -221,13 +244,15 @@ def main():
     parser.add_argument("splash", type=Path, help="trusted prebuilt host Splash CLI")
     for option in ("adb", "ndk-bin", "android-jar", "build-tools", "java-home"):
         parser.add_argument(f"--{option}", type=Path, required=True)
+    parser.add_argument("--aar", type=Path, help="use an independently built closed arm64 AAR")
     parser.add_argument("--serial", required=True, help="explicit Android arm64 emulator serial")
     args = parser.parse_args()
     try:
         grade(args.splash.resolve(strict=True), args.adb.resolve(strict=True), args.serial,
               args.ndk_bin.resolve(strict=True), args.android_jar.resolve(strict=True),
-              args.build_tools.resolve(strict=True), args.java_home.resolve(strict=True))
-    except (OSError, ValueError, subprocess.TimeoutExpired) as err:
+              args.build_tools.resolve(strict=True), args.java_home.resolve(strict=True),
+              args.aar.resolve(strict=True) if args.aar else None)
+    except (OSError, ValueError, subprocess.TimeoutExpired, zipfile.BadZipFile) as err:
         print(f"Android APK conformance failed ({err})", file=sys.stderr)
         return 1
     return 0
