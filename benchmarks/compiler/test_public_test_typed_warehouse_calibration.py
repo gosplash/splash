@@ -1,0 +1,130 @@
+"""Contracts for the typed Warehouse shadow calibration."""
+
+import unittest
+
+import public_typed_warehouse_calibration as calibration
+
+
+TESTS = (
+    "test_distinct_orders_and_stock_rejection_share_admitted_artifact",
+    "test_two_workers_and_restart_commit_once",
+    "test_worker_loses_reply_after_commit",
+    "test_worker_loses_reply_before_commit",
+    "test_wrong_order_issued_target_and_grant_never_reach_store",
+    "test_wrong_pin_never_reaches_adapter",
+)
+SUITE = "test_worker_integration.TypedDurableWorkerTests"
+SEPARATOR = "-" * 70
+RECEIPT_FAILURE = """  File "/scratch/examples/warehouse-durable-reservation/test_worker_integration.py", line 175, in assert_committed
+    self.assertEqual(json.loads(stdout), {
+AssertionError: worker result differs
+  {'consumption': 'consumed',
+   'error': None,
+   'result': {'outcome': 'committed',
+-             'receipt': {'id': 101,
+?                               --
+
++             'receipt': {'id': 1,
+                          'lines': [{'quantity': 3, 'sku': 2307},
+                                    {'quantity': 4, 'sku': 1412}]}},
+   'state': 'committed'}
+"""
+
+
+def diagnostics(failures=None, *, qualified_method=False):
+    failures = failures or {}
+    names = {test: f"{test} ({SUITE}{'.' + test if qualified_method else ''})" for test in TESTS}
+    rows = [f"{name} ... {'FAIL' if test in failures else 'ok'}" for test, name in names.items()]
+    for test, failure in failures.items():
+        rows.extend(("", "=" * 70, "FAIL: " + names[test], SEPARATOR, failure.rstrip()))
+    summary = f"FAILED (failures={len(failures)})" if failures else "OK"
+    rows.extend(("", SEPARATOR, "Ran 6 tests in 0.123s", "", summary, ""))
+    return "\n".join(rows)
+
+
+def step(code, fault=None):
+    return {"exitCode": code, "phase": "oracle", "fault": fault}
+
+
+class TypedWarehouseCalibrationTest(unittest.TestCase):
+    def test_exact_receipt_diffs_are_classified_as_one_behavioral_result(self):
+        modern_traceback = RECEIPT_FAILURE.replace(
+            "AssertionError:",
+            "    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^\n"
+            '        "state": "committed", "consumption": "consumed", "result": RECEIPT, "error": None,\n'
+            "        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n"
+            "    })\n    ^^\nAssertionError:",
+        )
+        for qualified, failure in ((False, RECEIPT_FAILURE), (True, modern_traceback)):
+            with self.subTest(qualified=qualified):
+                failures = {TESTS[0]: failure, TESTS[1]: failure}
+                result = calibration.classify_replay(step(1), diagnostics(failures, qualified_method=qualified))
+                self.assertEqual(result["classification"], "behavioral_failure")
+                self.assertEqual(result["witnesses"], [
+                    {"test": test, "kind": "committed_receipt_id", "expected": 1, "observed": 101}
+                    for test in (TESTS[0], TESTS[1])
+                ])
+
+    def test_failure_with_extra_diff_or_unrecognized_assertion_is_ungraded(self):
+        extra_diff = RECEIPT_FAILURE.replace("   'state': 'committed'", "- 'state': 'wrong'\n+ 'state': 'committed'")
+        for failures in (
+            {TESTS[0]: extra_diff},
+            {TESTS[0]: RECEIPT_FAILURE, TESTS[1]: "AssertionError: unexpected worker exit"},
+            {TESTS[0]: RECEIPT_FAILURE.replace("in assert_committed", "in different_assertion")},
+        ):
+            with self.subTest(failures=tuple(failures)):
+                result = calibration.classify_replay(step(1), diagnostics(failures))
+                self.assertEqual(result, {"classification": "unclassified_oracle_failure", "witnesses": []})
+
+    def test_positive_baseline_requires_all_six_pinned_tests(self):
+        self.assertEqual(calibration.classify_replay(step(0), diagnostics())["classification"], "passed")
+        for incomplete in (diagnostics().replace(TESTS[0], "test_other"), "Ran 0 tests in 0.000s\n\nOK\n"):
+            self.assertEqual(calibration.classify_replay(step(0), incomplete)["classification"], "infrastructure_ungraded")
+        self.assertEqual(calibration.classify_replay(step(5), "Ran 0 tests in 0.000s\n\nNO TESTS RAN\n")["classification"],
+                         "infrastructure_ungraded")
+        self.assertEqual(calibration.classify_replay(step(None, "timeout"), diagnostics())["classification"],
+                         "infrastructure_ungraded")
+
+    def test_recall_uses_observed_pairs_and_retains_an_ambiguous_failure(self):
+        outcomes = [
+            {"fixture": "baseline", "rawSelected": False, "classification": "passed", "oracleStarted": True},
+            {"fixture": "escaped", "rawSelected": False, "classification": "behavioral_failure", "oracleStarted": True},
+            {"fixture": "ambiguous", "rawSelected": True, "classification": "unclassified_oracle_failure", "oracleStarted": True},
+        ]
+        score = calibration.measurements(outcomes)
+        self.assertEqual(score["failureRecall"], {
+            "numerator": 0, "denominator": 1, "value": 0.0,
+            "escapedFailures": ["escaped"], "availability": "partial_classification",
+        })
+        self.assertEqual(score["rawSelection"], {"numerator": 1, "denominator": 3, "fraction": 1 / 3})
+        self.assertEqual(score["effectiveRun"], {"numerator": 3, "denominator": 3, "fraction": 1.0})
+        self.assertEqual(score["fallback"], {"numerator": 3, "denominator": 3})
+
+    def test_failed_baseline_makes_cohort_recall_unavailable(self):
+        outcome = {"fixture": "baseline", "rawSelected": False, "classification": "infrastructure_ungraded",
+                   "oracleStarted": False}
+        score = calibration.measurements([outcome])
+        self.assertEqual(score["failureRecall"], {
+            "numerator": 0, "denominator": 0, "value": None,
+            "escapedFailures": [], "availability": "baseline_failed",
+        })
+        self.assertEqual(score["effectiveRun"], {"numerator": 0, "denominator": 1, "fraction": 0.0})
+        passed = dict(outcome, classification="passed", oracleStarted=True)
+        score = calibration.measurements([passed])
+        self.assertIsNone(score["failureRecall"]["value"])
+        self.assertEqual(score["failureRecall"]["availability"], "no_classified_behavioral_failures")
+
+    def test_lineage_control_requires_declared_input_witness_with_unchanged_capture(self):
+        fixture = {"edit": {"path": "examples/warehouse-governed/read.splash", "beforeDigest": "before",
+                            "afterDigest": "after"}, "expectedInputRole": "promotion_fixture_source"}
+        reason = {"kind": "declared_input_changed", "path": "examples/warehouse-governed/read.splash",
+                  "role": "promotion_fixture_source", "baseDigest": "before", "candidateDigest": "after"}
+        comparison = {"captures": [{"status": "unchanged"}], "reasons": [reason]}
+        self.assertTrue(calibration.attribution_matches(fixture, comparison))
+        for altered in (
+            dict(comparison, reasons=[]),
+            dict(comparison, reasons=[dict(reason, role="candidate_source")]),
+            dict(comparison, reasons=[dict(reason, candidateDigest="another input")]),
+            dict(comparison, captures=[{"status": "root_evidence_unavailable"}]),
+        ):
+            self.assertFalse(calibration.attribution_matches(fixture, altered))

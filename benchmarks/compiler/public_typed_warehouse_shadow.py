@@ -102,12 +102,16 @@ def typed_lane(repo, compiler, stage):
     return attributed
 
 
-def replay_typed(recipe, candidate, output):
+def run_typed_command(recipe, candidate, output, label):
     argv = [sys.executable, *recipe["argv"][1:]]
-    step, diagnostics = run_command(
+    return run_command(
         argv, candidate / recipe["directory"], {**os.environ, **recipe["environmentOverrides"]},
-        output, "typed-worker", phase="oracle",
+        output, label, phase="oracle",
     )
+
+
+def replay_typed(recipe, candidate, output):
+    step, diagnostics = run_typed_command(recipe, candidate, output, "typed-worker")
     # Python 3.14 returns exit 5 for an empty selection. Older versions return 0.
     if step["fault"] is not None or (
         step["exitCode"] == 5 and re.search(r"(?m)^Ran 0 tests in ", diagnostics)

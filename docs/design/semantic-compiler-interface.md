@@ -412,6 +412,20 @@ The primary recall denominator consists of classified behavioral failures observ
 
 Replay with `--limit 1` to verify exact root membership when the general impact list is truncated. In the CV-003 control, the one-row list omitted both Invoice callers and reduced measured raw recall from 6/6 to 4/6. Exact membership addresses that projection gap. Source-graph uncertainty and open-world execution evidence still require fallback, and all four public lanes remain required. The public fixture families cover body-only arithmetic, removed and rebound calls, record layout and VM limits, fixture-only changes, detached synthetic state, source-policy rejection, an outside-attribution command, and a surviving mutant detected by the separate sentinel.
 
+## Local typed Warehouse shadow calibration
+
+Run the opt-in calibration with a trusted compiler that supports exact impact roots.
+
+```sh
+python3 -B benchmarks/compiler/public_typed_warehouse_calibration.py \
+  --splash /absolute/path/to/splash \
+  --output /absolute/path/to/a/new/evidence-directory
+```
+
+The separate fixture manifest pins the public snapshot and the bytes of two edits. A comment in `read.splash` changes the synthetic promotion tree and leaves the typed capture unchanged. A worker fixture changes the receipt ID in its reported JSON. The worker suite compares that report with its literal receipt. The runner records the observed receipt assertion. A failure during setup or an ambiguous result leaves the outcome ungraded.
+
+The runner writes `proposals.json` before replay and binds its digest and the fixture snapshots to `outcomes.json`. The clean baseline must pass all six typed tests before candidate replay starts. Each snapshot contributes one command pair to raw selection and effective run. Each classified candidate failure contributes one pair to recall. The calibration keeps full replay and fallback required, including for an empty raw proposal. These observations cover the typed fixtures in this manifest.
+
 ## Local closed pure-VM shadow evidence
 
 The closed lane exercises one controlled whole-program verification obligation. The rest of the public suite keeps its full-run requirements. Build a compiler from a trusted checkout, then run the independent launcher to stage the fixed public controls and retain matched evidence.

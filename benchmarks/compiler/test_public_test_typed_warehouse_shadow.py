@@ -4,11 +4,14 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from public_shadow_experiment import run_command
 from public_test_attribution import ROOT, canonical_identity, compiler_report
+from public_typed_warehouse_calibration import run_calibration
 from public_typed_warehouse_shadow import replay_typed, run_sidecar, typed_lane
 
 
@@ -149,6 +152,29 @@ class TypedWarehouseShadowTest(unittest.TestCase):
         with patch("public_typed_warehouse_shadow.run_command", return_value=(step, diagnostics)):
             replay = replay_typed(recipe, self.checkout, self.root)
         self.assertEqual(replay["status"], "infrastructure_ungraded")
+
+    def test_calibration_baseline_failure_keeps_the_frozen_cohort(self):
+        output = self.root / "calibration"
+
+        def empty_selection(_recipe, candidate, directory, name):
+            self.assertEqual(name, "baseline")
+            self.assertEqual(len(json.loads((directory / "proposals.json").read_bytes())["fixtures"]), 3)
+            return run_command(
+                [sys.executable, "-c", "import sys; print('Ran 0 tests in 0.000s', file=sys.stderr)"],
+                candidate, None, directory, name, phase="oracle",
+            )
+
+        with patch("public_typed_warehouse_calibration.run_typed_command", side_effect=empty_selection):
+            result = run_calibration(ROOT, self.compiler, output)
+        scores = result["measurements"]
+        self.assertEqual(scores["failureRecall"]["availability"], "baseline_failed")
+        self.assertIsNone(scores["failureRecall"]["value"])
+        self.assertEqual(scores["rawSelection"], {"numerator": 2, "denominator": 3, "fraction": 2 / 3})
+        self.assertEqual(scores["effectiveRun"], {"numerator": 1, "denominator": 3, "fraction": 1 / 3})
+        self.assertEqual(scores["fallback"], {"numerator": 3, "denominator": 3})
+        self.assertEqual(scores["notRun"], 2)
+        self.assertEqual([row["classification"] for row in result["outcomes"]],
+                         ["infrastructure_ungraded", "not_run", "not_run"])
 
     def test_output_refuses_existing_paths_and_checkout_paths(self):
         for output in (self.checkout / "cannot-write", self.root):
