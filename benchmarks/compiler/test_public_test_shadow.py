@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 import public_shadow_experiment as experiment
+import public_test_shadow as shadow
 
 from public_test_attribution import INVOICE_GRADER, INVOICE_REFERENCE, ROOT, build_report
 from public_shadow_experiment import NATIVE_MONITOR, SURVIVOR_PROBE, classify, expected_matches, measurements, replay_lane
@@ -73,10 +74,13 @@ class PublicTestShadowTest(unittest.TestCase):
     def test_scope_only_widening_is_not_a_checked_dependency(self):
         source = self.candidate / INVOICE_REFERENCE
         source.write_bytes(source.read_bytes() + b"\n// Comment after the declarations\n")
-        report = self.proposal([INVOICE_REFERENCE])
-        self.assertEqual(report["rawSelected"], [])
-        self.assertIn("impact_coverage_incomplete", report["fallback"]["causes"])
-        self.assertEqual(report["effectiveSuite"], TEST_IDS)
+        for mode in ("exact", "projection"):
+            with self.subTest(root_evidence=mode):
+                report = self.proposal([INVOICE_REFERENCE], root_evidence=mode)
+                self.assertEqual(report["rawSelected"], [])
+                self.assertIn("impact_coverage_incomplete", report["fallback"]["causes"])
+                self.assertIn("impact_root_only_coverage_widening", report["fallback"]["causes"])
+                self.assertEqual(report["effectiveSuite"], TEST_IDS)
 
     def test_actual_warehouse_analysis_failure_matches_the_rejected_capture(self):
         entry = "examples/warehouse-vm2/main.splash"
@@ -111,11 +115,57 @@ class PublicTestShadowTest(unittest.TestCase):
         self.assertNotEqual(reason["baseDigest"], reason["candidateDigest"])
         self.assertEqual(test["captures"][0]["status"], "unchanged")
 
-    def test_truncated_impact_never_justifies_excluding_the_root(self):
+    def test_truncated_impact_preserves_exact_invoice_roots_and_full_fallback(self):
         self.edit(INVOICE_REFERENCE, "+ 50", "+ 49")
         report = self.proposal([INVOICE_REFERENCE], limit=1)
-        self.assertEqual(report["rawSelected"], [])
+        self.assertEqual(report["rawSelected"], INVOICE_IDS)
         self.assertIn("impact_projection_truncated", report["fallback"]["causes"])
+        self.assertEqual(report["effectiveSuite"], TEST_IDS)
+        for test in report["tests"][:2]:
+            root = test["captures"][0]["exactRoot"]
+            self.assertTrue(root["base"]["complete"])
+            self.assertTrue(root["candidate"]["complete"])
+
+    def test_projection_mode_preserves_the_captured_legacy_cutoff(self):
+        self.edit(INVOICE_REFERENCE, "+ 50", "+ 49")
+        full = self.proposal([INVOICE_REFERENCE], root_evidence="projection")
+        self.assertEqual(full["rootEvidence"], "projection")
+        self.assertEqual(full["rawSelected"], INVOICE_IDS)
+        self.assertEqual(full["tests"][0]["reasons"][0]["captures"], ["base", "candidate"])
+        self.assertNotIn("exactRoot", full["tests"][0]["captures"][0])
+
+        limited = self.proposal([INVOICE_REFERENCE], limit=1, root_evidence="projection")
+        self.assertEqual(limited["rootEvidence"], "projection")
+        self.assertEqual(limited["rawSelected"], [])
+        self.assertEqual(limited["effectiveSuite"], TEST_IDS)
+        self.assertIn("impact_projection_truncated", limited["fallback"]["causes"])
+
+    def test_exact_capability_requires_a_genuine_root_beyond_the_prefix(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            shadow.require_exact_root_capability(self.compiler, directory / "exact")
+            compiler_report = shadow.compiler_report
+
+            def projection_only(compiler, directory, arguments):
+                return compiler_report(compiler, directory, arguments[:6])
+
+            with mock.patch.object(shadow, "compiler_report", side_effect=projection_only):
+                with self.assertRaisesRegex(ValueError, "did not supply exact impact root evidence"):
+                    shadow.require_exact_root_capability(self.compiler, directory / "projection")
+
+    def test_exact_root_must_echo_the_checked_owner(self):
+        self.edit(INVOICE_REFERENCE, "+ 50", "+ 49")
+        compiler_report = shadow.compiler_report
+
+        def wrong_owner(compiler, directory, arguments):
+            status, report = compiler_report(compiler, directory, arguments)
+            report["result"]["root"]["declaration"]["path"] = "other.splash"
+            return status, report
+
+        with mock.patch.object(shadow, "compiler_report", side_effect=wrong_owner):
+            report = self.proposal([INVOICE_REFERENCE])
+        self.assertEqual(report["rawSelected"], [])
+        self.assertIn("impact_root_evidence_mismatch", report["fallback"]["causes"])
         self.assertEqual(report["effectiveSuite"], TEST_IDS)
 
     def test_captured_identity_must_match_the_impact_replay(self):
@@ -254,6 +304,31 @@ class ShadowScoringTest(unittest.TestCase):
                          "source_policy_rejected")
         self.assertEqual(classify(GOVERNED, step, "read.splash verification: unrelated failure", captures),
                          "unclassified_oracle_failure")
+
+    def test_governed_replay_uses_the_embedded_compiler_outcome(self):
+        inspected = [{
+            "entry": "commit.splash", "candidateVerification": {
+                "status": "rejected", "diagnosticCodes": ["POLICY_VIOLATION"],
+            },
+        }]
+        recipe = {"testId": GOVERNED, "commands": [{
+            "argv": ["oracle"], "directory": ".", "environmentOverrides": {},
+        }]}
+        step = {"phase": "oracle", "fault": None, "exitCode": 1, "elapsedNs": 1}
+        cases = (
+            ("verification: safety verification indeterminate", "source_indeterminate", "indeterminate", "disagrees"),
+            ("analysis: type errors", "source_rejected", "rejected", "agrees"),
+        )
+        for stderr, want, status, comparison in cases:
+            with self.subTest(stderr=stderr):
+                diagnostic = "commit.splash " + stderr + " ([])\n"
+                with mock.patch.object(experiment, "run_command", return_value=(step, diagnostic)):
+                    actual, _ = replay_lane(recipe, Path("."), {}, {}, Path("."), "governed", inspected)
+                self.assertEqual(actual["classification"], want)
+                self.assertEqual(actual["governedSourceObservation"], {
+                    "entry": "commit.splash", "phase": stderr.split(":")[0], "status": status,
+                    "inspectionStatus": "rejected", "inspectionStatusAgreement": comparison,
+                })
 
     def test_source_indeterminate_requires_evidence_at_the_failure_boundary(self):
         step = {"phase": "oracle", "fault": None, "exitCode": 2}

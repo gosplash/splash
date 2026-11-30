@@ -81,6 +81,7 @@ type ImpactReport struct {
 	Changes           []ImpactChange         `json:"changes"`
 	SourceChanges     []ImpactSourceChange   `json:"sourceChanges"`
 	Affected          []ImpactAffected       `json:"affected"`
+	Root              *ImpactRootEvidence    `json:"root,omitempty"`
 	Coverage          ImpactCoverage         `json:"coverage"`
 	Projection        ImpactProjection       `json:"projection"`
 	Authority         *ImpactAuthorityReport `json:"authority"`
@@ -95,6 +96,19 @@ func compareImpactIDs(a, b ImpactDeclarationID) int {
 // cannot verify them. Authority comparison is available only when both
 // verified handles authorize those exact captures.
 func CompareImpact(base, candidate *AnalyzedProgram, baseVerified, candidateVerified *VerifiedProgram, limit int) (ImpactReport, error) {
+	return compareImpact(base, candidate, baseVerified, candidateVerified, limit, nil)
+}
+
+// CompareImpactWithRoot also reports exact function membership in each
+// capture. The caller supplies the canonical path, module, and name.
+func CompareImpactWithRoot(base, candidate *AnalyzedProgram, baseVerified, candidateVerified *VerifiedProgram, limit int, root AuthorityFunctionID) (ImpactReport, error) {
+	if root.Path == "" || root.Name == "" {
+		return ImpactReport{}, errors.New("impact root requires a path and function name")
+	}
+	return compareImpact(base, candidate, baseVerified, candidateVerified, limit, &root)
+}
+
+func compareImpact(base, candidate *AnalyzedProgram, baseVerified, candidateVerified *VerifiedProgram, limit int, root *AuthorityFunctionID) (ImpactReport, error) {
 	if base == nil || base.snapshot == nil || candidate == nil || candidate.snapshot == nil {
 		return ImpactReport{}, ErrInvalidAnalysis
 	}
@@ -130,6 +144,14 @@ func CompareImpact(base, candidate *AnalyzedProgram, baseVerified, candidateVeri
 	ordered := slices.SortedFunc(maps.Keys(affected), compareImpactIDs)
 	for _, id := range ordered[:min(limit, len(ordered))] {
 		report.Affected = append(report.Affected, ImpactAffected{Declaration: id, Reasons: affected[id]})
+	}
+	if root != nil {
+		id := ImpactDeclarationID{AuthorityFunctionID: *root, Kind: "function"}
+		report.Root = &ImpactRootEvidence{
+			Declaration: id,
+			Base:        before.rootEvidence(id, "base", baseCoverage.Complete, affected[id]),
+			Candidate:   after.rootEvidence(id, "candidate", candidateCoverage.Complete, affected[id]),
+		}
 	}
 	if baseVerified != nil && candidateVerified != nil {
 		comparison, err := CompareSemanticAuthority(baseVerified, candidateVerified)

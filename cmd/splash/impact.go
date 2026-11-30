@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 
 	"gosplash.dev/splash/internal/compiler"
 )
@@ -34,10 +35,11 @@ func projectImpactCapture(report checkReport, limit int) impactCaptureReport {
 
 func runImpactCommand(args []string, output io.Writer) (bool, error) {
 	if len(args) < 3 || args[0] == "" || args[1] == "" || args[2] != "--json" {
-		return false, errors.New("usage: splash impact <base.splash> <candidate.splash> --json [--limit N] [--authority]")
+		return false, errors.New("usage: splash impact <base.splash> <candidate.splash> --json [--limit N] [--authority] [--root PATH MODULE NAME]")
 	}
 	limit := compiler.DefaultContextLimit
 	authorityRequested, hasLimit := false, false
+	var root *compiler.AuthorityFunctionID
 	for i := 3; i < len(args); i++ {
 		switch {
 		case args[i] == "--authority" && !authorityRequested:
@@ -49,6 +51,13 @@ func runImpactCommand(args []string, output io.Writer) (bool, error) {
 				return false, fmt.Errorf("--limit requires an integer from 1 to %d", compiler.MaxContextLimit)
 			}
 			limit, hasLimit = parsed, true
+		case args[i] == "--root" && root == nil:
+			if i+3 >= len(args) || args[i+1] == "" || args[i+3] == "" ||
+				strings.HasPrefix(args[i+2], "-") || strings.HasPrefix(args[i+3], "-") {
+				return false, errors.New("--root requires a canonical path, module, and function name")
+			}
+			root = &compiler.AuthorityFunctionID{Path: args[i+1], Module: args[i+2], Name: args[i+3]}
+			i += 3
 		default:
 			return false, fmt.Errorf("unexpected impact argument %q", args[i])
 		}
@@ -72,7 +81,13 @@ func runImpactCommand(args []string, output io.Writer) (bool, error) {
 		baseVerified, candidateVerified = nil, nil
 	}
 	if base != nil && candidate != nil {
-		result, err := compiler.CompareImpact(base, candidate, baseVerified, candidateVerified, limit)
+		var result compiler.ImpactReport
+		var err error
+		if root == nil {
+			result, err = compiler.CompareImpact(base, candidate, baseVerified, candidateVerified, limit)
+		} else {
+			result, err = compiler.CompareImpactWithRoot(base, candidate, baseVerified, candidateVerified, limit, *root)
+		}
 		if err == nil {
 			report.Result = &result
 		} else {

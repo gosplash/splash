@@ -17,7 +17,7 @@ from public_test_attribution import (
     INVOICE, INVOICE_CASES, INVOICE_GRADER, INVOICE_REFERENCE, ROOT,
     WAREHOUSE_HOST, WAREHOUSE_VM, build_report, digest,
 )
-from public_test_shadow import TEST_IDS, index_tests, local_path, propose
+from public_test_shadow import TEST_IDS, index_tests, local_path, propose, require_exact_root_capability
 
 FIXTURES = Path(__file__).with_name("public_shadow_fixtures.json")
 HARNESS_FILES = ("public_test_attribution.py", "public_test_shadow.py", "public_shadow_experiment.py")
@@ -27,8 +27,9 @@ SURVIVOR_PROBE = "probe.invoice.survivor"
 ALLOWED_EDITS = {INVOICE_REFERENCE, NATIVE_REFERENCE, f"{WAREHOUSE_VM}/pricing.splash",
                  f"{WAREHOUSE_VM}/fixture.json", f"{WAREHOUSE_HOST}/oracle.go",
                  f"{WAREHOUSE_HOST}/commit.splash"}
+COMPILER_ARCHIVE_PATHS = ("go.mod", "cmd/splash", "internal")
 ARCHIVE_PATHS = (
-    "go.mod", "cmd/splash", "internal", WAREHOUSE_VM, WAREHOUSE_HOST,
+    *COMPILER_ARCHIVE_PATHS, WAREHOUSE_VM, WAREHOUSE_HOST,
     INVOICE_CASES, INVOICE_GRADER, INVOICE_REFERENCE, NATIVE_REFERENCE,
 )
 
@@ -39,17 +40,17 @@ def save_json(path, obj):
         output.write("\n")
 
 
-def stage_baseline(root, revision, target):
+def stage_revision(root, revision, target, paths, option):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("--baseline must be an exact 40-character commit ID")
+        raise ValueError(f"{option} must be an exact 40-character commit ID")
     resolved = subprocess.check_output(
         ["git", "rev-parse", "--verify", revision + "^{commit}"], cwd=root, text=True,
     ).strip()
     if resolved != revision:
-        raise ValueError("requested baseline did not resolve to the exact commit")
+        raise ValueError(f"{option} did not resolve to the exact commit")
     target.mkdir()
     with subprocess.Popen(
-        ["git", "archive", "--format=tar", revision, "--", *ARCHIVE_PATHS],
+        ["git", "archive", "--format=tar", revision, "--", *paths],
         cwd=root, stdout=subprocess.PIPE,
     ) as archive_process:
         with tarfile.open(fileobj=archive_process.stdout, mode="r|") as archive:
@@ -62,9 +63,9 @@ def stage_baseline(root, revision, target):
                     with archive.extractfile(item) as data, path.open("xb") as output:
                         shutil.copyfileobj(data, output)
                 else:
-                    raise ValueError("unsupported entry in the fixed public baseline archive")
+                    raise ValueError(f"unsupported entry in the {option} archive")
         if archive_process.wait() != 0:
-            raise ValueError("could not stage the fixed public baseline archive")
+            raise ValueError(f"could not stage the {option} archive")
 
 
 def harness_evidence(fixture_bytes):
@@ -144,13 +145,31 @@ def run_command(argv, cwd, env, output, label, *, phase):
     }, stderr.decode("utf-8", errors="replace")
 
 
-def source_boundary_verdicts(test_id, diagnostics, captures):
-    if test_id == TEST_IDS[3]:
-        entry = re.search(r"(?m)^([^/\s]+\.splash) (?:analysis|verification):", diagnostics)
-        if entry is None:
-            return []
-        return [row["candidateVerification"] for row in captures if row.get("entry") == entry[1]]
+def governed_source_observation(diagnostics, captures):
+    boundary = re.match(r"([^/\s]+\.splash) (analysis|verification): ([^\n]+)", diagnostics)
+    if boundary is None:
+        return None
+    entry, phase, detail = boundary.groups()
+    if phase == "analysis" and detail.startswith(("type errors", "parse errors in ")):
+        status = "rejected"
+    elif phase == "verification" and detail.startswith("safety errors (rejected)"):
+        status = "rejected"
+    elif phase == "verification" and detail.startswith("safety verification indeterminate"):
+        status = "indeterminate"
+    else:
+        return None
 
+    inspected = next(
+        (row["candidateVerification"]["status"] for row in captures if row.get("entry") == entry), None,
+    )
+    agreement = "unavailable"
+    if inspected in ("verified", "rejected", "indeterminate"):
+        agreement = "agrees" if inspected == status else "disagrees"
+    return {"entry": entry, "phase": phase, "status": status,
+            "inspectionStatus": inspected, "inspectionStatusAgreement": agreement}
+
+
+def source_boundary_verdicts(test_id, diagnostics, captures):
     boundary = re.search(
         r"(?m)^(?:(?:Warehouse VM 2\.0 oracle: VM exit [0-9]+:|grading failed: [^\n]+ run failed:) )?"
         r"(?:source analysis:|source verification indeterminate|safety errors \(rejected\)|safety verification indeterminate)",
@@ -165,14 +184,21 @@ def classify(test_id, step, diagnostics, captures):
         return "infrastructure_ungraded"
     if step["exitCode"] == 0:
         return "passed"
-    verification = source_boundary_verdicts(test_id, diagnostics, captures)
-    if any(verdict["status"] == "indeterminate" for verdict in verification):
-        return "source_indeterminate"
-    rejected = [verdict for verdict in verification if verdict["status"] == "rejected"]
-    if any("POLICY_VIOLATION" in verdict["diagnosticCodes"] for verdict in rejected):
-        return "source_policy_rejected"
-    if rejected:
-        return "source_rejected"
+    if test_id == TEST_IDS[3]:
+        observed = governed_source_observation(diagnostics, captures)
+        if observed:
+            if observed["status"] == "indeterminate":
+                return "source_indeterminate"
+            return "source_policy_rejected" if observed["phase"] == "verification" else "source_rejected"
+    else:
+        verification = source_boundary_verdicts(test_id, diagnostics, captures)
+        if any(verdict["status"] == "indeterminate" for verdict in verification):
+            return "source_indeterminate"
+        rejected = [verdict for verdict in verification if verdict["status"] == "rejected"]
+        if any("POLICY_VIOLATION" in verdict["diagnosticCodes"] for verdict in rejected):
+            return "source_policy_rejected"
+        if rejected:
+            return "source_rejected"
     if step["exitCode"] != 1:
         return "infrastructure_ungraded"
     # The Invoice CLI separates output mismatch (1) from compile/run/setup errors (2).
@@ -213,11 +239,14 @@ def replay_lane(test, candidate, tools, environment, output, label, captures):
         if step["exitCode"] != 0 or step["fault"] is not None:
             break
     test_id = test["testId"]
-    return {
+    classification = classify(test_id, steps[-1], diagnostics, captures)
+    outcome = {
         "testId": test_id, "steps": steps, "oracleStarted": oracle_started and steps[-1]["fault"] != "spawn_error",
-        "classification": classify(test_id, steps[-1], diagnostics, captures),
-        "elapsedNs": sum(step["elapsedNs"] for step in steps),
-    }, diagnostics
+        "classification": classification, "elapsedNs": sum(step["elapsedNs"] for step in steps),
+    }
+    if test_id == TEST_IDS[3] and classification in ("source_rejected", "source_policy_rejected", "source_indeterminate"):
+        outcome["governedSourceObservation"] = governed_source_observation(diagnostics, captures)
+    return outcome, diagnostics
 
 
 def replay_monitor(test_id, candidate, argv, environment, output, label):
@@ -317,8 +346,9 @@ def measurements(proposals, outcomes):
     }
 
 
-def run_experiment(revision, output, limit):
+def run_experiment(revision, output, limit, *, compiler_revision=None):
     initial = time.perf_counter_ns()
+    root_evidence = "projection" if compiler_revision is None else "exact"
     fixture_bytes = FIXTURES.read_bytes()
     run_evidence = harness_evidence(fixture_bytes)
     fixtures = read_fixtures(fixture_bytes)
@@ -339,16 +369,23 @@ def run_experiment(revision, output, limit):
     with tempfile.TemporaryDirectory(prefix="splash-public-shadow-") as temp:
         work = Path(temp).resolve()
         base = work / "base"
-        stage_baseline(ROOT, revision, base)
+        stage_revision(ROOT, revision, base, ARCHIVE_PATHS, "--baseline")
+        compiler_revision = revision if compiler_revision is None else compiler_revision
+        compiler_source = base
+        if compiler_revision != revision:
+            compiler_source = work / "compiler-source"
+            stage_revision(ROOT, compiler_revision, compiler_source, COMPILER_ARCHIVE_PATHS, "--compiler-commit")
         compiler = work / ("splash.exe" if os.name == "nt" else "splash")
         tools["{splash}"] = str(compiler)
         compiled, stderr = run_command(
             [tools["go"], "build", "-trimpath", "-o", str(compiler), "./cmd/splash"],
-            base, environment, output, "compiler", phase="build",
+            compiler_source, environment, output, "compiler", phase="build",
         )
         if compiled["exitCode"] != 0 or compiled["fault"] is not None:
             raise ValueError("pinned compiler build failed: " + stderr)
         compiler_digest = digest(compiler.read_bytes())
+        if root_evidence == "exact":
+            require_exact_root_capability(compiler, work / "exact-root-capability")
         baseline = build_report(base, compiler)
         recipes = index_tests(baseline)
         setup_elapsed = time.perf_counter_ns() - initial
@@ -361,7 +398,10 @@ def run_experiment(revision, output, limit):
             apply_fixture(directory, fixture)
             snapshot = snapshot_digest(directory)
             fixture_setup = time.perf_counter_ns() - start
-            proposal = propose(base, directory, compiler, fixture["inputHashes"], baseline=baseline, limit=limit)
+            proposal = propose(
+                base, directory, compiler, fixture["inputHashes"],
+                baseline=baseline, limit=limit, root_evidence=root_evidence,
+            )
             if proposal["compilerDigest"] != compiler_digest or snapshot_digest(directory) != snapshot:
                 raise ValueError(f"{name}: compiler or candidate changed during attribution")
             proposals[name] = {"proposal": proposal, "snapshotDigest": snapshot, "setupElapsedNs": fixture_setup}
@@ -369,7 +409,8 @@ def run_experiment(revision, output, limit):
             raise ValueError("public experiment inputs changed during proposal")
         proposal_path = output / "proposals.json"
         save_json(proposal_path, {
-            "schemaVersion": 1, "baselineCommit": revision, "compilerDigest": compiler_digest,
+            "schemaVersion": 1, "baselineCommit": revision, "compilerCommit": compiler_revision,
+            "compilerDigest": compiler_digest, "rootEvidence": root_evidence,
             "baselineSetupElapsedNs": setup_elapsed, "toolchain": toolchain, "fixtures": proposals,
             "impactLimit": limit, **run_evidence,
             "attribution": "trusted public suite; staged source only",
@@ -427,7 +468,8 @@ def run_experiment(revision, output, limit):
     if digest(proposal_path.read_bytes()) != proposal_digest:
         raise ValueError("proposal ledger changed during replay")
     report = {
-        "schemaVersion": 1, "baselineCommit": revision, "compilerDigest": compiler_digest,
+        "schemaVersion": 1, "baselineCommit": revision, "compilerCommit": compiler_revision,
+        "compilerDigest": compiler_digest, "rootEvidence": root_evidence,
         "protocol": {
             "testIds": list(TEST_IDS), "proposalFile": "proposals.json", "proposalDigest": proposal_digest,
             "fullSuiteRequired": True, "observedToolchain": toolchain, "publicArchivePaths": list(ARCHIVE_PATHS),
@@ -443,6 +485,7 @@ def run_experiment(revision, output, limit):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", required=True, help="exact pinned public baseline commit")
+    parser.add_argument("--compiler-commit", help="exact root-capable compiler source commit, omit for projection replay")
     parser.add_argument("--output", type=Path, required=True, help="new evidence directory outside the checkout")
     parser.add_argument("--limit", type=int, default=100, help="impact rows per capture")
     args = parser.parse_args(argv)
@@ -456,7 +499,7 @@ def main(argv=None):
         parser.error("--output must be outside the checkout")
     try:
         output.mkdir(parents=True)
-        report = run_experiment(args.baseline, output, args.limit)
+        report = run_experiment(args.baseline, output, args.limit, compiler_revision=args.compiler_commit)
     except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError) as error:
         parser.exit(2, f"public shadow experiment: {error}\n")
     print(json.dumps(report["measurements"], indent=2, sort_keys=True))
