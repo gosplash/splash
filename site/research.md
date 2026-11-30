@@ -239,6 +239,21 @@ The same invoice operation was measured with 9, 90, and 900 checked inputs at th
 
 The 9,000-case run reached the 90-second Rust dev build limit during preparation. The harness emitted no comparative timings for that size. A separate untimed run accepted every case through the VM with both versions of the invoice function. These measurements cover the developer edit-to-result path for generated invoice probes.
 
+### Larger invoice probes
+
+The follow-up measured 900 and 1,800 cases on the same host and used the same compiler executable, benchmark revision and toolchain versions. The 900-case repeat used the same oracle digest. Each cell below reports the median of 12 oracle-graded samples in milliseconds. [Reproduction commands][invoice-extension-method] · [All 216 timing records]({{ '/assets/research/invoice-scaling-extension-apple-m5-2026-11-30.json' | relative_url }})
+
+<div class="research-table" role="region" aria-label="Larger invoice edit to result timings" tabindex="0" markdown="1">
+
+| Invoice cases | Rust dev | Native Go | Splash through Go | Splash VM | Rust release |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 900 | 259.00 | 354.63 | 370.74 | 17.72 | 741.17 |
+| 1,800 | 310.34 | 544.79 | 577.55 | 30.61 | 1,678.69 |
+
+</div>
+
+The prebuilt-native launch and output measurements are available in the raw report and the reproduction notes. Each prebuilt measurement launches a native reference executable after one untimed verified launch. Edit measurements include the first launch after replacing the function with the equivalent edited implementation. Both workflows capture output. The VM figures in the edit table include source analysis, lowering, validation and execution. The generated probe grows the source and output with each added case. The 3,600-case Rust dev build exited on `SIGBUS`. The harness published zero matched timing records for that size.
+
 ## Compiler scaling
 
 These in-process benchmarks measure synthetic programs on an Apple M5 running Darwin ARM64. Analysis includes file reads, parsing, typing, and call graph assembly. Each value below is a median of five samples, in milliseconds per operation. The [raw log]({{ '/assets/research/compiler-scaling-apple-m5-2026-11-27.txt' | relative_url }}) includes all 91 benchmark cells and allocation data.
@@ -295,6 +310,7 @@ Define infrastructure failures and reruns before dispatch. Treat an initial smal
 [rust-method]: https://github.com/gosplash/splash/blob/0694a9b4ea833d4b6c96ee9a7063ecc2de1da826/benchmarks/ttcs/invoice/README.md
 [rust-data]: https://raw.githubusercontent.com/gosplash/splash/0694a9b4ea833d4b6c96ee9a7063ecc2de1da826/benchmarks/ttcs/invoice/results/rust-comparison-apple-m5.json
 [invoice-scaling-method]: https://github.com/gosplash/splash/blob/master/benchmarks/ttcs/invoice/README.md#apple-m5-invoice-edit-scaling
+[invoice-extension-method]: https://github.com/gosplash/splash/blob/master/benchmarks/ttcs/invoice/README.md#extended-apple-m5-scaling
 [vm-baseline]: https://raw.githubusercontent.com/gosplash/splash/e15ec6de9706c5c084d577c43bace12361566800/benchmarks/ttcs/invoice/results/vm-004-apple-m5.json
 [preservation-contracts]: https://github.com/gosplash/splash/blob/42f1b9ae388d160083ee47b0f0583b6cd8e871ac/docs/design/semantic-compiler-interface.md#module-preservation-contracts
 [preservation-implementation]: https://github.com/gosplash/splash/blob/42f1b9ae388d160083ee47b0f0583b6cd8e871ac/internal/compiler/authority_preservation.go
