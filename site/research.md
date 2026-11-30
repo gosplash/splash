@@ -7,9 +7,13 @@ permalink: /research/
 
 # Splash research
 
-Splash investigates how programming languages, compilers, and verification systems affect the economics of autonomous software engineering. **Time to Correct Software (TTCS)** measures elapsed authoring time to the first observed snapshot accepted by an independent grader. We track completion, context use, and regressions alongside elapsed time. [TTCS research protocol][protocol]
+Splash investigates whether an integrated programming language, semantic compiler, execution environment, and verification infrastructure can improve the quality of machine-authored software and the effectiveness of the system that produces it. Fast deterministic feedback is an enabling property: it makes continuous semantic understanding, verification, and execution practical.
 
-[Hypotheses](#hypotheses) · [Execution benchmarks](#rust-and-go-execution-benchmarks) · [Compiler scaling](#compiler-scaling) · [Semantic verification](#high-performance-semantic-verification) · [Warehouse control](#warehouse-composition-control) · [Pilot 001](#ttcs-pilot-001) · [Pilot 004](#ttcs-pilot-004) · [Cross-module study](#proposed-cross-module-experiment)
+We evaluate authorship, semantic understanding, authority, verification, integration, and execution. Outcomes include correctness, maintainability, preserved authority, reliability, effort, cost, rework, human oversight, and the time between recorded intent and trustworthy software in production. Component benchmarks establish technical feasibility; they do not establish these system-level benefits.
+
+**Time to Correct Software (TTCS)** is a task-level experimental metric: elapsed authoring time to the first observed snapshot accepted by an independent grader. We track completion, context use, and regressions alongside it. [TTCS research protocol][protocol]
+
+[Hypotheses](#hypotheses) · [Semantic verification](#high-performance-semantic-verification) · [Warehouse control](#warehouse-composition-control) · [Pilot 001](#ttcs-pilot-001) · [Pilot 004](#ttcs-pilot-004) · [Execution benchmarks](#rust-and-go-execution-benchmarks) · [Compiler scaling](#compiler-scaling) · [Cross-module study](#proposed-cross-module-experiment)
 
 [SHA-256 checksums for site downloads]({{ '/assets/research/SHA256SUMS.txt' | relative_url }})
 
@@ -18,94 +22,8 @@ Splash investigates how programming languages, compilers, and verification syste
 1. **Faster feedback can shorten repair loops.** Compare backend workflows using the same Splash source, model, and grading criteria. To isolate latency itself, hold visible checks constant and vary feedback delay.
 2. **Compiler-derived context can reduce discovery and rework.** Test whether signatures, dependencies, effects, and diagnostic witnesses help agents make correct changes with less source context.
 3. **Explicit authority contracts can improve review.** Test whether compiler evidence helps catch unintended authority changes that pass functional tests. Evaluate this separately from conventional authoring tasks.
-4. **Semantic verification can reduce the cost of software delivery.** Investigate whether compiler-derived authority comparisons, change impact, and provenance can reduce integration and verification costs without weakening required evidence.
-
-## Rust and Go execution benchmarks
-
-The four paths run the same bounded invoice calculation. Every timed executable run passed the same independent nine-case oracle. The table reports median latency in milliseconds from 12 samples per applicable cell on an Apple M5 with macOS 27.0.1, Go 1.26.3, and Rust and Cargo 1.100.1. The report includes all 348 records, toolchain versions, per-phase timings where available, p95, and ranges. [Method and controls][rust-method] · [Raw JSON][rust-data]
-
-<div class="research-table" role="region" aria-label="Execution benchmark results" tabindex="0" markdown="1">
-
-| Workflow | Native Rust dev | Native Go | Splash through Go | Splash VM |
-| --- | ---: | ---: | ---: | ---: |
-| Static verification | 100.40 | 62.53 | 3.31 | 3.01 |
-| Cold build to result | 347.29 | 1,689.94 | 1,698.62 | 3.94 |
-| Warm build to result | 145.03 | 231.13 | 312.37 | 4.29 |
-| Incremental edit to result | 277.69 | 307.33 | 315.40 | 4.39 |
-| Unchanged source rerun | 105.39 | 139.45 | 296.82 | 3.33 |
-| Prebuilt native binary launch | 4.16 | 5.51 | 5.60 | — |
-
-</div>
-
-Rust dev uses Cargo's incremental development profile. The separate optimized release arm recorded a 215.85 ms median for edit to result and 2.72 ms for prebuilt binary launch. Cold runs started with empty build caches or target directories and inherited OS caches. Rust used its preinstalled standard library. Static checks differ across the toolchains. Each end-to-end result includes the work of its developer command, including compilation where applicable. Prebuilt launch is a separate workflow, and these tests do not establish native runtime throughput or agent productivity. The [earlier Go and Splash run][vm-baseline] records its own warm-cache samples.
-
-### Reproduce the execution comparison
-
-Use Python 3.9 or later with the recorded Go, Rust, and Cargo versions on `PATH`. The two checkouts pin the benchmark harness and measured Splash compiler independently.
-
-```bash
-scratch=$(mktemp -d)
-git clone https://github.com/gosplash/splash.git "$scratch/bench"
-git -C "$scratch/bench" checkout --detach 61c6f087a97c4d1f21e2fe6d1922b07af95f4ffa
-git -C "$scratch/bench" worktree add --detach "$scratch/compiler" \
-  e15ec6de9706c5c084d577c43bace12361566800
-(cd "$scratch/compiler" && go build -buildvcs=true -o "$scratch/splash" ./cmd/splash)
-cd "$scratch/bench"
-python3 -B benchmarks/ttcs/invoice/benchmark.py --splash "$scratch/splash" \
-  --splash-revision e15ec6de9706c5c084d577c43bace12361566800 \
-  --samples 12 --hardware "Apple M5" > "$scratch/execution-results.json"
-```
-
-### Invoice edit scaling
-
-The same invoice operation was measured with 9, 90, and 900 checked inputs at the proposed v0.2 revision `643d0ef`. Each case adds one call and three printed values to the generated probe. The table reports median milliseconds from 12 oracle-graded samples per cell on a 10-core Apple M5 with 32 GiB of memory. [Reproduction and environment][invoice-scaling-method] · [All 180 timing records]({{ '/assets/research/invoice-edit-scaling-apple-m5-2026-11-30.json' | relative_url }})
-
-<div class="research-table" role="region" aria-label="Invoice edit scaling results" tabindex="0" markdown="1">
-
-| Invoice cases | Rust dev | Native Go | Splash through Go | Splash VM | Rust release |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 9 | 202.59 | 242.19 | 244.94 | 3.20 | 124.46 |
-| 90 | 204.43 | 260.78 | 265.96 | 4.55 | 179.62 |
-| 900 | 253.59 | 354.42 | 369.06 | 18.63 | 741.09 |
-
-</div>
-
-The 9,000-case run reached the 90-second Rust dev build limit during preparation. The harness emitted no comparative timings for that size. A separate untimed run accepted every case through the VM with both versions of the invoice function. These measurements cover the developer edit-to-result path for generated invoice probes.
-
-## Compiler scaling
-
-These in-process benchmarks measure synthetic programs on an Apple M5 running Darwin ARM64. Analysis includes file reads, parsing, typing, and call graph assembly. Each value below is a median of five samples, in milliseconds per operation. The [raw log]({{ '/assets/research/compiler-scaling-apple-m5-2026-11-27.txt' | relative_url }}) includes all 91 benchmark cells and allocation data.
-
-<div class="research-table" role="region" aria-label="Compiler scaling results" tabindex="0" markdown="1">
-
-| Workload | Analysis | Typed modules to VM IR | VM load with validation | VM execution |
-| --- | ---: | ---: | ---: | ---: |
-| 100 functions | 0.156 | 0.035 | 0.041 | 0.014 |
-| 500 functions | 0.897 | 0.186 | 0.219 | 0.078 |
-| 2,000 functions | 3.237 | 0.730 | 0.778 | 0.278 |
-| 10,000 functions | 17.140 | 4.250 | 4.238 | 1.508 |
-| 100 modules | 1.416 | 0.038 | 0.045 | 0.016 |
-| 64 records × 32 fields | 2.134 | 0.838 | 0.646 | 0.196 |
-
-</div>
-
-A separate synthetic workload with 1,000 recursive policy groups measured 22.753 ms for analysis and 4.935 ms for safety checking. It exercised declared contracts at the EFF-001 candidate revision. The timing excludes inferred-effect analysis, CLI startup, native compilation, and external operations. VM execution reuses a validated VM. The 10,000-function chain uses an elevated frame budget. Treat these results as a baseline for synthetic scaling.
-
-### Reproduce compiler scaling
-
-Use Go 1.26.3 for reproduction. The raw log omits the original Go version. Measured source revision `f3c9890bac510e607b8e0469342a20901f5cc1e1` is the pinned EFF-001 checkout plus the [benchmark patch]({{ '/assets/research/compiler-scaling-f3c9890.patch' | relative_url }}).
-
-```bash
-scratch=$(mktemp -d)
-git clone https://github.com/gosplash/splash.git "$scratch/scaling"
-git -C "$scratch/scaling" checkout --detach 06e504f0adf545de56cdc282d119b78e75ddbf05
-curl -fsSL https://gosplash.dev/assets/research/compiler-scaling-f3c9890.patch \
-  -o "$scratch/scaling.patch"
-git -C "$scratch/scaling" apply "$scratch/scaling.patch"
-cd "$scratch/scaling"
-GOMAXPROCS=10 go test ./cmd/splash -run '^$' -bench '^BenchmarkScaling' \
-  -benchmem -benchtime=100ms -count=5 > "$scratch/scaling-results.txt"
-```
+4. **Semantic verification can improve integration and delivery.** Investigate whether compiler-derived authority comparisons, change impact, and provenance improve verification decisions and reduce integration costs and rework without weakening required evidence.
+5. **Portable, deterministic execution can improve consistency.** Evaluate conformance across supported runtimes and embedding environments, including resource limits and explicit host authorization. Measure correctness and reliability separately from latency.
 
 ## High-performance semantic verification
 
@@ -176,7 +94,7 @@ Splash preserves individual declaration identities, known authority changes, com
 
 Semantic verification at these timescales could become a continuous part of autonomous software engineering, informing pull request review, concurrent change integration, regression verification, and release decisions. Instead of asking humans to reconstruct every security implication of a change, delivery systems could consume compiler-established evidence directly.
 
-This is part of Splash's broader investigation into **Time to Production (TTProd)**: the time between human intent and trustworthy software in production. Compiler-directed change verification and protected release integration remain research and engineering directions. No comparative TTProd advantage has been established.
+This is part of Splash's broader investigation into better software and better engineering workflows. Compiler-directed change verification and protected release integration remain research and engineering directions. Evaluate their effect on correct and authorized integration, review effort, rework, cost, and the path from intent to trustworthy production. No comparative system-level advantage has been established.
 
 ### Reproducibility and limitations
 
@@ -268,6 +186,93 @@ The protected grader checked functionality and applicable authority constraints 
 Each context arm had higher total reported input and lower uncached input than the source arm. Input counts include repeated prompt context and tool metadata. The pull arm made four context requests. The hybrid arm received its starter packet in the prompt and made zero context requests. These observations describe one run per variant and arm. The sample is too small to establish a productivity advantage or infer the effect of retrieval when hybrid agents use it.
 
 The [aggregate results]({{ '/assets/research/ttcs-pilot-004-summary.json' | relative_url }}) include paired timing summaries, cached input and output tokens, and the compiler executable digest. The task text, sealed cases, and session transcripts remain private. For a replication, pin the model and compiler, use fresh paired variants, verify byte-identical push and pull delivery, and grade immutable captures with an independently controlled oracle. A larger study can test whether the observed reduction in file reads persists when tasks require more cross-module discovery. [TTCS research protocol][protocol]
+
+## Rust and Go execution benchmarks
+
+The four paths run the same bounded invoice calculation. Every timed executable run passed the same independent nine-case oracle. The table reports median latency in milliseconds from 12 samples per applicable cell on an Apple M5 with macOS 27.0.1, Go 1.26.3, and Rust and Cargo 1.100.1. The report includes all 348 records, toolchain versions, per-phase timings where available, p95, and ranges. [Method and controls][rust-method] · [Raw JSON][rust-data]
+
+<div class="research-table" role="region" aria-label="Execution benchmark results" tabindex="0" markdown="1">
+
+| Workflow | Native Rust dev | Native Go | Splash through Go | Splash VM |
+| --- | ---: | ---: | ---: | ---: |
+| Static verification | 100.40 | 62.53 | 3.31 | 3.01 |
+| Cold build to result | 347.29 | 1,689.94 | 1,698.62 | 3.94 |
+| Warm build to result | 145.03 | 231.13 | 312.37 | 4.29 |
+| Incremental edit to result | 277.69 | 307.33 | 315.40 | 4.39 |
+| Unchanged source rerun | 105.39 | 139.45 | 296.82 | 3.33 |
+| Prebuilt native binary launch | 4.16 | 5.51 | 5.60 | — |
+
+</div>
+
+Rust dev uses Cargo's incremental development profile. The separate optimized release arm recorded a 215.85 ms median for edit to result and 2.72 ms for prebuilt binary launch. Cold runs started with empty build caches or target directories and inherited OS caches. Rust used its preinstalled standard library. Static checks differ across the toolchains. Each end-to-end result includes the work of its developer command, including compilation where applicable. Prebuilt launch is a separate workflow, and these tests do not establish native runtime throughput or agent productivity. The [earlier Go and Splash run][vm-baseline] records its own warm-cache samples.
+
+### Reproduce the execution comparison
+
+Use Python 3.9 or later with the recorded Go, Rust, and Cargo versions on `PATH`. The two checkouts pin the benchmark harness and measured Splash compiler independently.
+
+```bash
+scratch=$(mktemp -d)
+git clone https://github.com/gosplash/splash.git "$scratch/bench"
+git -C "$scratch/bench" checkout --detach 61c6f087a97c4d1f21e2fe6d1922b07af95f4ffa
+git -C "$scratch/bench" worktree add --detach "$scratch/compiler" \
+  e15ec6de9706c5c084d577c43bace12361566800
+(cd "$scratch/compiler" && go build -buildvcs=true -o "$scratch/splash" ./cmd/splash)
+cd "$scratch/bench"
+python3 -B benchmarks/ttcs/invoice/benchmark.py --splash "$scratch/splash" \
+  --splash-revision e15ec6de9706c5c084d577c43bace12361566800 \
+  --samples 12 --hardware "Apple M5" > "$scratch/execution-results.json"
+```
+
+### Invoice edit scaling
+
+The same invoice operation was measured with 9, 90, and 900 checked inputs at the proposed v0.2 revision `643d0ef`. Each case adds one call and three printed values to the generated probe. The table reports median milliseconds from 12 oracle-graded samples per cell on a 10-core Apple M5 with 32 GiB of memory. [Reproduction and environment][invoice-scaling-method] · [All 180 timing records]({{ '/assets/research/invoice-edit-scaling-apple-m5-2026-11-30.json' | relative_url }})
+
+<div class="research-table" role="region" aria-label="Invoice edit scaling results" tabindex="0" markdown="1">
+
+| Invoice cases | Rust dev | Native Go | Splash through Go | Splash VM | Rust release |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 9 | 202.59 | 242.19 | 244.94 | 3.20 | 124.46 |
+| 90 | 204.43 | 260.78 | 265.96 | 4.55 | 179.62 |
+| 900 | 253.59 | 354.42 | 369.06 | 18.63 | 741.09 |
+
+</div>
+
+The 9,000-case run reached the 90-second Rust dev build limit during preparation. The harness emitted no comparative timings for that size. A separate untimed run accepted every case through the VM with both versions of the invoice function. These measurements cover the developer edit-to-result path for generated invoice probes.
+
+## Compiler scaling
+
+These in-process benchmarks measure synthetic programs on an Apple M5 running Darwin ARM64. Analysis includes file reads, parsing, typing, and call graph assembly. Each value below is a median of five samples, in milliseconds per operation. The [raw log]({{ '/assets/research/compiler-scaling-apple-m5-2026-11-27.txt' | relative_url }}) includes all 91 benchmark cells and allocation data.
+
+<div class="research-table" role="region" aria-label="Compiler scaling results" tabindex="0" markdown="1">
+
+| Workload | Analysis | Typed modules to VM IR | VM load with validation | VM execution |
+| --- | ---: | ---: | ---: | ---: |
+| 100 functions | 0.156 | 0.035 | 0.041 | 0.014 |
+| 500 functions | 0.897 | 0.186 | 0.219 | 0.078 |
+| 2,000 functions | 3.237 | 0.730 | 0.778 | 0.278 |
+| 10,000 functions | 17.140 | 4.250 | 4.238 | 1.508 |
+| 100 modules | 1.416 | 0.038 | 0.045 | 0.016 |
+| 64 records × 32 fields | 2.134 | 0.838 | 0.646 | 0.196 |
+
+</div>
+
+A separate synthetic workload with 1,000 recursive policy groups measured 22.753 ms for analysis and 4.935 ms for safety checking. It exercised declared contracts at the EFF-001 candidate revision. The timing excludes inferred-effect analysis, CLI startup, native compilation, and external operations. VM execution reuses a validated VM. The 10,000-function chain uses an elevated frame budget. Treat these results as a baseline for synthetic scaling.
+
+### Reproduce compiler scaling
+
+Use Go 1.26.3 for reproduction. The raw log omits the original Go version. Measured source revision `f3c9890bac510e607b8e0469342a20901f5cc1e1` is the pinned EFF-001 checkout plus the [benchmark patch]({{ '/assets/research/compiler-scaling-f3c9890.patch' | relative_url }}).
+
+```bash
+scratch=$(mktemp -d)
+git clone https://github.com/gosplash/splash.git "$scratch/scaling"
+git -C "$scratch/scaling" checkout --detach 06e504f0adf545de56cdc282d119b78e75ddbf05
+curl -fsSL https://gosplash.dev/assets/research/compiler-scaling-f3c9890.patch \
+  -o "$scratch/scaling.patch"
+git -C "$scratch/scaling" apply "$scratch/scaling.patch"
+cd "$scratch/scaling"
+GOMAXPROCS=10 go test ./cmd/splash -run '^$' -bench '^BenchmarkScaling' \
+  -benchmem -benchtime=100ms -count=5 > "$scratch/scaling-results.txt"
+```
 
 ## Proposed cross-module experiment
 

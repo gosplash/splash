@@ -7,15 +7,17 @@ title: Splash
 
 **Designed for machines to write and humans to trust.**
 
-Splash is an early statically typed programming language for backend and control-plane software, designed around explicit contracts, fast deterministic compiler feedback and verifiable authority boundaries.
+Splash is a statically typed programming language, semantic compiler, and independent execution environment for autonomous software engineering. It combines machine-queryable program knowledge, deterministic execution, explicit authority contracts, and verifiable changes.
 
-Coding agents can write conventional Splash software with no embedded model. Software that runs agents can also declare which operations require approval and which are outside agent authority. The current compiler checks specific modeled paths and source forms.
+Software development was built around the constraints of human authorship. As machines increasingly write software, the foundations of software production must evolve. Splash explores how these tools, together and inherently fast, can help produce better software and make it less expensive to understand, verify, integrate, and deploy.
 
-[Get started](https://github.com/gosplash/splash#quick-start) · [Specification](https://github.com/gosplash/splash/blob/master/SPEC.md) · [Implementation status](https://github.com/gosplash/splash#implementation-status)
+Coding agents can write conventional Splash software with no embedded model. Software that runs agents can also declare authority boundaries within the supported source and runtime model. The project is experimental; the broader workflow benefits remain research questions.
+
+[Get started](https://github.com/gosplash/splash#quick-start) · [Research]({{ '/research/' | relative_url }}) · [Specification](https://github.com/gosplash/splash/blob/master/SPEC.md) · [Capability status and roadmap](https://github.com/gosplash/splash/blob/master/ROADMAP.md)
 
 ---
 
-The April 2026 whitepaper below records the original design and roadmap. Its guarantees and examples describe a broader target than the current implementation. See the [repository assessment](https://github.com/gosplash/splash/blob/master/docs/design/repository-assessment.md) for measured performance, tested scope and known gaps.
+**Historical whitepaper · April 2026.** The paper below records the original design and roadmap. Its guarantees, examples, and performance claims are historical design intent or measurements at their original scope, not statements of current implementation or production readiness. For current capabilities and limitations, use the [roadmap](https://github.com/gosplash/splash/blob/master/ROADMAP.md), [specification](https://github.com/gosplash/splash/blob/master/SPEC.md), and [research program]({{ '/research/' | relative_url }}). The original body and section anchors are preserved.
 
 **Compiler-Enforced Safety for AI Agent Systems**
 
