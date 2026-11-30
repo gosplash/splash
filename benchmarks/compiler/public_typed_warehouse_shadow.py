@@ -108,7 +108,10 @@ def replay_typed(recipe, candidate, output):
         argv, candidate / recipe["directory"], {**os.environ, **recipe["environmentOverrides"]},
         output, "typed-worker", phase="oracle",
     )
-    if step["fault"] is not None:
+    # Python 3.14 returns exit 5 for an empty selection. Older versions return 0.
+    if step["fault"] is not None or (
+        step["exitCode"] == 5 and re.search(r"(?m)^Ran 0 tests in ", diagnostics)
+    ):
         status = "infrastructure_ungraded"
     elif step["exitCode"] != 0:
         status = "failed"

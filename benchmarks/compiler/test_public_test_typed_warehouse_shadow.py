@@ -6,9 +6,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from public_test_attribution import ROOT, canonical_identity, compiler_report
-from public_typed_warehouse_shadow import run_sidecar, typed_lane
+from public_typed_warehouse_shadow import replay_typed, run_sidecar, typed_lane
 
 
 class TypedWarehouseShadowTest(unittest.TestCase):
@@ -138,7 +139,15 @@ class TypedWarehouseShadowTest(unittest.TestCase):
     def test_empty_unittest_selection_is_ungraded(self):
         commit = self.seed_checkout("helper")
         _, replay = run_sidecar(self.checkout, commit, commit, self.compiler, self.root / "empty", replay=True)
-        self.assertEqual(replay["step"]["exitCode"], 0)
+        self.assertIn(replay["step"]["exitCode"], (0, 5))
+        self.assertEqual(replay["status"], "infrastructure_ungraded")
+
+    def test_python_314_empty_exit_is_ungraded(self):
+        step = {"fault": None, "exitCode": 5}
+        diagnostics = "\nRan 0 tests in 0.000s\n\nNO TESTS RAN\n"
+        recipe = {"argv": ["python3"], "directory": ".", "environmentOverrides": {}}
+        with patch("public_typed_warehouse_shadow.run_command", return_value=(step, diagnostics)):
+            replay = replay_typed(recipe, self.checkout, self.root)
         self.assertEqual(replay["status"], "infrastructure_ungraded")
 
     def test_output_refuses_existing_paths_and_checkout_paths(self):
