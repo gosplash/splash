@@ -10,7 +10,34 @@ import (
 	"gosplash.dev/splash/internal/compiler"
 )
 
-func runEmitJSON(path string, output io.Writer) error {
+func parseEmitArgs(args []string) (path string, jsonMode, executable bool, err error) {
+	executableIndex := -1
+	for index, arg := range args {
+		if arg == "--" {
+			break
+		}
+		// Keep the historical interpretation of a single file operand.
+		if len(args) > 1 && arg == "--executable" {
+			if executableIndex >= 0 {
+				return "", false, false, fmt.Errorf("unexpected emit option %q", arg)
+			}
+			executableIndex = index
+		}
+	}
+	if executableIndex >= 0 {
+		flags := make([]string, 0, len(args)-1)
+		flags = append(flags, args[:executableIndex]...)
+		args = append(flags, args[executableIndex+1:]...)
+	}
+	path, jsonMode, err = parseJSONFileArgs("emit", args)
+	executable = executableIndex >= 0
+	if err == nil && executable && !jsonMode {
+		err = fmt.Errorf("emit --executable requires --json")
+	}
+	return path, jsonMode, executable, err
+}
+
+func runEmitJSON(path string, executable bool, output io.Writer) error {
 	program, err := analyzeProgram(path)
 	if err != nil {
 		return err
@@ -23,7 +50,11 @@ func runEmitJSON(path string, output io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("measure compiler executable: %w", err)
 	}
-	artifact, verification, err := verified.EmitGoWithProvenance(digest)
+	emit := verified.EmitGoWithProvenance
+	if executable {
+		emit = verified.EmitExecutableGoWithProvenance
+	}
+	artifact, verification, err := emit(digest)
 	if err != nil {
 		return err
 	}

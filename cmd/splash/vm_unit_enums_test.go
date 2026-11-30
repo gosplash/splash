@@ -75,7 +75,7 @@ fn main() { println(match (Status.Ready) { Status.Ready => 2, Status.Held => 3 }
 	if err := os.WriteFile(artifact, []byte("original artifact"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"emit", entry}, {"build", entry, "-o", artifact}} {
+	for _, args := range [][]string{{"emit", entry}, {"emit", entry, "--json", "--executable"}, {"build", entry, "-o", artifact}} {
 		command := exec.Command(binary, args...)
 		command.Env = append(os.Environ(), "PATH="+t.TempDir())
 		var stdout, stderr bytes.Buffer

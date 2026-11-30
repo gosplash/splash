@@ -359,6 +359,8 @@ The `artifact` contains kind `go-source`, the generated source as a UTF-8 string
 | `splash-verification-v1:sha256:<hex>` | Full version prefix, analysis ID, compiler digest, rules version, scope, effect coverage |
 | `splash-artifact-v1:sha256:<hex>` | Full version prefix, verification ID, artifact kind, artifact digest |
 
+`splash emit <entry.splash> --json --executable` reports kind `go-executable-source` and binds the exact output of the executable emission used by `splash build`, including its `package main` form. Both modes use the same verified capture and the v1 provenance fields. The artifact kind distinguishes the two identities even when their source bytes match. `--executable` requires `--json`. This evidence covers compilation input. Native executable provenance also needs build inputs and the digest of the produced binary.
+
 Digest fields use `sha256:<hex>`. All hex is lowercase. Increment the source verification rules version when required policies or their scope change. The compiler measures the file at its executable path. A protected workflow must launch a pinned executable from a stable, protected location and validate evidence independently. These manifests are informational until trusted reanalysis or authenticated evidence establishes provenance. Native binaries, VM execution, and tool schemas have distinct build and runtime inputs that future provenance formats must bind separately.
 
 ## Diagnostic contract

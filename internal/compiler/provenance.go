@@ -35,7 +35,17 @@ type GoSourceArtifact struct {
 // EmitGoWithProvenance binds generated Go source bytes to their verified
 // capture. The caller supplies the measured executable digest.
 func (v *VerifiedProgram) EmitGoWithProvenance(compilerDigest [sha256.Size]byte) (GoSourceArtifact, VerificationProvenance, error) {
-	source, err := v.EmitGo()
+	return v.emitGoWithProvenance(compilerDigest, false)
+}
+
+// EmitExecutableGoWithProvenance binds the Go source consumed by native
+// build to its verified capture and to the caller's measured compiler digest.
+func (v *VerifiedProgram) EmitExecutableGoWithProvenance(compilerDigest [sha256.Size]byte) (GoSourceArtifact, VerificationProvenance, error) {
+	return v.emitGoWithProvenance(compilerDigest, true)
+}
+
+func (v *VerifiedProgram) emitGoWithProvenance(compilerDigest [sha256.Size]byte, executable bool) (GoSourceArtifact, VerificationProvenance, error) {
+	source, err := v.emitGo(executable)
 	if err != nil {
 		return GoSourceArtifact{}, VerificationProvenance{}, err
 	}
@@ -54,7 +64,11 @@ func (v *VerifiedProgram) EmitGoWithProvenance(compilerDigest [sha256.Size]byte)
 	}
 	evidence.VerificationID = manifestIdentity(verificationIdentityPrefix,
 		evidence.AnalysisID, evidence.CompilerDigest, evidence.RulesVersion, evidence.Scope, evidence.EffectCoverage)
-	artifact := GoSourceArtifact{Kind: "go-source", Source: source, Digest: formatSHA256(sha256.Sum256([]byte(source)))}
+	kind := "go-source"
+	if executable {
+		kind = "go-executable-source"
+	}
+	artifact := GoSourceArtifact{Kind: kind, Source: source, Digest: formatSHA256(sha256.Sum256([]byte(source)))}
 	artifact.ArtifactID = manifestIdentity(artifactIdentityPrefix, evidence.VerificationID, artifact.Kind, artifact.Digest)
 	return artifact, evidence, nil
 }
