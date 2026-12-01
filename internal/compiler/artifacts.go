@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"slices"
@@ -135,15 +136,29 @@ func (v *VerifiedProgram) RunVMWithInventory(output io.Writer, limits vm.Limits,
 
 // RunVMWithHost executes verified source with invocation-local trusted host access.
 func (v *VerifiedProgram) RunVMWithHost(output io.Writer, limits vm.Limits, access vm.HostAccess) error {
-	executable, err := v.lowerBytecode()
-	if err != nil {
-		return err
-	}
-	runtime, err := vm.New(executable, output, limits)
+	runtime, err := v.newRuntime(output, limits)
 	if err != nil {
 		return err
 	}
 	return runtime.RunMainWithHost(access)
+}
+
+// RunVMWithSourceApprovalContext runs verified source with a trusted source
+// approval and cooperative cancellation.
+func (v *VerifiedProgram) RunVMWithSourceApprovalContext(ctx context.Context, output io.Writer, limits vm.Limits, access vm.SourceApprovalAccess) error {
+	runtime, err := v.newRuntime(output, limits)
+	if err != nil {
+		return err
+	}
+	return runtime.RunMainWithSourceApprovalContext(ctx, access)
+}
+
+func (v *VerifiedProgram) newRuntime(output io.Writer, limits vm.Limits) (*vm.Runtime, error) {
+	executable, err := v.lowerBytecode()
+	if err != nil {
+		return nil, err
+	}
+	return vm.New(executable, output, limits)
 }
 
 // ExportTools serializes the tool declarations in the captured program.
