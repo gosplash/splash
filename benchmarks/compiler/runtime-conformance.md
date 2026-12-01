@@ -10,6 +10,10 @@ python3 -B benchmarks/compiler/runtime_conformance.py "$scratch/splash"
 
 The JSON records the full case-by-lane inventory and status counts. It identifies the checked-out harness, the supplied compiler by executable SHA-256, and the compiler’s embedded source revision when available. Each lane names its evidence source. CLI and embedding cases execute with an empty PATH. Go builds and the governed tests require the local Go toolchain. The governed lane builds the checked-out Go runtime and tests. To compare a historical compiler, use a clean matching checkout and pin the binary and toolchain.
 
+For each ordinary execution case, the report records staged source file SHA-256 values, the verified source and analysis identities, and the independent oracle digest. The execution observation records the executable that ran, the portable artifact digest where applicable, the exit code and the stdout digest. The CLI and embedding observations measure the closed artifact independently in each lane. The governed test lane records the exact Go package, test and required subtests and hashes the observed event stream. Go test event hashes describe individual runs, including timing. These rows do not enumerate inputs to the Go build or test toolchain.
+
+The matrix rechecks the supplied compiler and checkout status at the end, and each ordinary execution checks its executable and artifact digests before and after dispatch. It retains observations when execution or grading fails after measurement. Timeouts record a partial output or event-stream digest and have no exit code. Unsupported and unrun combinations have no execution observations. The report is local evidence for reproducing and comparing cases. Authenticated provenance, applicability assessment and fresh replay are separate requirements.
+
 | Case ID | Independent expectation |
 | --- | --- |
 | `invoice.reference` | All nine public cases match the checked-in expected cents. |
