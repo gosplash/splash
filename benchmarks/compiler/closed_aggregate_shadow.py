@@ -13,6 +13,7 @@ import runtime_conformance as conformance
 
 ROOT = {"path": "main.splash", "module": "closed_probe", "name": "main", "kind": "function"}
 LANES = ("vm-source", "vm-artifact", "vm-go-embedding")
+SOURCES = ("main.splash", "values.splash")
 EXPECTED = conformance.embedding.OUTPUT
 BASE_LIMIT = len(EXPECTED)
 CONTROLS = {
@@ -66,7 +67,7 @@ def changed(source, before, after):
 
 
 def control_inputs():
-    base = {name: (conformance.embedding.ROOT / name).read_bytes() for name in ("main.splash", "values.splash")}
+    base = {name: (conformance.embedding.ROOT / name).read_bytes() for name in SOURCES}
     values = base["values.splash"]
     return base, {
         "outside-capture": {**base, "unrelated.splash": b"module unrelated\nfn value() -> Int { return 1 }\n"},
@@ -138,6 +139,65 @@ def prepare(splash, workspace, output):
     return {"baseline": {"filesSha256": base_files, "outputBytes": BASE_LIMIT}, "controls": runs}
 
 
+def prepare_runtime_inputs(splash, directory, scenario, compiler_digest, consumer_digest, consumer_error):
+    files = scenario["filesSha256"]
+    if conformance.staged_sources(directory) != files:
+        raise ValueError("staged aggregate sources changed before artifact preparation")
+    inputs = {"vm-source": {"executableSha256": compiler_digest}}
+    errors = {}
+    artifact = directory / "application.spb"
+    try:
+        conformance.embedding.build_closed(splash, directory / ROOT["path"], artifact, directory)
+        artifact_digest = conformance.file_sha256(artifact)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        errors["vm-artifact"] = errors["vm-go-embedding"] = str(error)
+    else:
+        inputs["vm-artifact"] = {"executableSha256": compiler_digest, "closedArtifactSha256": artifact_digest}
+        if consumer_digest is not None:
+            inputs["vm-go-embedding"] = {"executableSha256": consumer_digest, "closedArtifactSha256": artifact_digest}
+    if consumer_error is not None:
+        errors["vm-go-embedding"] = consumer_error
+    if conformance.staged_sources(directory) != files:
+        raise ValueError("staged aggregate sources changed during artifact preparation")
+    scenario.update(executionInputs=inputs, preparationErrors=errors)
+
+
+def prepared_eligibility(baseline, candidate, lane):
+    reasons = []
+    selection = candidate["sourceSelection"]
+    if selection not in ("selected", "unaffected"):
+        reasons.append("source_impact_unavailable")
+    if baseline["outputBytes"] != candidate["outputBytes"]:
+        reasons.append("output_budget_changed")
+    before, after = (scenario["executionInputs"].get(lane, {}) for scenario in (baseline, candidate))
+    required = ("executableSha256",) if lane == "vm-source" else ("executableSha256", "closedArtifactSha256")
+    if any(not all(measurement.get(key) for key in required) for measurement in (before, after)):
+        reasons.append("execution_inputs_unavailable")
+    elif before["executableSha256"] != after["executableSha256"]:
+        reasons.append("executable_changed")
+    if reasons:
+        return {"decision": "fallback", "reasons": reasons}
+    if selection == "selected":
+        return {"decision": "required", "reasons": ["source_root_affected"]}
+
+    identities = (candidate.get("baseIdentity"), candidate.get("candidateIdentity"))
+    if any(not isinstance(identity, dict) or not all(identity.get(key) for key in ("sourceId", "analysisId"))
+           for identity in identities):
+        reasons.append("capture_identity_unavailable")
+    elif identities[0] != identities[1]:
+        reasons.append("capture_identity_changed")
+    for name in SOURCES:
+        digest = baseline["filesSha256"].get(name)
+        if not digest or digest != candidate["filesSha256"].get(name):
+            reasons.append("captured_source_bytes_changed")
+            break
+    if before.get("closedArtifactSha256") != after.get("closedArtifactSha256"):
+        reasons.append("closed_artifact_changed")
+    if reasons:
+        return {"decision": "fallback", "reasons": reasons}
+    return {"decision": "eligible", "reasons": ["matching_measured_inputs"]}
+
+
 def lane_fault(lane, fault):
     if lane == "vm-artifact" and fault == b"SPLASH_VM_OUTPUT_LIMIT":
         return b"SPLASH_VM_OUTPUT_ERROR: portable VM output limit exceeded"
@@ -153,32 +213,26 @@ def matches_control(observation, lane, expected_output, fault):
                  else exit_code == 1 and diagnostic.decode() in stderr))
 
 
-def replay(splash, consumer, directory, fingerprint, limit, expected_fault, consumer_error):
+def replay(splash, consumer, directory, scenario, expected_fault):
+    fingerprint = scenario["filesSha256"]
     if conformance.staged_sources(directory) != fingerprint:
         raise ValueError("staged aggregate sources changed before replay")
     artifact = directory / "application.spb"
     runtime = directory / "execution"
     runtime.mkdir()
-    try:
-        conformance.embedding.build_closed(splash, directory / "main.splash", artifact, directory)
-        build_error = None
-    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-        build_error = str(error)
     rows = {}
     for lane in LANES:
-        if consumer_error is not None and lane == "vm-go-embedding":
-            rows[lane] = {"status": "unavailable", "reason": consumer_error}
+        if lane in scenario["preparationErrors"]:
+            rows[lane] = {"status": "unavailable", "reason": scenario["preparationErrors"][lane]}
             continue
-        if build_error is not None and lane != "vm-source":
-            rows[lane] = {"status": "unavailable", "reason": build_error}
-            continue
-        flags = ["--max-output-bytes", str(limit)]
+        flags = ["--max-output-bytes", str(scenario["outputBytes"])]
         path = directory / "main.splash" if lane == "vm-source" else artifact
         command = [consumer, *flags, path] if lane == "vm-go-embedding" else [splash, "run", path, "--backend", "vm", *flags]
         result = {}
         try:
             observed = conformance.observe_command(
                 command, runtime, result, artifact=None if lane == "vm-source" else artifact, label=lane,
+                expected_inputs=scenario["executionInputs"][lane],
             )
         except (OSError, ValueError, subprocess.TimeoutExpired) as error:
             rows[lane] = {**result, "status": "unavailable", "reason": str(error)}
@@ -206,35 +260,51 @@ def run(splash, output):
         start = time.perf_counter_ns()
         proposal = prepare(splash, workspace, output)
         proposal_ns = time.perf_counter_ns() - start
+        start = time.perf_counter_ns()
+        consumer, consumer_digest, consumer_error = None, None, None
+        try:
+            consumer = conformance.embedding.build_consumer(workspace)
+            consumer_digest = conformance.file_sha256(consumer)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            consumer_error = str(error)
+        baseline = proposal["baseline"]
+        for scenario in (baseline, *proposal["controls"]):
+            directory = workspace / scenario.get("control", "base")
+            prepare_runtime_inputs(splash, directory, scenario, measured, consumer_digest, consumer_error)
+        for control in proposal["controls"]:
+            control["eligibility"] = {lane: prepared_eligibility(baseline, control, lane) for lane in LANES}
+        preparation_ns = time.perf_counter_ns() - start
         proposal.update(compilerSha256=measured, oracleSha256=hashlib.sha256(EXPECTED).hexdigest(), requiresFullReplay=True)
         proposal_path = output / "proposal.json"
         write_json(proposal_path, proposal)
         proposal_digest = conformance.file_sha256(proposal_path)
 
         start = time.perf_counter_ns()
-        consumer, consumer_error = None, None
-        try:
-            consumer = conformance.embedding.build_consumer(workspace)
-        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-            consumer_error = str(error)
-        base = replay(splash, consumer, workspace / "base", proposal["baseline"]["filesSha256"], BASE_LIMIT, None,
-                      consumer_error)
+        base = replay(splash, consumer, workspace / "base", baseline, None)
         rows, unexpected = [], []
         for control in proposal["controls"]:
             name, selection, fallback = (control[key] for key in ("control", "sourceSelection", "fallback"))
             expected_selection, expected_output, fault = CONTROLS[name]
-            candidate = replay(splash, consumer, workspace / name, control["filesSha256"], control["outputBytes"], fault,
-                               consumer_error)
+            candidate = replay(splash, consumer, workspace / name, control, fault)
             for lane, seen in candidate.items():
+                eligibility = control["eligibility"][lane]
+                confirmed = (eligibility["decision"] == "eligible" and base[lane]["status"] == "passed"
+                             and seen["status"] == "passed")
                 rows.append({"control": name, "lane": lane, "sourceSelection": selection, "fallback": fallback,
-                             "baselineStatus": base[lane]["status"], "candidateStatus": seen["status"], "observation": seen})
+                             "baselineStatus": base[lane]["status"], "candidateStatus": seen["status"], "observation": seen,
+                             "eligibility": eligibility, "confirmedEligibility": confirmed})
                 expected_status = "passed" if expected_output == EXPECTED and fault is None else "failed"
                 expected_fallback = {
                     "dormant-helper": "source_impact_unavailable",
                     "tighter-output-budget": "output_budget_changed",
                 }.get(name)
+                if expected_fallback is not None:
+                    expected_decision = "fallback"
+                else:
+                    expected_decision = "required" if expected_selection == "selected" else "eligible"
                 if (selection != expected_selection or fallback != expected_fallback or base[lane]["status"] != "passed"
-                        or seen["status"] != expected_status or not matches_control(seen, lane, expected_output, fault)):
+                        or seen["status"] != expected_status or not matches_control(seen, lane, expected_output, fault)
+                        or eligibility["decision"] != expected_decision):
                     unexpected.append({"control": name, "lane": lane})
         replay_ns = time.perf_counter_ns() - start
         if conformance.file_sha256(proposal_path) != proposal_digest or conformance.file_sha256(splash) != measured:
@@ -243,9 +313,16 @@ def run(splash, output):
             raw_report = output / (control["control"] + "-impact.json")
             if conformance.file_sha256(raw_report) != control["impactReportSha256"]:
                 raise ValueError("impact report changed during full replay")
+        counts = dict.fromkeys(("eligible", "required", "fallback"), 0)
+        for row in rows:
+            counts[row["eligibility"]["decision"]] += 1
+        counts["confirmed"] = sum(row["confirmedEligibility"] for row in rows)
+        summary = summarize(rows)
+        summary["preparedEligibility"] = counts
         report = {"schemaVersion": 1, "mode": "shadow", "requiresFullReplay": True, "proposalSha256": proposal_digest,
-                  "timingNs": {"proposal": proposal_ns, "fullReplayIncludingConsumerBuild": replay_ns},
-                  "baseline": base, "summary": summarize(rows), "unexpected": unexpected, "rows": rows}
+                  "timingNs": {"proposal": proposal_ns, "preparation": preparation_ns, "fullReplay": replay_ns,
+                               "fullReplayIncludingConsumerBuild": preparation_ns + replay_ns},
+                  "baseline": base, "summary": summary, "unexpected": unexpected, "rows": rows}
         write_json(output / "report.json", report)
         return report
 
