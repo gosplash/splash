@@ -1,6 +1,7 @@
 package vm
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -45,9 +46,13 @@ type DurableSourceApprovalReply struct {
 // The caller manages callback deadlines. Errors supply no consumption facts.
 type ConsumeSourceApproval func(DurableSourceApprovalBinding) (DurableSourceApprovalReply, error)
 
+// ConsumeSourceApprovalContext is a trusted store callback that receives the
+// invocation context. Cancellation or any other error leaves the claim unknown.
+type ConsumeSourceApprovalContext func(context.Context, DurableSourceApprovalBinding) (DurableSourceApprovalReply, error)
+
 type durableSourceApproval struct {
 	binding DurableSourceApprovalBinding
-	consume ConsumeSourceApproval
+	consume ConsumeSourceApprovalContext
 }
 
 // Binding derives the stable identity a trusted issuer can provision in its
@@ -120,6 +125,17 @@ func (issuance DurableSourceApprovalIssuance) binding(authorization SourceAuthor
 // NewDurableSourceApproval takes a snapshot of an existing issuance. It does
 // not provision it or permit a local fallback if the store cannot confirm it.
 func NewDurableSourceApproval(issuance DurableSourceApprovalIssuance, consume ConsumeSourceApproval) (*SourceApproval, error) {
+	if consume == nil {
+		return nil, errors.New("durable source approval requires a trusted store")
+	}
+	return NewDurableSourceApprovalWithContext(issuance, func(_ context.Context, binding DurableSourceApprovalBinding) (DurableSourceApprovalReply, error) {
+		return consume(binding)
+	})
+}
+
+// NewDurableSourceApprovalWithContext takes a snapshot of an existing issuance
+// and passes the invocation context to the trusted store during consumption.
+func NewDurableSourceApprovalWithContext(issuance DurableSourceApprovalIssuance, consume ConsumeSourceApprovalContext) (*SourceApproval, error) {
 	if consume == nil {
 		return nil, errors.New("durable source approval requires a trusted store")
 	}

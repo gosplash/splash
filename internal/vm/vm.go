@@ -176,13 +176,7 @@ func (runtime *Runtime) RunMain() error {
 // and between instructions and returns ctx.Err() when cancellation is observed.
 // Synchronous output writes must return before execution can check again.
 func (runtime *Runtime) RunMainContext(ctx context.Context) error {
-	if ctx == nil {
-		return &Error{Code: InvalidInvocation, Detail: "nil invocation context"}
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return runtime.runMain(ctx, HostAccess{}, nil)
+	return runtime.RunMainWithSourceApprovalContext(ctx, SourceApprovalAccess{})
 }
 
 // RunMainWithInventory uses the given trusted binding and grant for this call.
@@ -193,6 +187,18 @@ func (runtime *Runtime) RunMainWithInventory(inventory InventoryAccess) error {
 // RunMainWithHost uses only the trusted bindings and grants provided for this call.
 func (runtime *Runtime) RunMainWithHost(host HostAccess) error {
 	return runtime.runMain(nil, host, nil)
+}
+
+// RunMainWithSourceApprovalContext runs main with cooperative cancellation and the
+// source approval supplied for this invocation.
+func (runtime *Runtime) RunMainWithSourceApprovalContext(ctx context.Context, approval SourceApprovalAccess) error {
+	if ctx == nil {
+		return &Error{Code: InvalidInvocation, Detail: "nil invocation context"}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return runtime.runMain(ctx, HostAccess{SourceApproval: approval}, nil)
 }
 
 func (runtime *Runtime) runMain(ctx context.Context, host HostAccess, batch *ReservationBatchDisposition) error {
@@ -289,9 +295,11 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 			runtime.auditSourceApproval(source, fn.SourceApproval, SourceBudgetExhausted)
 			return Value{}, &Error{Code: InstructionLimit, Source: fn.Code[0].Source, Detail: "instruction budget exhausted before source approval entry"}
 		}
-		if fault := runtime.admitSourceApproval(source, fn.SourceApproval, args); fault != nil {
-			fault.Source = fn.Source
-			return Value{}, fault
+		if err := runtime.admitSourceApproval(ctx, source, fn.SourceApproval, args); err != nil {
+			if fault, ok := err.(*Error); ok {
+				fault.Source = fn.Source
+			}
+			return Value{}, err
 		}
 	}
 	frames := []frame{makeFrame(functionID, fn, args)}
@@ -535,9 +543,11 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 					runtime.auditSourceApproval(source, callee.SourceApproval, SourceBudgetExhausted)
 					return fail(InstructionLimit, "instruction budget exhausted before source approval entry")
 				}
-				if fault := runtime.admitSourceApproval(source, callee.SourceApproval, current.stack[base:]); fault != nil {
-					fault.Source, fault.InstructionCount, fault.FrameDepth = instruction.Source, dispatched, len(frames)
-					return Value{}, fault
+				if err := runtime.admitSourceApproval(ctx, source, callee.SourceApproval, current.stack[base:]); err != nil {
+					if fault, ok := err.(*Error); ok {
+						fault.Source, fault.InstructionCount, fault.FrameDepth = instruction.Source, dispatched, len(frames)
+					}
+					return Value{}, err
 				}
 			}
 			next := makeFrame(instruction.Index, callee, current.stack[base:])

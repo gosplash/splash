@@ -104,6 +104,7 @@ type SourceApprovalOutcome string
 
 const (
 	SourceDenied          SourceApprovalOutcome = "denied"
+	SourceCanceled        SourceApprovalOutcome = "canceled"
 	SourceBudgetExhausted SourceApprovalOutcome = "budget_exhausted"
 	SourceAdmitted        SourceApprovalOutcome = "admitted"
 	SourceReturned        SourceApprovalOutcome = "returned"
@@ -117,10 +118,10 @@ type SourceApprovalAudit struct {
 	Outcome     SourceApprovalOutcome
 }
 
-func (access SourceApprovalAccess) admit(request SourceApprovalRequest) SourceApprovalOutcome {
+func (access SourceApprovalAccess) admit(ctx context.Context, request SourceApprovalRequest) (SourceApprovalOutcome, error) {
 	if access.Identity.Principal == "" || access.Identity.Invocation == "" ||
 		access.Approval == nil || access.Approval.state == nil || access.Clock == nil {
-		return SourceDenied
+		return SourceDenied, nil
 	}
 	state := access.Approval.state
 	authorization := state.authorization
@@ -128,19 +129,29 @@ func (access SourceApprovalAccess) admit(request SourceApprovalRequest) SourceAp
 		authorization.Identity != access.Identity || authorization.ExpiresAt.IsZero() ||
 		!slices.EqualFunc(authorization.Request.Arguments, request.Arguments, func(approved, actual Value) bool {
 			return approved == sourceApprovalScalar(actual)
-		}) || !state.use.consume(access.Clock, authorization.ExpiresAt) {
-		return SourceDenied
+		}) {
+		return SourceDenied, nil
+	}
+	claimed, err := state.use.consumeContext(ctx, access.Clock, authorization.ExpiresAt)
+	if err != nil {
+		return SourceCanceled, err
+	}
+	if !claimed {
+		return SourceDenied, nil
 	}
 	if durable := state.durable; durable != nil {
-		reply, err := durable.consume(durable.binding)
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		reply, err := durable.consume(ctx, durable.binding)
 		if err != nil || reply.Digest != durable.binding.Digest {
-			return SourceConsumptionUnknown
+			return SourceConsumptionUnknown, nil
 		}
 		if !reply.Consumed {
-			return SourceDenied
+			return SourceDenied, nil
 		}
 	}
-	return SourceAdmitted
+	return SourceAdmitted, nil
 }
 
 func (runtime *Runtime) auditSourceApproval(access SourceApprovalAccess, declaration ir.SourceDeclaration, outcome SourceApprovalOutcome) {
@@ -151,11 +162,14 @@ func (runtime *Runtime) auditSourceApproval(access SourceApprovalAccess, declara
 	}
 }
 
-func (runtime *Runtime) admitSourceApproval(access SourceApprovalAccess, declaration ir.SourceDeclaration, arguments []Value) *Error {
-	outcome := access.admit(SourceApprovalRequest{
+func (runtime *Runtime) admitSourceApproval(ctx context.Context, access SourceApprovalAccess, declaration ir.SourceDeclaration, arguments []Value) error {
+	outcome, err := access.admit(ctx, SourceApprovalRequest{
 		CaptureID: runtime.program.SourceApprovalCapture, Declaration: declaration, Arguments: arguments,
 	})
 	runtime.auditSourceApproval(access, declaration, outcome)
+	if err != nil {
+		return err
+	}
 	switch outcome {
 	case SourceAdmitted:
 		return nil
