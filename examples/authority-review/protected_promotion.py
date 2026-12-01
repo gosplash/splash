@@ -151,10 +151,11 @@ def current_candidate(provider, policy):
     return head["commit"]["sha"]
 
 
-def authenticate_run(provider, policy, run_id, *workflow_paths):
+def authenticate_run(provider, policy, run_id, *workflow_paths, exact_first_attempt=False):
     reviewer = policy["reviewRepository"]
     reviewer_id, branch, revision = (policy[key] for key in ("reviewRepositoryId", "reviewBranch", "reviewRevision"))
-    run = provider.get(f"repos/{reviewer}/actions/runs/{run_id}")
+    route = f"repos/{reviewer}/actions/runs/{run_id}"
+    run = provider.get(route + "/attempts/1" if exact_first_attempt else route)
     if (run.get("id") != run_id or run.get("status") != "completed" or run.get("conclusion") != "success"
             or type(run.get("run_attempt")) is not int or run["run_attempt"] != 1
             or run.get("event") != "workflow_dispatch"
