@@ -339,6 +339,36 @@ The dependency workload traverses the same 40 branching modules at each limit. I
 go test ./cmd/splash -run '^$' -bench '^Benchmark(DependencyContext|ModuleSummary)$' -benchmem -benchtime=100ms -count=5
 ```
 
+### Wide direct dependency scaling
+
+`BenchmarkDependencyFanOut` generates 40 imported modules and a single root with either 10,000 or 100,000 distinct direct callees. The compact query checks the full known relationship count and coverage and returns the same ordered prefix of 20 matches. The fresh CLI harness validates a reference report and compares stdout byte for byte on each timed invocation.
+
+Measured at `68f9839615959c82bdcd8e065a31e26d340f6437` on Apple M5, macOS 27.0.1 (26A434), Go 1.26.3 arm64, and `GOMAXPROCS=1`. Each entry reports the median of seven benchmark runs. The fixtures contain 361,079 and 3,601,079 source bytes. [Raw benchmark output](../../benchmarks/compiler/results/dependency-fanout-apple-m5.txt)
+
+| Phase | 10,000 edges | 100,000 edges | 10,000 allocated B and allocs/op | 100,000 allocated B and allocs/op |
+| --- | ---: | ---: | ---: | ---: |
+| Capture and analyze | 27.25 ms | 332.68 ms | 76,617,648 / 176,815 | 851,689,496 / 1,716,409 |
+| First source and analysis identity | 0.159 ms | 1.661 ms | 374,224 / 61 | 3,677,648 / 61 |
+| First adjacency lookup | 0.531 ms | 6.664 ms | 1,340,368 / 10,038 | 12,771,024 / 100,262 |
+| Warm compact query | 0.599 ms | 7.224 ms | 1,272,792 / 144 | 13,668,184 / 605 |
+| Encode the prepared compact report | 1.91 µs | 1.92 µs | 0 / 0 | 0 / 0 |
+
+Capture and analysis includes file reads with OS caches retained. The identity case starts with captured analysis. The first adjacency lookup starts with a primed selector index and queries a leaf with zero outgoing edges. Its median post-GC live heap delta was 1,340,336 B and 12,770,992 B across the two widths. The delta reflects approximate retained adjacency memory within the benchmark process. The allocation columns measure cumulative allocations during each timed operation. The warm query reuses the indexes. Encoding reuses the output buffer.
+
+| Fresh CLI after priming | 10,000 edges | 100,000 edges |
+| --- | ---: | ---: |
+| p50 | 35.67 ms | 373.73 ms |
+| p95 | 36.99 ms | 400.35 ms |
+| Output | 2,085 B | 2,088 B |
+
+The CLI figures are medians of the nearest-rank quantiles from seven batches of 32 fresh processes at each width. Each sample includes process launch, capture, analysis, both indexes, query and output capture. The output size includes the temporary entry path. Capture and analysis was the largest timed phase at both widths. Compact output stayed near 2 KiB as traversal and indexing grew.
+
+```sh
+GOMAXPROCS=1 go test ./cmd/splash -run '^$' -bench '^BenchmarkDependencyFanOut$/^Edges(10000|100000)$/^(CaptureAnalyze|FirstIdentity|FirstAdjacency)$' -benchmem -benchtime=4x -count=7
+GOMAXPROCS=1 go test ./cmd/splash -run '^$' -bench '^BenchmarkDependencyFanOut$/^Edges(10000|100000)$/^(WarmCompact|EncodeCompact)$' -benchmem -benchtime=180ms -count=7
+GOMAXPROCS=1 go test ./cmd/splash -run '^$' -bench '^BenchmarkDependencyFanOut$/^Edges(10000|100000)$/^FreshCLI$' -benchtime=32x -count=7
+```
+
 ## Change impact JSON v1
 
 Run `splash impact <base.splash> <candidate.splash> --json [--limit N] [--authority] [--root PATH MODULE NAME]` on the pinned base and the exact integration candidate. The command analyzes the two entry files and their loaded Splash source closures. It reads the compiler’s captured bytes and checked relationships. It does not invoke a backend or run tests.
