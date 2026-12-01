@@ -115,6 +115,8 @@ def check_conservation(fixture, report):
                 raise ValueError(f"order {order_id} line {position} differs from the request")
             if min(west, east, backordered) < 0 or west + east + backordered != quantity:
                 raise ValueError(f"order {order_id} line {position} does not conserve quantity")
+            if sku not in balances:
+                raise ValueError(f"order {order_id} accepted unknown SKU {sku}")
             available_west, available_east = balances[sku]
             expected_west = min(quantity, available_west)
             expected_east = min(quantity - expected_west, available_east)
@@ -174,18 +176,23 @@ def check_malformed_source(compiler):
         raise ValueError("malformed source did not fail type checking before output")
 
 
-def grade(compiler):
+def check_report(output):
     fixture = json.loads((ROOT / "fixture.json").read_text(encoding="utf-8"))
     expected = json.loads((ROOT / "expected.json").read_text(encoding="utf-8"))
     validate_fixture(fixture)
+    report = decode_report(output)
+    check_conservation(fixture, report)
+    if report != expected:
+        raise ValueError("report differs from literal expectations:\n" + json.dumps(report, indent=2))
+    return report
+
+
+def grade(compiler):
     entry = ROOT / "main.splash"
     first = run_vm(compiler, entry)
     if first.returncode or first.stderr:
         raise ValueError(f"VM exit {first.returncode}: {first.stderr.decode(errors='replace').strip()}")
-    report = decode_report(first.stdout)
-    check_conservation(fixture, report)
-    if report != expected:
-        raise ValueError("report differs from literal expectations:\n" + json.dumps(report, indent=2))
+    report = check_report(first.stdout)
     repeat = run_vm(compiler, entry)
     if (repeat.returncode, repeat.stdout, repeat.stderr) != (0, first.stdout, b""):
         raise ValueError("repeated execution produced a different report")

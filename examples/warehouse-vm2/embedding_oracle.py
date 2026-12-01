@@ -83,13 +83,7 @@ def grade_warehouse(compiler, embed, stage, runtime, *, run_embedded=execute):
     if source != portable or source != embedded or len(embedded) != OUTPUT_BYTES:
         raise ValueError("Warehouse source, portable and embedded output must match at the exact limits")
 
-    fixture = json.loads((ROOT / "fixture.json").read_text())
-    expected = json.loads((ROOT / "expected.json").read_text())
-    warehouse.validate_fixture(fixture)
-    report = warehouse.decode_report(embedded)
-    warehouse.check_conservation(fixture, report)
-    if report != expected:
-        raise ValueError("embedded Warehouse output differs from literal expectations")
+    report = warehouse.check_report(embedded)
 
     final_line_omitted = embedded.removesuffix(b"end\n")
     for flag, bound, output, diagnostic in (
@@ -136,12 +130,10 @@ def grade_invoice(compiler, embed, stage, runtime, *, run_embedded=execute):
             ):
                 label = f"invoice {name} {lane}"
                 output = successful(run(command, cwd), label)
-                mismatch = grader.output_mismatch(output.decode("ascii").splitlines(), cases)
-                if name == "rounding control":
-                    if mismatch is None or not mismatch.startswith("half-cent rounds up:"):
-                        raise ValueError(f"{label} failed to expose the rounding error (mismatch {mismatch!r})")
-                elif mismatch is not None:
-                    raise ValueError(f"{label} differs from the invoice oracle ({mismatch})")
+                try:
+                    grader.check_conformance_output(output, cases, expect_rounding_failure=name == "rounding control")
+                except ValueError as err:
+                    raise ValueError(f"{label}: {err}") from err
                 outputs.append(output)
             if outputs[0] != outputs[1] or outputs[0] != outputs[2]:
                 raise ValueError(f"invoice {name} output differs across source, portable and embedded lanes")
