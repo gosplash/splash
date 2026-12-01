@@ -195,9 +195,6 @@ func (p *AnalyzedProgram) dependenciesWithin(query string, direction DependencyD
 	seen := make(map[*dependencyNode]bool)
 	for head := 0; head < len(queue); head++ {
 		current := queue[head]
-		if maxDepth != 0 && current.distance == maxDepth {
-			break
-		}
 		edges := current.node.out
 		if direction == Callers {
 			edges = current.node.in
@@ -217,7 +214,8 @@ func (p *AnalyzedProgram) dependenciesWithin(query string, direction DependencyD
 					Position: edge.call.Position, End: edge.call.End,
 				})
 			}
-			if edge.node != root {
+			// Count matches at the depth limit without scheduling them for expansion.
+			if edge.node != root && (maxDepth == 0 || distance < maxDepth) {
 				queue = append(queue, visit{edge.node, distance})
 			}
 		}
