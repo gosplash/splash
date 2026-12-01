@@ -124,6 +124,60 @@ fn main() needs DB.read { println(inventory.lookup(`+test.sku+`) ?? -1) }
 	}
 }
 
+func TestHostCallBudgetIsSharedAcrossFramesAndResetsPerInvocation(t *testing.T) {
+	const source = `module meter
+use std/inventory
+fn read(sku: Int) needs DB.read -> Int {
+    return inventory.lookup(sku) ?? 0
+}
+fn main() needs DB.read {
+    println(read(17))
+    println(read(17))
+}
+`
+	program := batchContextCode(t, source)
+	for _, test := range []struct {
+		name     string
+		cap      *uint64
+		want     string
+		calls    int
+		wantCode vm.ErrorCode
+	}{
+		{"default", nil, "42\n42\n", 2, ""},
+		{"zero", new(uint64), "", 0, vm.HostCallLimit},
+		{"one", new(uint64(1)), "42\n", 1, vm.HostCallLimit},
+		{"exact", new(uint64(2)), "42\n42\n", 2, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var output bytes.Buffer
+			runtime, err := vm.New(program, &output, vm.Limits{Instructions: 100, Frames: 2, HostCalls: test.cap})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.cap != nil {
+				*test.cap = 100
+			}
+			calls := 0
+			access := vm.InventoryAccess{GrantedSKU: 17, Lookup: func(_ int64) (int64, bool, error) {
+				calls++
+				return 42, true, nil
+			}}
+			for range 2 {
+				output.Reset()
+				calls = 0
+				err := runtime.RunMainWithInventory(access)
+				var fault *vm.Error
+				if calls != test.calls || output.String() != test.want ||
+					test.wantCode == "" && err != nil ||
+					test.wantCode != "" && (!errors.As(err, &fault) || fault.Code != test.wantCode ||
+						fault.Source.Line != 4 || fault.FrameDepth != 2 || fault.HostOutcomeUnknown) {
+					t.Fatalf("invocation = %q, %d dispatches, %v", output.String(), calls, err)
+				}
+			}
+		})
+	}
+}
+
 func TestInventoryLookupValidatesHostImportsAndOperandsInBothRepresentations(t *testing.T) {
 	path := writeSource(t, t.TempDir(), "main.splash", `module warehouse
 use std/inventory

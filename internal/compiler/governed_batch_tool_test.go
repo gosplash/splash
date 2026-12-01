@@ -51,6 +51,12 @@ func TestGovernedBatchToolPreservesRequestLineOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	zeroBudget := commitOrderLimits
+	zeroBudget.HostCalls = new(uint64)
+	limited, err := vm.NewPromotedReservationBatchToolRuntime(artifact, declaration, io.Discard, zeroBudget, receipt, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
 	clear(artifact)
 	target, ok := runtime.DurableReservationTarget()
 	if !ok || target != (vm.DurableReservationTarget{ReceiptDigest: receipt, Role: "commit", ArtifactDigest: digest}) {
@@ -102,6 +108,23 @@ func TestGovernedBatchToolPreservesRequestLineOrder(t *testing.T) {
 		if app.Present || result != (vm.DurableReservationBatchDisposition{}) || dispatched != 0 {
 			t.Fatalf("unapproved order produced a result: %+v %+v (%d dispatches)", app, result, dispatched)
 		}
+		var audits []vm.ReservationAudit
+		access.Audit = func(event vm.ReservationAudit) { audits = append(audits, event) }
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		_, _, err = limited.InvokeReservationBatchToolContext(canceled, lines, access)
+		if !errors.Is(err, context.Canceled) || len(audits) != 0 || dispatched != 0 {
+			t.Fatalf("pre-canceled limited invocation produced %v, %v, %d dispatches", err, audits, dispatched)
+		}
+
+		app, result, err = limited.InvokeReservationBatchToolContext(ctx, lines, access)
+		requireBatchContextFault(t, err, vm.HostCallLimit, false)
+		if app != (vm.ReservationBatchToolResult{}) || result != (vm.DurableReservationBatchDisposition{}) || dispatched != 0 {
+			t.Fatalf("limited tool produced %+v, %+v (%d dispatches)", app, result, dispatched)
+		}
+		requireReservationAudit(t, audits, batchAudit(vm.ReservationBudgetExhausted))
+		access.Audit = nil
+
 		app, result, err = runtime.InvokeReservationBatchToolContext(ctx, lines, access)
 		if err != nil || result != want || !app.Present || app.ReceiptID != want.Result.Receipt.ID || dispatched != 1 {
 			t.Fatalf("order %d: application result %+v, disposition %+v, dispatches %d, error %v", index, app, result, dispatched, err)

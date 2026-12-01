@@ -25,6 +25,7 @@ const (
 	InstructionLimit     ErrorCode = "SPLASH_VM_INSTRUCTION_LIMIT"
 	FrameLimit           ErrorCode = "SPLASH_VM_FRAME_LIMIT"
 	AggregateSlotLimit   ErrorCode = "SPLASH_VM_AGGREGATE_SLOT_LIMIT"
+	HostCallLimit        ErrorCode = "SPLASH_VM_HOST_CALL_LIMIT"
 	OutputError          ErrorCode = "SPLASH_VM_OUTPUT_ERROR"
 	IntegerOverflow      ErrorCode = "SPLASH_RUNTIME_INTEGER_OVERFLOW"
 	DivisionByZero       ErrorCode = "SPLASH_RUNTIME_DIVISION_BY_ZERO"
@@ -65,6 +66,8 @@ type Limits struct {
 	Frames       int
 	// AggregateSlots uses DefaultAggregateSlots when nil. New copies the value.
 	AggregateSlots *uint64
+	// HostCalls uses Instructions when nil. New copies the value.
+	HostCalls *uint64
 }
 
 type Value struct {
@@ -99,6 +102,7 @@ type Runtime struct {
 	maxInstructions   uint64
 	maxFrames         int
 	maxAggregateSlots uint64
+	maxHostCalls      uint64
 	enumIdentities    []aggregateValue
 	batchTarget       *reservationBatchTarget
 	// The address identifies this runtime's absent aggregate optionals.
@@ -134,9 +138,13 @@ func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, e
 	if limits.AggregateSlots != nil {
 		maxAggregateSlots = *limits.AggregateSlots
 	}
+	maxHostCalls := limits.Instructions
+	if limits.HostCalls != nil {
+		maxHostCalls = *limits.HostCalls
+	}
 	runtime := &Runtime{
 		program: snapshot, output: output,
-		maxInstructions: limits.Instructions, maxFrames: limits.Frames, maxAggregateSlots: maxAggregateSlots,
+		maxInstructions: limits.Instructions, maxFrames: limits.Frames, maxAggregateSlots: maxAggregateSlots, maxHostCalls: maxHostCalls,
 		enumIdentities: make([]aggregateValue, len(snapshot.Enums)),
 	}
 	for index := range runtime.enumIdentities {
@@ -297,7 +305,7 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 	}
 	composites := runtime.program.Composites
 	remainingAggregateSlots := runtime.maxAggregateSlots
-	var dispatched uint64
+	var dispatched, hostCalls uint64
 	for {
 		if done != nil {
 			select {
@@ -320,13 +328,7 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 				runtime.auditSourceApproval(source, callee.SourceApproval, SourceBudgetExhausted)
 			}
 			if instruction.Op == bytecode.HostCall {
-				operation := runtime.program.HostImports[instruction.Index].Contract
-				switch operation {
-				case hostops.InventoryReserve().Contract:
-					auditReservation(access.Reservation.Audit, operation, ReservationBudgetExhausted, false)
-				case hostops.InventoryReserveBatch().Contract:
-					auditReservation(access.ReservationBatch.Audit, operation, ReservationBudgetExhausted, false)
-				}
+				access.auditReservationBudget(runtime.program.HostImports[instruction.Index].Contract)
 			}
 			return fail(InstructionLimit, "instruction budget exhausted")
 		}
@@ -452,6 +454,11 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 			}
 		case bytecode.HostCall:
 			host := runtime.program.HostImports[instruction.Index]
+			if hostCalls == runtime.maxHostCalls {
+				access.auditReservationBudget(host.Contract)
+				return fail(HostCallLimit, "host-call budget exhausted")
+			}
+			hostCalls++
 			var result int64
 			var present bool
 			var fault *Error

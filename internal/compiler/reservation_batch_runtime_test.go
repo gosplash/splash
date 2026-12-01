@@ -254,7 +254,7 @@ func TestInventoryBatchDispatchChecksLineBounds(t *testing.T) {
 	})
 }
 
-func TestInventoryBatchInstructionLimitLeavesApprovalAvailable(t *testing.T) {
+func TestInventoryBatchBudgetsLeaveApprovalAvailable(t *testing.T) {
 	verified := verifiedReservation(t, reservationBatchSource)
 	program, err := verified.LowerVM()
 	if err != nil {
@@ -264,21 +264,32 @@ func TestInventoryBatchInstructionLimitLeavesApprovalAvailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pc := slices.IndexFunc(code.Functions[code.Entry].Code, func(op bytecode.Instruction) bool { return op.Op == bytecode.HostCall })
+	instructions := code.Functions[code.Entry].Code
+	pc := slices.IndexFunc(instructions, func(op bytecode.Instruction) bool { return op.Op == bytecode.HostCall })
 	if pc <= 0 {
 		t.Fatal("fixture must prepare operands before the host call")
 	}
 	stock := map[int64]int64{17: 10, 23: 9}
 	fixture, access, auth := newBatchFixture(t, stock, standardBatchLines())
 	host := vm.HostAccess{ReservationBatch: access}
-	budget := vm.Limits{Instructions: uint64(pc), Frames: 1}
+	budget := vm.Limits{Instructions: uint64(pc), Frames: 1, HostCalls: new(uint64)}
 	fault := requireReservationError(t, verified.RunVMWithHost(io.Discard, budget, host), vm.InstructionLimit, false)
 	if fault.InstructionCount != budget.Instructions {
 		t.Fatalf("dispatched %d VM instructions, want %d", fault.InstructionCount, budget.Instructions)
 	}
 	requireBatchState(t, fixture, stock, vm.ReservationBatchReceipt{}, 0)
 	requireReservationAudit(t, fixture.events, batchAudit(vm.ReservationBudgetExhausted))
-	if err := verified.RunVMWithHost(io.Discard, batchLimits, host); err != nil {
+
+	budget = batchLimits
+	budget.HostCalls = new(uint64)
+	fault = requireReservationError(t, verified.RunVMWithHost(io.Discard, budget, host), vm.HostCallLimit, false)
+	if fault.InstructionCount != uint64(pc+1) || fault.Source != instructions[pc].Source {
+		t.Fatalf("host-call budget stopped at %+v, want the host opcode at %v", fault, instructions[pc].Source)
+	}
+	requireBatchState(t, fixture, stock, vm.ReservationBatchReceipt{}, 0)
+	requireReservationAudit(t, fixture.events, batchAudit(vm.ReservationBudgetExhausted), batchAudit(vm.ReservationBudgetExhausted))
+	*budget.HostCalls = 1
+	if err := verified.RunVMWithHost(io.Discard, budget, host); err != nil {
 		t.Fatalf("budget failure consumed approval: %v", err)
 	}
 	requireBatchState(t, fixture, map[int64]int64{17: 7, 23: 5}, vm.ReservationBatchReceipt{ID: 1, Request: auth.Request}, 1)
