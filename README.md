@@ -276,7 +276,8 @@ Each document has a distinct responsibility. Refer to its owner rather than dupl
 | [Agent instructions](CLAUDE.md) | Repository-specific instructions for coding assistants |
 | [Research](https://gosplash.dev/research/) | Experiments, reproducible measurements, and limitations |
 | [Designs](docs/design/) and [decisions](docs/decisions/) | Technical contracts, architecture decisions, and rationale |
-| [Original whitepaper](WHITEPAPER.md) and [original PRD](PRD.md) | Historical design intent, not current implementation claims |
+| [v0.2 whitepaper](WHITEPAPER.md) | The project thesis, architecture, and evidence at the v0.2 candidate |
+| [April 2026 whitepaper](https://github.com/gosplash/splash/blob/45b7644f27a850d830ea0e6687e7c2bcaa96d9b7/WHITEPAPER.md) and [original PRD](PRD.md) | Historical design intent |
 
 For technical interfaces, see [semantic compiler](docs/design/semantic-compiler-interface.md), [IR and VM](docs/design/splash-ir-and-vm.md), [governed runtime](docs/design/independent-execution-and-governed-runtime.md), and [authoring protocol](docs/design/time-to-correct-software.md).
 
