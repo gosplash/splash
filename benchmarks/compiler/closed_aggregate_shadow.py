@@ -265,7 +265,46 @@ def replay(splash, consumer, directory, scenario, expected_fault):
     return rows
 
 
-def run(splash, output):
+def preparation_ledger(proposal, proposal_digest):
+    decisions = dict.fromkeys(("eligible", "required", "fallback"), 0)
+    unexpected = []
+    for control in proposal["controls"]:
+        name = control["control"]
+        for lane, eligibility in control["eligibility"].items():
+            decisions[eligibility["decision"]] += 1
+            if (eligibility["decision"] != expected_decision(name)
+                    or control["sourceSelection"] != CONTROLS[name][0]
+                    or control["fallback"] != EXPECTED_FALLBACKS.get(name)):
+                unexpected.append({"control": name, "lane": lane})
+    return {"schemaVersion": 1, "mode": "prepare_only", "replayStatus": "not_run", "requiresFullReplay": True,
+            "proposalSha256": proposal_digest, "summary": {"pairs": sum(decisions.values()),
+                                                          "preparedEligibility": decisions},
+            "unexpected": unexpected}
+
+
+def verify_frozen(splash, output, measured, proposal, proposal_digest):
+    if (conformance.file_sha256(output / "proposal.json") != proposal_digest
+            or conformance.file_sha256(splash) != measured):
+        raise ValueError("frozen proposal or compiler changed")
+    for control in proposal["controls"]:
+        raw_report = output / (control["control"] + "-impact.json")
+        if conformance.file_sha256(raw_report) != control["impactReportSha256"]:
+            raise ValueError("impact report changed after preparation")
+
+
+def verify_prepared_runtime_inputs(workspace, proposal, consumer, consumer_digest):
+    if consumer_digest is not None and conformance.file_sha256(consumer) != consumer_digest:
+        raise ValueError("prepared Go consumer changed")
+    for scenario in (proposal["baseline"], *proposal["controls"]):
+        directory = workspace / scenario.get("control", "base")
+        if conformance.staged_sources(directory) != scenario["filesSha256"]:
+            raise ValueError(f"{directory.name}: prepared sources changed")
+        artifact_digest = scenario["executionInputs"].get("vm-artifact", {}).get("closedArtifactSha256")
+        if artifact_digest is not None and conformance.file_sha256(directory / "application.spb") != artifact_digest:
+            raise ValueError(f"{directory.name}: prepared artifact changed")
+
+
+def run(splash, output, *, prepare_only=False, preparation_output=None):
     measured = conformance.file_sha256(splash)
     with tempfile.TemporaryDirectory(prefix="splash-aggregate-shadow-") as temporary:
         workspace = Path(temporary)
@@ -290,6 +329,24 @@ def run(splash, output):
         proposal_path = output / "proposal.json"
         write_json(proposal_path, proposal)
         proposal_digest = conformance.file_sha256(proposal_path)
+        if prepare_only or preparation_output is not None:
+            verify_frozen(splash, output, measured, proposal, proposal_digest)
+            verify_prepared_runtime_inputs(workspace, proposal, consumer, consumer_digest)
+            receipt = preparation_ledger(proposal, proposal_digest)
+            destination = output if prepare_only else preparation_output
+            if preparation_output is not None:
+                staged = {"proposal.json": proposal_digest,
+                          **{control["control"] + "-impact.json": control["impactReportSha256"]
+                             for control in proposal["controls"]}}
+                for name, expected in staged.items():
+                    data = (output / name).read_bytes()
+                    if hashlib.sha256(data).hexdigest() != expected:
+                        raise ValueError("frozen input changed while retaining preparation")
+                    with (destination / name).open("xb") as copy:
+                        copy.write(data)
+            write_json(destination / "preparation.json", receipt)
+            if prepare_only:
+                return receipt
 
         start = time.perf_counter_ns()
         base = replay(splash, consumer, workspace / "base", baseline, None)
@@ -312,12 +369,7 @@ def run(splash, output):
                         or eligibility["decision"] != expected_decision(name)):
                     unexpected.append({"control": name, "lane": lane})
         replay_ns = time.perf_counter_ns() - start
-        if conformance.file_sha256(proposal_path) != proposal_digest or conformance.file_sha256(splash) != measured:
-            raise ValueError("frozen proposal or compiler changed during full replay")
-        for control in proposal["controls"]:
-            raw_report = output / (control["control"] + "-impact.json")
-            if conformance.file_sha256(raw_report) != control["impactReportSha256"]:
-                raise ValueError("impact report changed during full replay")
+        verify_frozen(splash, output, measured, proposal, proposal_digest)
         counts = dict.fromkeys(("eligible", "required", "fallback"), 0)
         for row in rows:
             counts[row["eligibility"]["decision"]] += 1
@@ -336,13 +388,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--splash", required=True, type=Path, help="trusted prebuilt Splash CLI")
     parser.add_argument("--output", required=True, type=Path, help="new directory outside the checkout")
+    preparation = parser.add_mutually_exclusive_group()
+    preparation.add_argument("--prepare-only", action="store_true", help="freeze inputs without launching any runtime lane")
+    preparation.add_argument("--preparation-output", type=Path, help="new directory to retain preparation before replay")
     args = parser.parse_args()
     try:
         splash, output = args.splash.resolve(strict=True), args.output.resolve()
         if not splash.is_file() or output_inside_checkout(output, conformance.REPO):
             raise ValueError("use a regular Splash executable and an output directory outside the checkout")
+        preparation_output = args.preparation_output.resolve() if args.preparation_output is not None else None
+        if preparation_output is not None and (output_inside_checkout(preparation_output, conformance.REPO)
+                or preparation_output == output or output in preparation_output.parents or preparation_output in output.parents):
+            raise ValueError("use a separate preparation directory outside the checkout")
         output.mkdir()
-        report = run(splash, output)
+        if preparation_output is not None:
+            preparation_output.mkdir()
+        report = run(splash, output, prepare_only=args.prepare_only, preparation_output=preparation_output)
     except (KeyError, OSError, subprocess.SubprocessError, TypeError, ValueError) as error:
         parser.exit(1, f"closed aggregate shadow: {error}\n")
     print(json.dumps(report["summary"], sort_keys=True))
