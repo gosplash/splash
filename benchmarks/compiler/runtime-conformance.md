@@ -77,3 +77,35 @@ python3 -B benchmarks/compiler/aggregate_shadow_bundle.py verify \
 ```
 
 The attestation identifies the producing workflow and exact revision. Archive validation checks the recorded observations. Protected reuse eligibility, required CI and fresh replay remain separate gates.
+
+### Assess applicability under reviewer-pinned inputs
+
+Run the assessor from a trusted checkout with both exact producer revisions available as Git objects. Keep the policy, the assessor, and its Git and GitHub CLI environment under reviewer control. The policy pins each successful default-branch push by revision, tree, run ID, attempt, and SHA-256 of the inner archive. The prior run must finish before the current run is dispatched.
+
+```json
+{
+  "schemaVersion": 1,
+  "prior": {
+    "revision": "<prior commit>",
+    "tree": "<prior commit tree>",
+    "archiveSha256": "<prior inner archive SHA-256>",
+    "runId": 10001,
+    "attempt": 1
+  },
+  "current": {
+    "revision": "<current commit>",
+    "tree": "<current commit tree>",
+    "archiveSha256": "<current inner archive SHA-256>",
+    "runId": 10002,
+    "attempt": 1
+  }
+}
+```
+
+```sh
+python3 -B benchmarks/compiler/aggregate_shadow_applicability.py \
+  --policy /trusted/aggregate-shadow-policy.json \
+  --prior-archive "$prior_archive" --current-archive "$current_archive"
+```
+
+An `applicable` row requires a current eligible lane, a passing prior literal observation, matching replay protocol and toolchain evidence, and matching checked captures, staged files, output budget, and measured execution inputs. The artifact and embedding lanes also require identical portable bytecode. A rebuilt CLI can change the source or portable lane executable digest even when its application inputs are unchanged. The assessment reports both independently graded shadow observations. The current run still performs full replay, and ordinary CI and release verification continue to apply.

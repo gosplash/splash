@@ -177,6 +177,7 @@ def verify_ledgers(files, compiler_digest):
     summary = {**shadow.summarize(rows), "preparedEligibility": dict(eligibility_counts)}
     if report["summary"] != summary:
         raise ValueError("incorrect aggregate shadow summary")
+    return proposal, report
 
 
 def checkout_binding(revision):
@@ -220,15 +221,19 @@ def package(directory, compiler, archive, revision):
     return manifest
 
 
-def verify(archive, revision, expected_digest):
-    source = checkout_binding(revision)
+def verify_contents(archive, source, expected_digest):
     files = read_archive(archive, expected_digest)
     manifest = json.loads(files.pop("manifest.json"))
     if (manifest["schemaVersion"] != 1 or manifest["mode"] != "shadow" or manifest["source"] != source
             or manifest["filesSha256"] != {name: digest(data) for name, data in files.items()}
             or not SHA256.fullmatch(manifest["compilerSha256"])):
         raise ValueError("shadow evidence manifest does not match the archive and checkout")
-    verify_ledgers(files, manifest["compilerSha256"])
+    proposal, report = verify_ledgers(files, manifest["compilerSha256"])
+    return manifest, proposal, report
+
+
+def verify(archive, revision, expected_digest):
+    manifest, _, _ = verify_contents(archive, checkout_binding(revision), expected_digest)
     return manifest
 
 
