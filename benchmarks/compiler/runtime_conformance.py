@@ -142,7 +142,7 @@ def go_host_case(test, evidence):
     require_go_test_pass((json.loads(line) for line in output.splitlines()), test, HOST_SUBTESTS.get(test, ()))
 
 
-def observe_execution(command, cwd, evidence, *, artifact=None, label="execution"):
+def observe_command(command, cwd, evidence, *, artifact=None, label="execution"):
     inputs = {"executableSha256": Path(command[0])}
     if artifact is not None:
         inputs["closedArtifactSha256"] = artifact
@@ -155,6 +155,11 @@ def observe_execution(command, cwd, evidence, *, artifact=None, label="execution
             raise ValueError(f"{label}: an execution input changed during observation")
         if "exitCode" in observation:
             evidence["execution"] = observation
+    return result
+
+
+def observe_execution(command, cwd, evidence, *, artifact=None, label="execution"):
+    result = observe_command(command, cwd, evidence, artifact=artifact, label=label)
     return embedding.successful(result, label)
 
 
