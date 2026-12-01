@@ -277,6 +277,9 @@ The trusted Go caller authenticates the role before invoking the bound handle an
 | `--max-instructions N` | 1,000,000 | Maximum dispatched VM instructions per invocation. |
 | `--max-frames N` | 256 | Maximum active frames, including `main`. |
 | `--max-aggregate-slots N` | 1,000,000 | Maximum logical allocation slots for record, list, payload enum, and Result construction per invocation. |
+| `--max-output-bytes N` | Unset for source, 128 KiB for artifacts | Maximum stdout bytes across all call frames per invocation. Portable runs cap this value at 128 KiB. |
+
+The output limit includes UTF-8 bytes and newlines. It rejects an oversized line before constructing it or calling the writer, and earlier completed lines remain in stdout. Source execution reports `SPLASH_VM_OUTPUT_LIMIT`. Portable CLI execution uses its existing `SPLASH_VM_OUTPUT_ERROR` limit diagnostic. A write failure from the output sink still reports an output error.
 
 Zero grants none of the corresponding resource. Before constructing a record or list, the VM charges one slot for the object and one slot for each field or element copied into it. An empty record or list costs one slot. A constructed payload enum or Result costs two slots. Charges accumulate across all call frames until the invocation ends. Passing an existing value, reading its length, indexing it, or projecting a field incurs no allocation charge. Excess construction stops with `SPLASH_VM_AGGREGATE_SLOT_LIMIT` at the source location of the construction. Go callers can omit `vm.Limits.AggregateSlots` to use the default or supply a pointer to a specific limit, including zero. `vm.New` copies the configured value.
 

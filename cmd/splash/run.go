@@ -5,19 +5,29 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"gosplash.dev/splash/internal/vm"
 )
 
 func runVMCommand(args []string, output io.Writer) error {
-	const usage = "usage: splash run <file.splash|file.spb> --backend vm [--max-instructions N] [--max-frames N] [--max-aggregate-slots N]"
+	const usage = "usage: splash run <file.splash|file.spb> --backend vm [--max-instructions N] [--max-frames N] [--max-aggregate-slots N] [--max-output-bytes N]"
 	options := flag.NewFlagSet("splash run", flag.ContinueOnError)
 	options.SetOutput(io.Discard)
 	backend := options.String("backend", "", "execution backend (vm required)")
 	instructions := options.Uint64("max-instructions", 1_000_000, "maximum dispatched VM instructions")
 	frames := options.Int("max-frames", 256, "maximum active VM frames, including main")
 	aggregateSlots := options.Uint64("max-aggregate-slots", vm.DefaultAggregateSlots, "maximum logical aggregate allocation slots per invocation")
+	var outputBytes *uint64
+	options.Func("max-output-bytes", "maximum stdout bytes per invocation (portable maximum 128 KiB)", func(raw string) error {
+		limit, err := strconv.ParseUint(raw, 0, 64)
+		if err != nil {
+			return err
+		}
+		outputBytes = &limit
+		return nil
+	})
 	help := func() {
 		fmt.Fprintln(output, usage)
 		options.SetOutput(output)
@@ -49,7 +59,7 @@ func runVMCommand(args []string, output io.Writer) error {
 	if *frames < 0 {
 		return errors.New("run: --max-frames must be nonnegative")
 	}
-	limits := vm.Limits{Instructions: *instructions, Frames: *frames, AggregateSlots: aggregateSlots}
+	limits := vm.Limits{Instructions: *instructions, Frames: *frames, AggregateSlots: aggregateSlots, OutputBytes: outputBytes}
 	if isVMArtifact(args[0]) {
 		return runVMArtifact(args[0], output, limits)
 	}
