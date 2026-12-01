@@ -69,12 +69,15 @@ def run_matrix(selected, run_case):
             elif lane not in selected:
                 row["status"] = "not_run"
             else:
+                evidence = {}
                 try:
-                    run_case(lane, case)
+                    run_case(lane, case, evidence)
                 except (OSError, ValueError, subprocess.TimeoutExpired) as err:
                     row.update(status="failed", detail=str(err))
                 else:
                     row["status"] = "passed"
+                if evidence:
+                    row["evidence"] = evidence
             rows.append(row)
     return rows
 
@@ -104,26 +107,69 @@ def go_environment():
     }
 
 
-def go_host_case(test):
-    output = embedding.successful(
-        embedding.execute(["go", "test", "-json", "-count=1", "-run", f"^{re.escape(test)}$", "./internal/compiler"],
-                          REPO, env=go_environment(), timeout=120),
-        test,
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(128 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def record_process(command, cwd, observation, digest_key, **options):
+    try:
+        result = embedding.execute(command, cwd, **options)
+    except subprocess.TimeoutExpired as err:
+        observation[digest_key] = hashlib.sha256(err.stdout or b"").hexdigest()
+        observation.update(exitCode=None, timedOut=True)
+        raise
+    observation[digest_key] = hashlib.sha256(result.stdout).hexdigest()
+    observation["exitCode"] = result.returncode
+    return result
+
+
+def go_host_case(test, evidence):
+    observation = {
+        "package": COMPILER_PACKAGE,
+        "test": test,
+        "requiredSubtests": list(HOST_SUBTESTS.get(test, ())),
+    }
+    evidence["goTest"] = observation
+    result = record_process(
+        ["go", "test", "-json", "-count=1", "-run", f"^{re.escape(test)}$", "./internal/compiler"],
+        REPO, observation, "eventStreamSha256", env=go_environment(), timeout=120,
     )
+    output = embedding.successful(result, test)
     require_go_test_pass((json.loads(line) for line in output.splitlines()), test, HOST_SUBTESTS.get(test, ()))
 
 
-def native_output(compiler, entry, stage, execution_dir):
+def observe_execution(command, cwd, evidence, *, artifact=None, label="execution"):
+    inputs = {"executableSha256": Path(command[0])}
+    if artifact is not None:
+        inputs["closedArtifactSha256"] = artifact
+    measured = {key: file_sha256(path) for key, path in inputs.items()}
+    observation = dict(measured)
+    try:
+        result = record_process(command, cwd, observation, "stdoutSha256")
+    finally:
+        if measured != {key: file_sha256(path) for key, path in inputs.items()}:
+            raise ValueError(f"{label}: an execution input changed during observation")
+        if "exitCode" in observation:
+            evidence["execution"] = observation
+    return embedding.successful(result, label)
+
+
+def native_output(compiler, entry, stage, execution_dir, evidence):
     output = stage / ("application.exe" if os.name == "nt" else "application")
     embedding.successful(
         embedding.execute([compiler, "build", entry, "--target", "native", "-o", output],
                           stage, env=go_environment(), timeout=90),
         "native build",
     )
-    return embedding.successful(embedding.execute([output], execution_dir), "native execution")
+    return observe_execution([output], execution_dir, evidence, label="native execution")
 
 
-def vm_output(compiler, lane, entry, stage, execution_dir):
+def vm_output(compiler, lane, entry, stage, execution_dir, evidence):
+    artifact = None
     if lane == "vm-source":
         command = [compiler, "run", entry, "--backend", "vm"]
     else:
@@ -133,30 +179,44 @@ def vm_output(compiler, lane, entry, stage, execution_dir):
             command = [compiler, "run", artifact, "--backend", "vm"]
         else:
             command = [embedding.build_consumer(stage), artifact]
-    return embedding.successful(embedding.execute(command, execution_dir), f"{lane} execution")
+    return observe_execution(command, execution_dir, evidence, artifact=artifact, label=f"{lane} execution")
 
 
-def grade_invoice(compiler, lane, case, stage, execution_dir):
-    cases = invoice.read_cases(INVOICE / "oracle/cases.json")
-    candidate = INVOICE / INVOICE_SOURCES[case]
-    invoice.stage_candidate("splash-vm", candidate, cases, compiler, stage)
-    entry = stage / invoice.SPLASH_DRIVER
-    if lane == "go-build":
-        output = native_output(compiler, entry, stage, execution_dir)
-    else:
-        output = vm_output(compiler, lane, entry, stage, execution_dir)
-    invoice.check_conformance_output(output, cases, expect_rounding_failure=case == "invoice.rounding-control")
+def staged_sources(stage):
+    return {path.name: file_sha256(path) for path in sorted(stage.glob("*.splash"))}
 
 
-def grade_case(compiler, lane, case):
+def verified_fixture(compiler, entry, stage):
+    files = staged_sources(stage)
+    output = embedding.successful(
+        embedding.execute([compiler, "check", entry, "--json"], stage), "fixture verification",
+    )
+    report = json.loads(output)
+    identity = report.get("identity") if isinstance(report, dict) else None
+    coverage = report.get("effectCoverage") if isinstance(report, dict) else None
+    if (not isinstance(identity, dict) or report.get("schemaVersion") != 1 or report.get("verdict") != "verified"
+            or not all(isinstance(identity.get(key), str) and identity[key] for key in ("sourceId", "analysisId"))
+            or not isinstance(coverage, dict) or coverage.get("status") not in ("complete", "incomplete")):
+        raise ValueError("compiler did not report a verified fixture identity")
+    return {
+        "entry": entry.name,
+        "filesSha256": files,
+        "sourceId": identity["sourceId"],
+        "analysisId": identity["analysisId"],
+        "effectCoverage": coverage["status"],
+    }
+
+
+def grade_case(compiler, lane, case, evidence):
     if lane == "vm-governed-host":
-        go_host_case(HOST_TESTS[case])
+        go_host_case(HOST_TESTS[case], evidence)
         return
 
     with tempfile.TemporaryDirectory(prefix="splash-runtime-conformance-") as temporary:
         stage = Path(temporary)
         execution_dir = stage / "execution"
         execution_dir.mkdir()
+        cases = None
         if case == "arithmetic.float":
             entry = stage / "arithmetic.splash"
             entry.write_text(
@@ -165,14 +225,38 @@ def grade_case(compiler, lane, case):
                 "fn main() { println(half(3.0)) }\n",
                 encoding="utf-8",
             )
-            output = native_output(compiler, entry, stage, execution_dir)
-            if output != b"1.5\n":
-                raise ValueError(f"floating-point division returned {output!r}, want 1.5")
+            expected = b"1.5\n"
         elif case == "closed.aggregates":
-            output = vm_output(compiler, lane, embedding.ENTRY, stage, execution_dir)
-            embedding.check_probe_output(output)
+            for name in ("main.splash", "values.splash"):
+                shutil.copyfile(embedding.ROOT / name, stage / name)
+            entry = stage / embedding.ENTRY.name
+            expected = embedding.OUTPUT
         else:
-            grade_invoice(compiler, lane, case, stage, execution_dir)
+            oracle_path = stage / "cases.json"
+            shutil.copyfile(INVOICE / "oracle/cases.json", oracle_path)
+            expected = oracle_path.read_bytes()
+            cases = invoice.read_cases(oracle_path)
+            invoice.stage_candidate("splash-vm", INVOICE / INVOICE_SOURCES[case], cases, compiler, stage)
+            entry = stage / invoice.SPLASH_DRIVER
+
+        evidence["oracle"] = {
+            "kind": "literal-output" if cases is None else "invoice-cases",
+            "sha256": hashlib.sha256(expected).hexdigest(),
+        }
+        fixture = verified_fixture(compiler, entry, stage)
+        evidence["fixture"] = fixture
+        try:
+            if lane == "go-build":
+                output = native_output(compiler, entry, stage, execution_dir, evidence)
+            else:
+                output = vm_output(compiler, lane, entry, stage, execution_dir, evidence)
+        finally:
+            if staged_sources(stage) != fixture["filesSha256"]:
+                raise ValueError("staged fixture source changed during observation")
+        if cases is not None:
+            invoice.check_conformance_output(output, cases, expect_rounding_failure=case == "invoice.rounding-control")
+        elif output != expected:
+            raise ValueError(f"{case} printed {output!r}, expected {expected!r}")
 
 
 def compiler_build_settings(compiler):
@@ -198,24 +282,40 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         compiler = args.compiler.resolve(strict=True)
-        compiler_hash = hashlib.sha256(compiler.read_bytes()).hexdigest()
+        compiler_hash = file_sha256(compiler)
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True, timeout=15).strip()
-        dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO, timeout=15))
+        checkout_status = subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO, timeout=15)
     except (OSError, subprocess.SubprocessError) as err:
         print(f"runtime conformance setup failed: {err}", file=sys.stderr)
         return 2
     selected = set(args.lane or LANES)
-    rows = run_matrix(selected, lambda lane, case: grade_case(compiler, lane, case))
+    rows = run_matrix(selected, lambda lane, case, evidence: grade_case(compiler, lane, case, evidence))
     counts = summarize(rows)
     compiler_settings = compiler_build_settings(compiler)
+    try:
+        if file_sha256(compiler) != compiler_hash:
+            raise ValueError("compiler bytes changed")
+        if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True, timeout=15).strip() != revision:
+            raise ValueError("checkout revision changed")
+        if subprocess.check_output(["git", "status", "--porcelain"], cwd=REPO, timeout=15) != checkout_status:
+            raise ValueError("checkout status changed")
+        for row in rows:
+            if row["lane"] in ("vm-source", "vm-artifact"):
+                execution = row.get("evidence", {}).get("execution")
+                if execution is not None and execution["executableSha256"] != compiler_hash:
+                    raise ValueError("measured VM executable differs from the supplied compiler")
+    except (OSError, ValueError, subprocess.SubprocessError) as err:
+        print(f"runtime conformance identity check failed: {err}", file=sys.stderr)
+        return 2
     print(json.dumps({
         "schemaVersion": 1,
         "checkoutRevision": revision,
-        "checkoutDirty": dirty,
+        "checkoutDirty": bool(checkout_status),
         "compilerSha256": compiler_hash,
         "compilerBuildRevision": compiler_settings.get("vcs.revision"),
         "compilerBuildModified": {"true": True, "false": False}.get(compiler_settings.get("vcs.modified")),
         "laneEvidenceSources": LANE_EVIDENCE,
+        "evidenceMode": "local-observation",
         "selectedLanes": [lane for lane in LANES if lane in selected],
         "counts": counts,
         "results": rows,
