@@ -14,7 +14,7 @@ C_ABI = REPO / "cmd/splash-cabi"
 MIN_API = 24
 LIBRARY = "libsplash_vm.so"
 COMPLETION = b"splash-conformance-complete\n"
-sys.path.insert(0, str(REPO / "examples/warehouse-vm2"))
+sys.path.insert(0, str(REPO / "testdata/closed"))
 import embedding_oracle as oracle
 
 
@@ -192,7 +192,7 @@ def grade(compiler, adb, serial, ndk_bin):
                 device.upload(stage / name, name)
             oracle.successful(device.shell("/system/bin/chmod", "700", f"{device.directory}/consumer",
                                            f"{device.directory}/lifecycle"), "make Android probe executable")
-            oracle.grade_warehouse(compiler, "consumer", stage, runtime, run_embedded=device.embedded)
+            oracle.grade_closed_probe(compiler, "consumer", stage, runtime, run_embedded=device.embedded)
             oracle.grade_governed_admission(compiler, "consumer", stage, runtime, run_embedded=device.embedded)
             oracle.grade_invoice(compiler, "consumer", stage, runtime, run_embedded=device.embedded)
             for name in ("ready.spb", "governed.spb"):
@@ -200,7 +200,7 @@ def grade(compiler, adb, serial, ndk_bin):
             label = "Android C ABI lifecycle"
             if oracle.successful(device.run_program("lifecycle", ["ready.spb", "governed.spb"], label), label):
                 raise ValueError(f"{label} produced unexpected output")
-    print(f"Android arm64 API {api} passed native C ABI lifecycle and both public oracles with an empty runtime PATH")
+    print(f"Android arm64 API {api} passed native C ABI lifecycle and closed VM and invoice checks with an empty runtime PATH")
 
 
 def main():

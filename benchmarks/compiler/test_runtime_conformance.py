@@ -15,9 +15,9 @@ class RuntimeMatrixTest(unittest.TestCase):
         self.assertEqual(len(rows), len(conformance.LANES) * len(conformance.CASES))
         self.assertEqual(len({(row["lane"], row["case"]) for row in rows}), len(rows))
         actual = {(row["lane"], row["case"]): row["status"] for row in rows}
-        self.assertEqual(actual["vm-source", "warehouse.vm2"], "passed")
+        self.assertEqual(actual["vm-source", "closed.aggregates"], "passed")
         self.assertEqual(actual["vm-source", "governed.batch-commit"], "unsupported")
-        self.assertEqual(actual["go-build", "warehouse.vm2"], "unsupported")
+        self.assertEqual(actual["go-build", "closed.aggregates"], "unsupported")
         self.assertEqual(actual["vm-source", "arithmetic.float"], "unsupported")
         self.assertEqual(actual["go-build", "arithmetic.float"], "not_run")
         self.assertEqual(actual["go-build", "invoice.reference"], "not_run")
@@ -36,7 +36,7 @@ class RuntimeMatrixTest(unittest.TestCase):
         self.assertEqual(actual["invoice.reference"]["status"], "failed")
         self.assertEqual(actual["invoice.reference"]["detail"], "independent oracle disagreed")
         self.assertEqual(actual["invoice.edited"]["status"], "failed")
-        self.assertEqual(actual["warehouse.vm2"]["status"], "passed")
+        self.assertEqual(actual["closed.aggregates"]["status"], "passed")
 
     def test_no_matching_or_skipped_go_test_is_not_a_pass(self):
         name = "TestExact"
@@ -85,21 +85,6 @@ class RuntimeMatrixTest(unittest.TestCase):
         actual[-1] = "42"
         with self.assertRaisesRegex(ValueError, "maximum inputs"):
             check_output("\n".join(actual).encode(), cases, expect_rounding_failure=True)
-
-    def test_unrecognized_accepted_sku_is_an_oracle_failure(self):
-        fixture = {
-            "inventory": [[17, 5, 0]],
-            "orders": [{"id": 1, "allow_partial": True, "lines": [[99, 1, 20]]}],
-        }
-        report = {
-            "initial": [[17, 5, 0]],
-            "orders": [{
-                "id": 1, "inventory": [[17, 5, 0]], "pricing": [0, 0, 0, 0, 0],
-                "lines": [[1, 99, 1, 20, 0, 0, 1, "backordered"]],
-            }],
-        }
-        with self.assertRaisesRegex(ValueError, "unknown SKU"):
-            conformance.warehouse.check_conservation(fixture, report)
 
 
 if __name__ == "__main__":

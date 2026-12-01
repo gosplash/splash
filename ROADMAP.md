@@ -29,18 +29,17 @@ Source verification, backend admission, bytecode validation, runtime authorizati
 
 ## Runtime milestones
 
-The runtime roadmap tracks independently verifiable Splash capabilities. Invoice and Warehouse provide measured example workloads and regression oracles. Keep the exact sources, fixtures and reproduction instructions for published evidence. Keep Warehouse application code in the standalone benchmark. Use minimal fixtures for compiler and runtime conformance. Reproduce the governed application, deployment and packaging experiments from pinned revisions. [Experiment instructions](examples/README.md#warehouse-governed-application-experiments)
+The runtime roadmap tracks independently verifiable Splash capabilities. Invoice and Warehouse provide measured workloads with independent oracles. Keep the exact sources, fixtures and reproduction instructions for published evidence. Keep Warehouse application code in the standalone benchmark. Run Warehouse separately from compiler, runtime, binding, and release conformance, which use their own fixtures. Reproduce the governed application, deployment and packaging experiments from pinned revisions. [Experiment instructions](examples/README.md#warehouse-governed-application-experiments)
 
 ### 1. Independent application execution
 
 The VM supports aggregate composition and allocation accounting, unit and one-payload enums, exhaustive matching, and checked Result construction and propagation. The independently graded [standalone Warehouse example](examples/warehouse-vm2/README.md) uses immutable stock records, unit-enum fulfillment states, checked Results and propagation.
 
 - Keep recoverable Result propagation, arithmetic faults, authorization failures and exhausted budgets independently tested.
-- Preserve the multi-line, multi-SKU, multi-warehouse regression fixture with shared pricing and allocation rules, typed lookup failures, explicit fulfillment states and deterministic structured output.
 - Specify supported aggregate shapes precisely. Lists of optionals, nested optional wrappers, optional member access and maps should be introduced only where needed and with independent conformance. Define map key equality and iteration order before adding maps.
 - Bound aggregate traversal, serialization and input decoding separately from allocation accounting. Preserve nominal identity, immutable ownership and structural sharing; avoid recursively copying shared values.
 
-**Exit evidence:** Run with Go absent from `PATH`. The pinned original Warehouse oracle preserves 22 single-order cases and the sequential four-order scenario. In the active VM benchmark, independently grade multi-line allocations, insufficient stock, typed failures, monetary totals, inventory conservation and deterministic output. Record source-to-result latency, allocations and exact budget-boundary behavior.
+**Exit evidence:** Run the closed aggregate probe and the [runtime conformance matrix](benchmarks/compiler/runtime-conformance.md), including clean-environment execution with Go absent from `PATH`. Verify propagated failures across source and portable execution and check exact and one-below budgets in the embedding tests. Use the standalone Warehouse oracle for measurements of multi-line orders, pricing, conservation, and source-to-result latency.
 
 ### 2. Governed stateful execution
 

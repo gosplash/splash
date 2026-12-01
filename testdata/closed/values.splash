@@ -1,0 +1,16 @@
+module values
+expose Samples, total
+
+type Samples { items: List<Int> }
+
+fn first(samples: Samples) -> Result<Int, Int> {
+    for item in samples.items {
+        return Result.Ok(item)
+    }
+    return Result.Err(1)
+}
+
+fn total(samples: Samples) -> Result<Int, Int> {
+    let n = try first(samples)
+    return Result.Ok(n + samples.items[1])
+}

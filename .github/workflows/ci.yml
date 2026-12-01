@@ -30,11 +30,8 @@ jobs:
         run: |
           python3 -B -m unittest discover -s benchmarks/compiler -p test_runtime_conformance.py
           python3 -B benchmarks/compiler/runtime_conformance.py "$RUNNER_TEMP/splash-test-cli"
-      - name: Grade the Warehouse VM benchmark
-        shell: bash
-        run: python3 -B examples/warehouse-vm2/oracle.py "$RUNNER_TEMP/splash-test-cli"
       - name: Test public Go embedding
-        run: python3 -B examples/warehouse-vm2/embedding_oracle.py "$RUNNER_TEMP/splash-test-cli"
+        run: python3 -B testdata/closed/embedding_oracle.py "$RUNNER_TEMP/splash-test-cli"
       - name: Test Swift iOS probe targets
         run: python3 -B -m unittest discover -s bindings/swift -p 'test_ios*probe.py'
       - name: Test Android probe host handling

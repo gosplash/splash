@@ -116,15 +116,15 @@ CGO_ENABLED=1 go build -tags=splash_c_abi -buildmode=c-archive \
   -o "$build_dir/libsplash_vm.a" ./cmd/splash-cabi
 xcrun clang -std=c11 -Icmd/splash-cabi cmd/splash-cabi/testdata/consumer.c \
   "$build_dir/libsplash_vm.a" -o "$build_dir/consumer"
-"$build_dir/splash" build examples/warehouse-vm2/main.splash --target vm -o "$build_dir/warehouse.spb"
+"$build_dir/splash" build testdata/closed/main.splash --target vm -o "$build_dir/closed.spb"
 mkdir "$build_dir/runtime"
-(cd "$build_dir/runtime" && env PATH= "$build_dir/consumer" "$build_dir/warehouse.spb")
+(cd "$build_dir/runtime" && env PATH= "$build_dir/consumer" "$build_dir/closed.spb")
 python3 -B cmd/splash-cabi/conformance.py "$build_dir/splash"
 ```
 
 Use the `splash_vm_v1_` symbols. The application owns its decoded snapshot, and instances can outlive their application handle. For each run, create a fresh invocation token. Cancellation can happen before or during execution. An accepted run consumes its token, and a busy rejection leaves a fresh token available. Calls on distinct instances can execute concurrently. Release each live handle after its use.
 
-The caller provides valid, live C memory for the borrowed artifact span and each output pointer. The header specifies alignment, disjoint storage, synchronization, and result ownership. Each result holds allocator-owned output and diagnostics until `splash_vm_v1_result_dispose`, even after all handles have been released. Stable status codes distinguish cancellation and VM faults. Fault results include the Go VM code text and execution counters. Run the conformance command to check lifecycle and failure controls and to grade the native C consumer against the existing Warehouse and public invoice oracles.
+The caller provides valid, live C memory for the borrowed artifact span and each output pointer. The header specifies alignment, disjoint storage, synchronization, and result ownership. Each result holds allocator-owned output and diagnostics until `splash_vm_v1_result_dispose`, even after all handles have been released. Stable status codes distinguish cancellation and VM faults. Fault results include the Go VM code text and execution counters. Run the conformance command to check lifecycle and failure controls and to grade the native C consumer against the closed VM probe and public invoice oracle.
 
 ### Closed Swift embedding
 
@@ -143,13 +143,13 @@ xcrun swiftc -swift-version 6 -parse-as-library -I "$build_dir/swift" \
 xcrun swiftc -swift-version 6 -parse-as-library -I "$build_dir/swift" \
   bindings/swift/testdata/consumer.swift "$build_dir/swift/SplashVM.o" \
   "$build_dir/libsplash_vm.a" -o "$build_dir/swift/consumer"
-(cd "$build_dir/runtime" && env PATH= "$build_dir/swift/consumer" "$build_dir/warehouse.spb")
+(cd "$build_dir/runtime" && env PATH= "$build_dir/swift/consumer" "$build_dir/closed.spb")
 python3 -B bindings/swift/conformance.py "$build_dir/splash"
 ```
 
 Import `SplashVM` in the client. Create a `ClosedApplication` from artifact `Data`, instantiate with `Limits.defaults` or explicit limits, and pass a fresh `Invocation` to each synchronous `Instance.run`. Class references own the native handles. The application can be released after instantiation. An invocation can signal cancellation from another thread. An overlapping run returns `.busy` and leaves its fresh token available.
 
-`RunResult` returns Swift-owned `Data` and an optional `Failure`. Inspect the output even if the run fails or is canceled. The failure carries a stable `Status` and the VM code and counters when available. The conformance command checks native lifetime and error behavior and reuses the Warehouse and invoice oracles in an empty directory with an empty `PATH`. iOS device and simulator execution require separate runtime validation.
+`RunResult` returns Swift-owned `Data` and an optional `Failure`. Inspect the output even if the run fails or is canceled. The failure carries a stable `Status` and the VM code and counters when available. The conformance command checks native lifetime and error behavior and reuses the closed VM probe and invoice oracle in an empty directory with an empty `PATH`. iOS device and simulator execution require separate runtime validation.
 
 ### Closed Kotlin/JVM embedding
 
@@ -170,12 +170,12 @@ JAVA_HOME="$jdk" "$kotlinc" -jdk-home "$jdk" -jvm-target 25 -module-name SplashV
   bindings/kotlin/SplashVM.kt bindings/kotlin/NativeCalls.kt -d "$build_dir/SplashVM.jar"
 JAVA_HOME="$jdk" "$kotlinc" -jdk-home "$jdk" -jvm-target 25 -include-runtime \
   -classpath "$build_dir/SplashVM.jar" bindings/kotlin/testdata/Consumer.kt -d "$build_dir/consumer.jar"
-"$build_dir/splash" build examples/warehouse-vm2/main.splash --target vm -o "$build_dir/warehouse.spb"
+"$build_dir/splash" build testdata/closed/main.splash --target vm -o "$build_dir/closed.spb"
 mkdir "$build_dir/runtime"
 (cd "$build_dir/runtime" && env PATH= "$jdk/bin/java" \
   --enable-native-access=ALL-UNNAMED --illegal-native-access=deny \
   -cp "$build_dir/consumer.jar:$build_dir/SplashVM.jar" dev.gosplash.vm.reference.ConsumerKt \
-  "$shared" "$build_dir/warehouse.spb")
+  "$shared" "$build_dir/closed.spb")
 python3 -B bindings/kotlin/conformance.py "$build_dir/splash" --java-home "$jdk" --kotlinc "$kotlinc"
 ```
 
@@ -185,7 +185,7 @@ Open the library with `dev.gosplash.vm.SplashVM.open(Path)` and use one `SplashV
 
 `load` rejects empty or oversized input with `Status.INVALID_ARGUMENT` before allocating a native span. `SplashVM.MAX_CLOSED_ARTIFACT_BYTES` includes the frame header, and the reference runner reads at most one byte beyond that limit to detect oversized files.
 
-The conformance command checks the FFM layouts, status values, and artifact cap against the C header, checks native handle and fault behavior, and replays the public Warehouse and invoice oracles with an empty runtime directory and `PATH`. The Linux arm64 conformance ran on Debian Bookworm with Go 1.26.3 and GCC 12.2. Android, Kotlin/Native, and physical iOS have separate toolchain and runtime requirements.
+The conformance command checks the FFM layouts, status values, and artifact cap against the C header, checks native handle and fault behavior, and replays the closed VM probe and public invoice oracle with an empty runtime directory and `PATH`. The Linux arm64 conformance ran on Debian Bookworm with Go 1.26.3 and GCC 12.2. Android, Kotlin/Native, and physical iOS have separate toolchain and runtime requirements.
 
 ## Admission, authority and runtime evidence
 

@@ -2,7 +2,6 @@
 
 import argparse
 import base64
-import hashlib
 import importlib.util
 import json
 import os
@@ -18,7 +17,7 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent
 REPO = PACKAGE.parents[1]
-sys.path.insert(0, str(REPO / "examples/warehouse-vm2"))
+sys.path.insert(0, str(REPO / "testdata/closed"))
 
 import embedding_oracle as oracle
 
@@ -122,24 +121,18 @@ def stage_fixtures(compiler, app, stage, grader, invoice_cases):
         cases.append({"name": name, "file": file, **limits})
         expected[name] = (output, status, code, detail)
 
-    entry = oracle.ROOT / "main.splash"
-    artifact = app / "warehouse.spb"
-    limits = {"instructions": oracle.warehouse.INSTRUCTIONS, "aggregateSlots": oracle.warehouse.AGGREGATE_SLOTS,
-              "outputBytes": oracle.OUTPUT_BYTES}
-    flags = ["--max-instructions", str(limits["instructions"]), "--max-aggregate-slots", str(limits["aggregateSlots"])]
-    oracle.build_closed(compiler, entry, artifact, stage)
-    warehouse = oracle.successful(oracle.execute([compiler, "run", entry, "--backend", "vm", *flags], stage), "Warehouse source")
-    portable = oracle.successful(oracle.execute([compiler, "run", artifact, "--backend", "vm", *flags], stage), "Warehouse portable")
-    if warehouse != portable or len(warehouse) != oracle.OUTPUT_BYTES:
-        raise ValueError("Warehouse source and portable output differ at the expected limits")
-    add("warehouse", artifact.name, warehouse, **limits)
+    artifact = app / "closed.spb"
+    oracle.build_probe(compiler, artifact, stage, stage)
+    limits = {"instructions": oracle.INSTRUCTIONS, "aggregateSlots": oracle.AGGREGATE_SLOTS,
+              "outputBytes": len(oracle.OUTPUT)}
+    add("closed", artifact.name, oracle.OUTPUT, **limits)
     for key, code, output in (
-        ("instructions", "SPLASH_VM_INSTRUCTION_LIMIT", warehouse),
-        ("aggregateSlots", "SPLASH_VM_AGGREGATE_SLOT_LIMIT", warehouse.removesuffix(b"end\n")),
-        ("outputBytes", "SPLASH_VM_OUTPUT_LIMIT", warehouse.removesuffix(b"end\n")),
+        ("instructions", "SPLASH_VM_INSTRUCTION_LIMIT", oracle.OUTPUT),
+        ("aggregateSlots", "SPLASH_VM_AGGREGATE_SLOT_LIMIT", oracle.PARTIAL_OUTPUT),
+        ("outputBytes", "SPLASH_VM_OUTPUT_LIMIT", oracle.PARTIAL_OUTPUT),
     ):
-        add(f"warehouse-{key}", artifact.name, output, status=8, code=code, **{**limits, key: limits[key] - 1})
-    add("warehouse-canceled", artifact.name, b"", status=7, detail="context canceled", preCanceled=True, **limits)
+        add(f"closed-{key}", artifact.name, output, status=8, code=code, **{**limits, key: limits[key] - 1})
+    add("closed-canceled", artifact.name, b"", status=7, detail="context canceled", preCanceled=True, **limits)
 
     governed = app / "governed.spb"
     emission = oracle.successful(oracle.execute([
@@ -228,17 +221,8 @@ def verify_result(raw, expected, grader, invoice_cases, *, sdk_name="iphonesimul
             raise ValueError(f"{label} {name} returned the wrong diagnostic")
         outputs[name] = output
 
-    warehouse = outputs["warehouse"]
-    fixture = json.loads((oracle.ROOT / "fixture.json").read_text())
-    want = json.loads((oracle.ROOT / "expected.json").read_text())
-    oracle.warehouse.validate_fixture(fixture)
-    report = oracle.warehouse.decode_report(warehouse)
-    oracle.warehouse.check_conservation(fixture, report)
-    if report != want:
-        raise ValueError(f"{label} Warehouse differs from the literal order expectations")
-    print(f"{label} passed all {len(report['orders'])} Warehouse orders, exact limits, and cancellation")
+    print(f"{label} passed the closed probe, exact limits, and cancellation")
     print(f"{label} refused the governed artifact in the closed runtime")
-    print(f"Warehouse SHA-256 {hashlib.sha256(warehouse).hexdigest()} ({len(warehouse)} bytes)")
     for name in ("reference", "edited", "rounding"):
         mismatch = grader.output_mismatch(outputs[f"invoice-{name}"].decode("ascii").splitlines(), invoice_cases)
         if name == "rounding":

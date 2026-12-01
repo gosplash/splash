@@ -22,7 +22,7 @@ func main() {
 
 func run(args []string) error {
 	limits := vm.DefaultLimits()
-	options := flag.NewFlagSet("warehouse-embed", flag.ContinueOnError)
+	options := flag.NewFlagSet("splash-embed", flag.ContinueOnError)
 	options.SetOutput(io.Discard)
 	options.Uint64Var(&limits.Instructions, "max-instructions", limits.Instructions, "instruction limit")
 	options.Uint64Var(&limits.AggregateSlots, "max-aggregate-slots", limits.AggregateSlots, "aggregate slot limit")

@@ -16,13 +16,13 @@ The JSON records the full case-by-lane inventory and status counts. It identifie
 | `invoice.edited` | The quotient-and-remainder implementation matches the same cases. |
 | `invoice.rounding-control` | Every output field matches the floor-rounding control and the half-cent case differs from the correct oracle. |
 | `arithmetic.float` | Native execution prints `1.5` for `3.0 / 2.0`. |
-| `warehouse.vm2` | All eleven measured orders match the literal report and conserve quantities and inventory through the sequence. |
+| `closed.aggregates` | A two-module aggregate program prints the literal expected output for successful and propagated failed Results. |
 | `governed.single-commit` | One approved write changes stock and yields its exact receipt. Replay leaves stock and dispatch count at the committed values. |
 | `governed.batch-commit` | One adapter call commits both lines with the expected stock, receipt and redacted events. |
 | `governed.budget-denial` | The read uses the budget. The reservation emits a budget audit event before dispatch. A fresh invocation can use the original approval. |
 | `governed.durable-outcome` | A subsequent denied or budget-limited call preserves the exact first durable commit and reports the expected audit outcome. |
 
-The lanes represent execution entry points. `go-build` compiles Splash to a native Go executable. `vm-source` executes verified source, `vm-artifact` loads a closed artifact through the CLI, and `vm-go-embedding` loads a closed artifact through a separately built public Go consumer. `vm-governed-host` exercises repository-owned trusted reservation bindings using checked Go test assertions. Native Go lowering rejects the Result constructors used in the Warehouse sequence. VM lowering declines the Float-returning arithmetic probe. Closed entry points lack a host grant interface.
+The lanes represent execution entry points. `go-build` compiles Splash to a native Go executable. `vm-source` executes verified source, `vm-artifact` loads a closed artifact through the CLI, and `vm-go-embedding` loads a closed artifact through a separately built public Go consumer. `vm-governed-host` exercises repository-owned trusted reservation bindings using checked Go test assertions. Native Go lowering rejects the Result constructors used in the aggregate probe. VM lowering declines the Float-returning arithmetic probe. Closed entry points lack a host grant interface.
 
 - `passed` means execution matched the independent oracle or the exact checked governed assertion ran and passed.
 - `failed` means a declared case failed to execute or match its oracle. The command exits 1 if any case fails.

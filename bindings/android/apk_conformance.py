@@ -244,7 +244,7 @@ def grade(compiler, adb, serial, ndk_bin, android_jar, build_tools, java_home, a
         ready = stage / "ready.spb"
         oracle.build_closed(compiler, source, ready, stage)
         with app.installed(apk):
-            oracle.grade_warehouse(compiler, "consumer", stage, runtime, run_embedded=app.embedded)
+            oracle.grade_closed_probe(compiler, "consumer", stage, runtime, run_embedded=app.embedded)
             oracle.grade_governed_admission(compiler, "consumer", stage, runtime, run_embedded=app.embedded)
             oracle.grade_invoice(compiler, "consumer", stage, runtime, run_embedded=app.embedded)
             app.stage_fixture(ready, "ready.spb")
@@ -252,7 +252,7 @@ def grade(compiler, adb, serial, ndk_bin, android_jar, build_tools, java_home, a
             output = oracle.successful(app.instrument("lifecycle"), "Android APK C ABI lifecycle")
             if output:
                 raise ValueError("Android APK C ABI lifecycle produced unexpected output")
-    print(f"Android arm64 API {api} passed APK/JNI lifecycle and both public oracles "
+    print(f"Android arm64 API {api} passed APK/JNI lifecycle and closed VM and invoice checks "
           f"(AAR SHA-256 {aar_digest}, APK SHA-256 {digest})")
 
 

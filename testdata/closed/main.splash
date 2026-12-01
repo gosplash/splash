@@ -1,0 +1,16 @@
+module closed_probe
+use values
+
+fn print_total(samples: values.Samples) {
+    println(match values.total(samples) {
+        Result.Ok(n) => n,
+        Result.Err(code) => code,
+    })
+}
+
+fn main() {
+    println("ready")
+    let empty: List<Int> = []
+    print_total(values.Samples { items: empty })
+    print_total(values.Samples { items: [12, 30] })
+}

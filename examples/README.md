@@ -4,7 +4,7 @@ These examples focus on Splash's actual design center: control-plane software wh
 
 [Warehouse VM 2.0](warehouse-vm2/README.md) demonstrates standalone VM execution of multi-line fulfillment and includes an independent acceptance oracle.
 
-The standalone Warehouse workload is maintained as a VM benchmark and conformance fixture. The governed application experiments have [pinned reproduction instructions](#warehouse-governed-application-experiments).
+The standalone Warehouse workload is maintained as an independently graded VM benchmark. The governed application experiments have [pinned reproduction instructions](#warehouse-governed-application-experiments).
 
 These files include native examples and illustrative language examples. Start with the [supported subset](../docs/design/supported-subset.md) for native builds. The finance and health examples check statically at the audited revision and use features that fail native compilation. `splash tools` emits tool argument schemas, and `splash emit` prints Go after the currently implemented safety passes. [Implementation status](../README.md#implementation-status)
 

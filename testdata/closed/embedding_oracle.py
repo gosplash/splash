@@ -11,12 +11,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-import oracle as warehouse
-
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]
 INVOICE = REPO / "benchmarks/ttcs/invoice"
-OUTPUT_BYTES = 1396
+INSTRUCTIONS = 229
+AGGREGATE_SLOTS = 14
+PARTIAL_OUTPUT = b"ready\n1\n"
+OUTPUT = PARTIAL_OUTPUT + b"42\n"
+ENTRY = ROOT / "main.splash"
 
 
 def execute(command, cwd, *, env=None, timeout=15):
@@ -43,7 +45,7 @@ def rejected(result, label, output, diagnostic):
 def build_consumer(stage):
     module = stage / "external"
     module.mkdir()
-    shutil.copyfile(ROOT / "testdata/embed/main.go", module / "main.go")
+    shutil.copyfile(ROOT / "embed/main.go", module / "main.go")
     go_version = next(line for line in (REPO / "go.mod").read_text().splitlines() if line.startswith("go "))
     replacement = json.dumps(str(REPO), ensure_ascii=False)
     (module / "go.mod").write_text(
@@ -51,7 +53,7 @@ def build_consumer(stage):
         f"require gosplash.dev/splash v0.0.0\nreplace gosplash.dev/splash => {replacement}\n",
         encoding="utf-8",
     )
-    output = stage / ("warehouse-embed.exe" if os.name == "nt" else "warehouse-embed")
+    output = stage / ("splash-embed.exe" if os.name == "nt" else "splash-embed")
     env = {
         **os.environ, "CGO_ENABLED": "0", "GOENV": "off", "GOFLAGS": "", "GOWORK": "off",
         "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOVCS": "*:off",
@@ -70,31 +72,35 @@ def build_closed(compiler, entry, artifact, cwd):
     successful(execute([compiler, "build", entry, "--target", "vm", "-o", artifact], cwd), "closed build")
 
 
-def grade_warehouse(compiler, embed, stage, runtime, *, run_embedded=execute):
-    entry = ROOT / "main.splash"
-    closed = stage / "warehouse.spb"
-    build_closed(compiler, entry, closed, stage)
-    vm_limits = ["--max-instructions", str(warehouse.INSTRUCTIONS), "--max-aggregate-slots", str(warehouse.AGGREGATE_SLOTS)]
-    source = successful(execute([compiler, "run", entry, "--backend", "vm", *vm_limits], runtime), "Warehouse source")
-    portable = successful(execute([compiler, "run", closed, "--backend", "vm", *vm_limits], runtime), "Warehouse portable")
-    embedded = successful(
-        run_embedded([embed, *vm_limits, "--max-output-bytes", str(OUTPUT_BYTES), closed], runtime), "Warehouse embedded"
-    )
-    if source != portable or source != embedded or len(embedded) != OUTPUT_BYTES:
-        raise ValueError("Warehouse source, portable and embedded output must match at the exact limits")
+def check_probe_output(output):
+    if output != OUTPUT:
+        raise ValueError(f"closed probe printed {output!r}, expected {OUTPUT!r}")
 
-    report = warehouse.check_report(embedded)
 
-    final_line_omitted = embedded.removesuffix(b"end\n")
+def build_probe(compiler, artifact, stage, runtime):
+    build_closed(compiler, ENTRY, artifact, stage)
+    flags = ["--max-instructions", str(INSTRUCTIONS), "--max-aggregate-slots", str(AGGREGATE_SLOTS)]
+    for label, target in (("source", ENTRY), ("portable", artifact)):
+        check_probe_output(successful(
+            execute([compiler, "run", target, "--backend", "vm", *flags], runtime),
+            f"closed {label} probe",
+        ))
+    return [*flags, "--max-output-bytes", str(len(OUTPUT))]
+
+
+def grade_closed_probe(compiler, embed, stage, runtime, *, run_embedded=execute):
+    artifact = stage / "closed.spb"
+    limits = build_probe(compiler, artifact, stage, runtime)
+    check_probe_output(successful(run_embedded([embed, *limits, artifact], runtime), "embedded closed probe"))
+
     for flag, bound, output, diagnostic in (
-        ("--max-instructions", warehouse.INSTRUCTIONS, embedded, b"SPLASH_VM_INSTRUCTION_LIMIT"),
-        ("--max-aggregate-slots", warehouse.AGGREGATE_SLOTS, final_line_omitted, b"SPLASH_VM_AGGREGATE_SLOT_LIMIT"),
-        ("--max-output-bytes", OUTPUT_BYTES, final_line_omitted, b"SPLASH_VM_OUTPUT_LIMIT"),
+        ("--max-instructions", INSTRUCTIONS, OUTPUT, b"SPLASH_VM_INSTRUCTION_LIMIT"),
+        ("--max-aggregate-slots", AGGREGATE_SLOTS, PARTIAL_OUTPUT, b"SPLASH_VM_AGGREGATE_SLOT_LIMIT"),
+        ("--max-output-bytes", len(OUTPUT), PARTIAL_OUTPUT, b"SPLASH_VM_OUTPUT_LIMIT"),
     ):
-        rejected(run_embedded([embed, flag, str(bound - 1), closed], runtime), f"Warehouse {flag} one under", output, diagnostic)
-    rejected(run_embedded([embed, "--pre-canceled", closed], runtime), "Warehouse pre-canceled", b"", b"context canceled")
-
-    print(f"Warehouse passed all {len(report['orders'])} orders and exact embedded limits")
+        rejected(run_embedded([embed, flag, str(bound - 1), artifact], runtime), f"{flag} one under", output, diagnostic)
+    rejected(run_embedded([embed, "--pre-canceled", artifact], runtime), "pre-canceled probe", b"", b"context canceled")
+    print("Closed probe passed source, portable and embedded execution, exact limits and cancellation")
 
 
 def grade_governed_admission(compiler, embed, stage, runtime, *, run_embedded=execute):
@@ -152,7 +158,7 @@ def main():
             runtime = stage / "empty"
             runtime.mkdir()
             embed = build_consumer(stage)
-            grade_warehouse(compiler, embed, stage, runtime)
+            grade_closed_probe(compiler, embed, stage, runtime)
             grade_governed_admission(compiler, embed, stage, runtime)
             grade_invoice(compiler, embed, stage, runtime)
             if any(runtime.iterdir()):
