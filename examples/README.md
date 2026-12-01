@@ -21,6 +21,16 @@ splash approvals <file.splash>     # print approval-gated functions + callers
 
 ---
 
+## Warehouse native receiver experiment
+
+The Warehouse-specific C adapter and Swift, Kotlin/JVM, iOS Simulator and Android receivers are historical conformance experiments. Use the [native conformance instructions at `5bca633`](https://github.com/gosplash/splash/blob/5bca633590d862bc41536ab82e11b772ac2832d7/examples/warehouse-governed/README.md#native-conformance) with the same checkout. Those instructions include the grading commands, platform prerequisites and simulated promotion inputs.
+
+```sh
+git worktree add --detach ../splash-warehouse-native 5bca633590d862bc41536ab82e11b772ac2832d7
+```
+
+The current tree carries the standalone benchmark, governed workload and independent grading fixtures. See the [closed runtime bindings](../bindings/README.md) for current cross-language packages.
+
 ## Warehouse package experiment
 
 The governed desktop ZIP and iOS XCFramework were experiment artifacts. Reproduce them in clean detached worktrees at the pinned source revisions. Each checkout contains the producer, receiver, manifest format and verification instructions.

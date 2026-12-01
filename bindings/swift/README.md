@@ -55,4 +55,4 @@ The grader reconstructs the expected outputs on the host and checks the reported
 
 A development-signed probe built with the iPhoneOS 27.2 SDK passed on a physical iPhone 17 running iOS 27.2.1. All 11 Warehouse orders passed, along with the exact limit, pre-cancellation and governed-profile rejection cases. Both nine-case invoice fixtures passed, and the known rounding defect was rejected. The probe ran without foreground activation, and the dedicated app was removed after grading.
 
-See the [governed Swift example](../../examples/warehouse-governed/README.md#governed-warehouse-on-macos-arm64). For reproduction of its XCFramework experiment, use the [pinned packaging instructions](../../examples/README.md#warehouse-package-experiment).
+See the [pinned Warehouse receiver and package experiments](../../examples/README.md#warehouse-native-receiver-experiment) to reproduce the governed Swift and XCFramework evidence.
