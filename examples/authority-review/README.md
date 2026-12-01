@@ -331,3 +331,16 @@ The outside-only edit was the sole applicable case. Both observed failures, a li
 Across the nine cases, the median GitHub Actions provisioning step was 19 seconds in each mode. These timings cover the protected checks, Git capture, provisioning, preparation or admitted replay, and local publication. Full replay, ordinary CI, and release verification remain required.
 
 The restored standard profile produced a separate positive pair. To repeat the read-only comparison, use the manifest's `positiveReproduction.policy` as the policy file and its `pins.prior` and `pins.currentPreparation` with the `--current-preparation` command above. Use `pins.currentShadow` to check the separate passing replay with the default assessor. The original fixture tips and retained GitHub artifacts are required for these exact pins. [Restored current preparation](https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399706481) · [Independent current replay](https://github.com/gosplash/splash-cv005-preparation-fixture/actions/runs/46399801619)
+
+## Retain aggregate shadow evidence under reviewer control
+
+Install [.github/workflows/aggregate-shadow-review.yml](.github/workflows/aggregate-shadow-review.yml), `protected_aggregate_shadow.py`, and the same seven Python support modules listed for the closed-VM shadow workflow in a separate reviewer repository. Keep its default branch protected and reviewer write access independent of candidate contributors. Commit `aggregate-shadow-review.json` on that branch. The policy contains:
+
+- `schemaVersion` with integer value `1`.
+- `assessor` with the independently approved Splash commit as `revision` and its Git tree as `tree`.
+- `artifactIds` with the two numeric GitHub Actions archive IDs as `prior` and `current`.
+- `comparison` with the prior and current revision, tree, inner archive digest, run ID and attempt in the [aggregate comparison format](../../benchmarks/compiler/runtime-conformance.md#assess-applicability-under-reviewer-pinned-inputs).
+
+Run **Protected Splash aggregate shadow review** from the protected default branch. The workflow reads all pins from that exact reviewer commit. It checks the reviewer repository, current branch protection, exact tip, and first dispatch attempt before processing and again before publication. The GitHub credential must have read access to the reviewer metadata and the pinned public Splash Actions artifacts and attestations. When the reviewer job token lacks cross-repository read access, supply a read-only credential as `SPLASH_EVIDENCE_READ_TOKEN`.
+
+The workflow authenticates the outer Actions artifacts, reads the single bounded inner archive in each, and stages Python source only from the approved assessor tree. The upstream run revisions are fetched as Git objects. On success, `splash-protected-aggregate-shadow` retains the review policy, comparison policy, both exact inner archives, the assessment, and a receipt binding the files to the reviewer revision and dispatch. The same assessment requires full shadow replay and ordinary CI. Promotion continues to use its independent release checks.
