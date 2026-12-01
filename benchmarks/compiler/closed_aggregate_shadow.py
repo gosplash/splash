@@ -26,6 +26,18 @@ CONTROLS = {
 }
 
 
+EXPECTED_FALLBACKS = {
+    "dormant-helper": "source_impact_unavailable",
+    "tighter-output-budget": "output_budget_changed",
+}
+
+
+def expected_decision(name):
+    if name in EXPECTED_FALLBACKS:
+        return "fallback"
+    return "required" if CONTROLS[name][0] == "selected" else "eligible"
+
+
 def source_selection(report):
     try:
         if report["schemaVersion"] != 1 or any(report[side]["verdict"] != "verified" for side in ("base", "candidate")):
@@ -294,17 +306,10 @@ def run(splash, output):
                              "baselineStatus": base[lane]["status"], "candidateStatus": seen["status"], "observation": seen,
                              "eligibility": eligibility, "confirmedEligibility": confirmed})
                 expected_status = "passed" if expected_output == EXPECTED and fault is None else "failed"
-                expected_fallback = {
-                    "dormant-helper": "source_impact_unavailable",
-                    "tighter-output-budget": "output_budget_changed",
-                }.get(name)
-                if expected_fallback is not None:
-                    expected_decision = "fallback"
-                else:
-                    expected_decision = "required" if expected_selection == "selected" else "eligible"
-                if (selection != expected_selection or fallback != expected_fallback or base[lane]["status"] != "passed"
-                        or seen["status"] != expected_status or not matches_control(seen, lane, expected_output, fault)
-                        or eligibility["decision"] != expected_decision):
+                if (selection != expected_selection or fallback != EXPECTED_FALLBACKS.get(name)
+                        or base[lane]["status"] != "passed" or seen["status"] != expected_status
+                        or not matches_control(seen, lane, expected_output, fault)
+                        or eligibility["decision"] != expected_decision(name)):
                     unexpected.append({"control": name, "lane": lane})
         replay_ns = time.perf_counter_ns() - start
         if conformance.file_sha256(proposal_path) != proposal_digest or conformance.file_sha256(splash) != measured:

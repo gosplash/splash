@@ -50,3 +50,30 @@ The runner stages the public two-module aggregate fixture and freezes the compil
 The cohort runs all six controls in source, portable, and Go embedding lanes with an empty runtime working directory and PATH. The report counts raw selection and recall before applying fallback. A tighter output budget produces three observed raw misses. The complete replay records all observations and checks the expected literal output or runtime diagnostic. The proposal and report carry source, artifact, executable, and output digests. The cohort provides local shadow evidence. CI, full replay, and protected eligibility checks remain required.
 
 Before freezing the proposal, the runner prepares each closed artifact and the shared Go receiver. It records a separate eligibility decision for each lane. Source impact requires fresh execution when either checked root is affected. Unavailable impact, a changed output budget, or a changed or unavailable executable requires fallback. An unaffected pair is eligible for local comparison only when the checked capture and staged closure bytes agree and both lanes have matching execution inputs, including portable bytes where applicable. Replay checks these inputs before dispatch and uses the already prepared artifacts. The report records the eligibility decision separately from its confirmation by fresh replay. These observations do not authorize production reuse.
+
+## Archived CI shadow evidence
+
+The CI test job checks the complete six-control report and packages it with its frozen proposal, six impact reports and a revision-bound manifest. Default-branch pushes upload the checked archive. A separate job verifies the exact archive digest and attests it. The manifest binds the clean source revision and tree, measured compiler, archive members, Go version and Python version. The receiver checks the full lane inventory, the frozen inputs, and all literal or fault observations without extracting files.
+
+Use a clean checkout of an independently approved commit. Select the successful CI run for that exact push and its run attempt.
+
+```sh
+download_dir=$(mktemp -d)
+archive="$download_dir/splash-aggregate-shadow-evidence.zip"
+
+gh run download "$run_id" --repo gosplash/splash \
+  --name "splash-aggregate-shadow-evidence-$attempt" --dir "$download_dir" &&
+digest=$(shasum -a 256 "$archive" | cut -d ' ' -f1) &&
+gh attestation verify "$archive" \
+  --repo gosplash/splash \
+  --cert-identity https://github.com/gosplash/splash/.github/workflows/ci.yml@refs/heads/master \
+  --signer-digest "$approved_sha" \
+  --source-ref refs/heads/master \
+  --source-digest "$approved_sha" \
+  --predicate-type https://slsa.dev/provenance/v1 \
+  --deny-self-hosted-runners &&
+python3 -B benchmarks/compiler/aggregate_shadow_bundle.py verify \
+  --archive "$archive" --revision "$approved_sha" --archive-sha256 "$digest"
+```
+
+The attestation identifies the producing workflow and exact revision. Archive validation checks the recorded observations. Protected reuse eligibility, required CI and fresh replay remain separate gates.
