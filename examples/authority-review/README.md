@@ -86,7 +86,7 @@ The reference governed builder reads the candidate from Git objects and copies t
 
 Set the entry in the source policy. Use [governed-build.example.json](governed-build.example.json) to select the exact inventory read tool, or set `"tool": null` for a batch application. Provide both configurations from the protected environment.
 
-For the typed Warehouse write tool, set the source policy entry to `commit_order.splash` under the configured source root. Use format version 1, profile 3, and the checked selector `{"path":"commit_order.splash","module":"governed_order","name":"commit_order"}` as the build profile's `tool`. The integration bundle can be verified against that protected profile. The existing three-artifact Warehouse promotion still uses profile 2.
+For a typed batch write tool, use format version 1, profile 3, and the exact checked tool selector in the protected build profile.
 
 ```sh
 python3 -B examples/authority-review/protected_governed_build.py \
@@ -138,47 +138,9 @@ Dispatch **Protected Splash governed integration build** from the protected defa
 
 The protected caller can use `protected_governed_hosted_evidence.collect_governed_evidence` with a trusted expected reviewer repository, revision, workflow ID, candidate repository/ref, and candidate commit. It checks the current refs, validates the exact governed workflow and artifact, bounds and checks the archive, and passes it to the independent local verifier. The returned record holds the verified bytes, their GitHub origin and the original trusted origin policy identity. Call `check_governed_freshness` after grading when publishing a hosted result.
 
-### Grade and stage the verified Warehouse artifacts locally
+### Reproduce the Warehouse promotion experiment
 
-`protected_warehouse_staging.stage_warehouse_promotion` takes the independently verified `read`, `commit`, and `shortage` snapshots, a trusted `CandidatePin` for their common repository, ref and commit, and a protected `WarehouseOracle` with the prebuilt Linux amd64 grader, its SHA-256 digest, a digest-pinned image and the exact expected transcript. Each snapshot must select the Warehouse entry or tool for its assigned role. Publishing the complete directory requires filesystem support for atomic exclusive rename.
-
-The isolated native runner receives the canonical base64 envelope of the three exact snapshots and compares its entire stdout to the expected transcript. A supplied `check_freshness` callback must return `True` after grading for staging to proceed. The fresh output directory contains `read.spb`, `commit.spb`, `shortage.spb`, and a canonical `promotion-receipt.json` binding the candidate, grader, image and transcript digest and each artifact's typed identity, protected review and build evidence. The receipt describes local grading and staging. Hosted callers still need to authenticate the bundle origin and supply a current-state check before they use this path.
-
-### Grade and stage the verified typed Warehouse order locally
-
-`protected_warehouse_staging.stage_warehouse_typed_order_promotion` takes one independently verified bundle under the `commit` key, a trusted `CandidatePin`, and a protected `WarehouseOracle`. It requires format version 1, profile 3, and the exact checked tool selection `commit_order.splash:governed_order:commit_order`. The pinned grader receives `--typed-order-fixture` and the canonical JSON object containing the base64 `commit` artifact on stdin. Its complete stdout must agree with the protected transcript.
-
-After grading, the required `check_freshness` callback must return `True` before publication. The atomically published directory contains `commit.spb` and `promotion-receipt.json`. The receipt records the selected integration and artifact identities and the grader, image, and transcript digests. Its identity has the prefix `splash-governed-warehouse-typed-order-promotion-v1:sha256:` and its oracle kind is `warehouse-governed-typed-order-fixture`. This checks the local staging path with inputs independently supplied by the caller. Hosted origin authentication and runtime admission require their own evidence.
-
-### Compose hosted Warehouse evidence into one promotion bundle
-
-The protected caller can use `protected_hosted_warehouse_promotion.create_hosted_warehouse_promotion` with a trusted V1 policy, three run and artifact selector pairs, and a protected `WarehouseOracle`. The policy pins `promotionRepository`, `promotionRepositoryId`, `promotionBranch`, and `promotionRevision` along with one `candidateRepository`, `candidateRepositoryId`, `candidateRef`, and `candidateCommit`. Its `roles` object supplies `reviewRepository`, `reviewRepositoryId`, `reviewBranch`, `reviewRevision`, and `workflowId` for each of `read`, `commit`, and `shortage`. Each selector supplies a `runId` and `artifactId` for the corresponding role.
-
-The core authenticates and verifies all three origins before grading their exact bytes. After a passing grade it rechecks each origin and the current reviewer and candidate refs. It checks the protected promotion revision before publishing the complete local directory. The outer `hosted-promotion-receipt.json` binds the protected policy and all three run, artifact and archive identities to the inner `promotion-receipt.json` through `localPromotionId` and `localReceiptSha256`. The latter is the lowercase hexadecimal SHA-256 of the exact staged receipt bytes. A deployment must independently trust the outer receipt before it uses the inner digest to check a bundle. Upload orchestration and runtime admission remain separate stages.
-
-### Run hosted Warehouse promotion
-
-Install [the Warehouse promotion workflow](.github/workflows/governed-warehouse-promotion.yml) in a separate protected promotion repository. Include `protected_hosted_warehouse_cli.py`, `protected_hosted_warehouse_promotion.py`, `protected_warehouse_staging.py`, `protected_governed_hosted_evidence.py`, `governed_promotion_evidence.py`, `protected_governed_integration.py`, `protected_governed_build.py`, `protected_promotion.py`, `promotion_evidence.py`, `protected_integration.py`, `protected_build.py`, and `protected_review.py`.
-
-Use [warehouse-promotion.example.json](warehouse-promotion.example.json) as the template for `warehouse-promotion.json`. Pin the three current reviewer workflows and the common candidate ref. Provide the URL and SHA-256 digest of the prebuilt Linux amd64 Warehouse grader, and commit the independently checked transcript as `warehouse-oracle.txt` with its digest in the policy. The [public Warehouse transcript](warehouse-oracle.example.txt) is the expected transcript for this fixture. The CLI uses the exact dispatched candidate and the SHA of its own protected promotion checkout.
-
-Dispatch **Protected Splash Warehouse promotion** on its protected default branch with the expected candidate commit and the authenticated integration run and artifact IDs for each role. This reference fetches reviewer Git objects over public HTTPS. The workflow uses a read-only token for GitHub API requests. If the setup requires an explicit API credential, set `REVIEW_EVIDENCE_TOKEN` with read access to the integration runs, their artifacts, and the configured branches. Successful runs upload `splash-promoted-warehouse` with the three staged bytecode files, the local promotion receipt, and the hosted origin receipt.
-
-For a single typed-order release, use policy schema version 2 with only the `commit` role. Pin its protected reviewer workflow to the profile-3 build and use the [typed-order oracle transcript](../warehouse-governed/testdata/typed-order-oracle.txt). The candidate, reviewer, and promotion repository IDs must be distinct. Dispatch with the current candidate commit and the commit integration run and artifact IDs. Leave the read and shortage selectors empty. The workflow uploads `splash-promoted-warehouse-typed-order` containing `commit.spb`, the typed local promotion receipt, and a schema-2 hosted receipt binding the exact origin and local receipt digest. The protected CLI uses `--typed-order` for the same policy. A typed deployment supervisor must authenticate this separate inventory before providing runtime input.
-
-### Collect trusted input for the Warehouse host
-
-The deployment supervisor independently supplies the concrete protected V1 promotion policy, including the approved promotion checkout revision and expected candidate commit, and pins the numeric workflow ID for `.github/workflows/governed-warehouse-promotion.yml`. Use the run ID and artifact ID to select a successful first-attempt dispatch and its associated `splash-promoted-warehouse` artifact. Those selectors identify evidence for verification. The approved policy and workflow ID come from deployment configuration.
-
-`protected_warehouse_admission_input.collect_warehouse_admission_input(policy, workflow_id, run_id, artifact_id)` checks the current promotion, candidate, and reviewer refs, authenticates and captures the exact five-file archive, checks the recorded policy and raw inner receipt digest, and rechecks the refs and archive identity. It returns the archived bytes as `envelope` and the exact outer receipt SHA-256 as a separate `receipt_sha256` pin. The default GitHub provider makes read-only requests. For a local reproduction, use a provider backed by captured metadata and the exact archive, as in `test_protected_warehouse_admission_input.py`.
-
-The trusted supervisor sends `envelope` to the prebuilt [Warehouse host](../warehouse-governed/README.md) on stdin and passes `receipt_sha256` separately as `--promoted-fixture --receipt-sha256`. The synthetic host can run from an empty directory with `PATH` empty. Live deployment and production runtime provisioning require their own protected configuration and evidence.
-
-### Collect trusted input for the typed Warehouse order
-
-Use `protected_warehouse_admission_input.collect_warehouse_typed_order_admission_input(policy, workflow_id, run_id, artifact_id)` with the supervisor's schema-2 policy and pinned promotion workflow ID. It authenticates the first-attempt promotion run and its `splash-promoted-warehouse-typed-order` archive, checks the current promotion, candidate and commit-reviewer refs before and after capture, and verifies the typed hosted identity, local receipt linkage, and exact profile-3 selection and frame.
-
-The result contains a canonical base64 envelope with `hostedReceipt`, `localReceipt`, and `commit`, alongside the lowercase SHA-256 of the exact archived outer receipt. Keep the pin separate from the envelope. The local conformance fixture authenticates simulated hosted metadata against real locally protected build evidence. The [typed deployment handoff](../warehouse-durable-reservation/README.md#stage-and-run-a-hosted-typed-promotion) stages the authenticated envelope and separate pins for the supervisor and issuer.
+The Warehouse-specific workflow, staging scripts, grader and deployment supervisor are preserved at [the pinned experiment revision](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/examples/authority-review/README.md#grade-and-stage-the-verified-warehouse-artifacts-locally). The [experiment index](../README.md#warehouse-governed-application-experiments) identifies the corresponding workload and replay commands.
 
 ## Independently verify and stage a native release
 

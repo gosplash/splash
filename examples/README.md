@@ -4,7 +4,7 @@ These examples focus on Splash's actual design center: control-plane software wh
 
 [Warehouse VM 2.0](warehouse-vm2/README.md) demonstrates standalone VM execution of multi-line fulfillment and includes an independent acceptance oracle.
 
-[Warehouse Governed](warehouse-governed/README.md) uses a verified read tool and request-bound atomic reservations. A prebuilt oracle grades the quote, stock, receipt, dispatches, and audit events.
+The standalone Warehouse workload is maintained as a VM benchmark and conformance fixture. The governed application experiments have [pinned reproduction instructions](#warehouse-governed-application-experiments).
 
 These files include native examples and illustrative language examples. Start with the [supported subset](../docs/design/supported-subset.md) for native builds. The finance and health examples check statically at the audited revision and use features that fail native compilation. `splash tools` emits tool argument schemas, and `splash emit` prints Go after the currently implemented safety passes. [Implementation status](../README.md#implementation-status)
 
@@ -21,6 +21,16 @@ splash approvals <file.splash>     # print approval-gated functions + callers
 
 ---
 
+## Warehouse Governed application experiments
+
+The governed application, SQLite adapter, typed promotion workflow and integration oracles are archived together at `6b52ad3`. Open a detached worktree at that revision to run the original commands.
+
+```sh
+git worktree add --detach ../splash-warehouse-governed 6b52ad3f1ce94bd88009347d1d8a3801730963a1
+```
+
+See the [governed application oracle](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/examples/warehouse-governed/README.md), [durable reservation replay](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/examples/warehouse-durable-reservation/README.md), and [promotion experiment](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/examples/authority-review/README.md#grade-and-stage-the-verified-warehouse-artifacts-locally). The [standalone VM benchmark](warehouse-vm2/README.md) runs on the current compiler. [Governed source fixtures](../testdata/governed) exercise Splash's bytecode and provenance contracts.
+
 ## Warehouse native receiver experiment
 
 The Warehouse-specific C adapter and Swift, Kotlin/JVM, iOS Simulator and Android receivers are historical conformance experiments. Use the [native conformance instructions at `5bca633`](https://github.com/gosplash/splash/blob/5bca633590d862bc41536ab82e11b772ac2832d7/examples/warehouse-governed/README.md#native-conformance) with the same checkout. Those instructions include the grading commands, platform prerequisites and simulated promotion inputs.
@@ -29,7 +39,7 @@ The Warehouse-specific C adapter and Swift, Kotlin/JVM, iOS Simulator and Androi
 git worktree add --detach ../splash-warehouse-native 5bca633590d862bc41536ab82e11b772ac2832d7
 ```
 
-The current tree carries the standalone benchmark, governed workload and independent grading fixtures. See the [closed runtime bindings](../bindings/README.md) for current cross-language packages.
+See the [closed runtime bindings](../bindings/README.md) for current cross-language packages.
 
 ## Warehouse package experiment
 

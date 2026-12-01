@@ -2,7 +2,7 @@
 
 Proposed migration plan. The compiler and VM can remain implemented in Go while Splash takes ownership of the executable semantics for governed applications. Go transpilation serves as a transitional backend and a differential reference within its supported parity domain. The Splash specification and independent expected results govern correctness. Keep self-hosting and native machine code as separate projects. [Execution architecture decision](../decisions/2026-11-26-own-execution-semantics.md) · [Existing IR and VM design](splash-ir-and-vm.md)
 
-The goal is to run the governed Warehouse workflow from one compiled Splash toolchain distribution, without generating Go or invoking a Go toolchain. Start with deterministic in-process operations. Release a portable governed artifact only after its verification evidence can be bound to the loaded bytes.
+The runtime goal is to execute supported governed programs from one compiled Splash distribution without generating Go or invoking a Go toolchain. Start with deterministic in-process operations. Release a portable governed artifact only after its verification evidence can be bound to the loaded bytes. The original Warehouse case study and its governed integration experiments have [pinned reproduction instructions](../../examples/README.md#warehouse-governed-application-experiments).
 
 ## Baseline audit
 

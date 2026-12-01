@@ -101,8 +101,8 @@ def grade_warehouse(compiler, embed, stage, runtime, *, run_embedded=execute):
     rejected(run_embedded([embed, "--pre-canceled", closed], runtime), "Warehouse pre-canceled", b"", b"context canceled")
 
     emission = successful(
-        execute([compiler, "emit-governed-vm", ROOT.parent / "warehouse-governed/commit.splash"], stage),
-        "Warehouse governed build",
+        execute([compiler, "emit-governed-vm", REPO / "testdata/governed/commit.splash"], stage),
+        "governed fixture build",
     )
     governed = stage / "governed.spb"
     governed.write_bytes(base64.b64decode(json.loads(emission)["artifact"]["bytes"], validate=True))

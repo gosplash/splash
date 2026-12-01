@@ -19,7 +19,7 @@ func TestEmitGovernedVMJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixtures := filepath.Join("..", "..", "examples", "warehouse-governed")
+	fixtures := filepath.Join("..", "..", "testdata", "governed")
 	tool := compiler.AuthorityFunctionID{Path: "read.splash", Module: "governed_read", Name: "stock"}
 	for _, test := range []struct {
 		entry string
@@ -72,7 +72,7 @@ func TestEmitGovernedVMJSON(t *testing.T) {
 
 func TestEmitGovernedBatchToolJSON(t *testing.T) {
 	const selector = "commit_order.splash:governed_order:commit_order"
-	path := filepath.Join("..", "..", "examples", "warehouse-governed", "commit_order.splash")
+	path := filepath.Join("..", "..", "testdata", "governed", "commit_order.splash")
 	var output bytes.Buffer
 	if err := runGovernedEmit(path, []string{"--batch-tool", selector}, &output); err != nil {
 		t.Fatal(err)

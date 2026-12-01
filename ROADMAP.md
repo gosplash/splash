@@ -29,7 +29,7 @@ Source verification, backend admission, bytecode validation, runtime authorizati
 
 ## Runtime milestones
 
-The runtime roadmap tracks independently verifiable Splash capabilities. Invoice and Warehouse provide measured example workloads and regression oracles. Keep the exact sources, fixtures and reproduction instructions for published evidence. Warehouse-specific native receivers and package experiments are reproduced from pinned revisions. [Experiment instructions](examples/README.md#warehouse-native-receiver-experiment)
+The runtime roadmap tracks independently verifiable Splash capabilities. Invoice and Warehouse provide measured example workloads and regression oracles. Keep the exact sources, fixtures and reproduction instructions for published evidence. Warehouse-specific application, deployment and packaging experiments are reproduced from pinned revisions. [Experiment instructions](examples/README.md#warehouse-governed-application-experiments)
 
 ### 1. Independent application execution
 
@@ -44,7 +44,7 @@ The VM supports aggregate composition and allocation accounting, unit and one-pa
 
 ### 2. Governed stateful execution
 
-**Status:** The standalone Warehouse Governed example runs checked planning, scoped reads, and atomic commitment in the VM. The durable reference adds separate issuance and a trusted SQLite adapter for the example's typed Go committer. The Go backend delegates source approval to its demonstration host adapter. [Governed example](examples/warehouse-governed/) · [Durable reservation reference](examples/warehouse-durable-reservation/)
+**Status:** Splash's supported governed VM profiles exercise scoped reads and atomic commitment. The pinned Warehouse experiments demonstrate checked planning, separate approval issuance and a trusted SQLite adapter. The Go backend delegates source approval to its demonstration host adapter. [Governed experiment reproduction](examples/README.md#warehouse-governed-application-experiments)
 
 - The verified read-only and typed commit tools use checked exports bound to exact declarations and roles (VM-007). Extend callable entry points while preserving checked scope and visibility.
 - The typed operation registry carries scoped `inventory.lookup` (`DB.read`), `inventory.reserve` and `inventory.reserve_batch` (`DB.write`) through IR and bytecode (VM-008). Require the default-deny invocation model and checked request and result types for admitted operations.
@@ -56,7 +56,7 @@ The VM supports aggregate composition and allocation accounting, unit and one-pa
 
 ### 3. Portable artifacts and embedding
 
-**Status:** Closed VM artifacts are experimental. Protected loading and typed Go invocation are implemented for the governed Warehouse profile. Broader governed distribution depends on repeatable protected promotion and packaging evidence at the artifact boundary. [Governed artifact profile](internal/bytecode/governed-artifact.md) · [Typed protected admission #129](https://github.com/gosplash/splash/pull/129)
+**Status:** Closed VM artifacts are experimental. The VM validates and runs governed artifacts for the supported inventory profiles. The pinned Warehouse experiment demonstrates protected loading and typed Go invocation. Broader governed distribution depends on repeatable protected promotion and packaging evidence at the artifact boundary. [Governed artifact profile](internal/bytecode/governed-artifact.md) · [Typed protected admission #129](https://github.com/gosplash/splash/pull/129)
 
 - The closed v1 format validates structure, types and operands within format and validation-work bounds. The governed profiles validate admitted typed imports and role-bound exports. The runtime applies execution limits at invocation (VM-011). [Closed application artifact format](internal/bytecode/closed-artifact.md) · [Governed artifact profiles](internal/bytecode/governed-artifact.md)
 - Link the approved source closure, exact verifier, policy rules, build inputs and executable bytes. Require protected reanalysis or authenticated evidence for governed loading; an artifact cannot establish its own trust merely by carrying a manifest.
@@ -80,7 +80,7 @@ splash authority diff base.splash head.splash --json --semantic
 | AUTH-002 | **Landed for modeled properties.** Compare inferred effects, privileged reachability, modeled operations, required approval paths, tool declarations and checked input constraints, redlines, sandbox and containment rules, and classification. Runtime invocation eligibility remains a separate boundary. |
 | AUTH-003 | **Hosted reference validated.** Protected provisioning keeps baselines, required properties, verifier identity and review decisions outside candidate write access. The verifier supports module-scoped preservation and authenticated decisions. [#64](https://github.com/gosplash/splash/pull/64) |
 | AUTH-004 | **Hosted reference validated.** The reference build binds reviewed source and policy evidence to a Linux amd64 executable. Protected promotion checks the evidence and stages the exact graded binary. [#70](https://github.com/gosplash/splash/pull/70), [authority delivery paper](https://gosplash.dev/research/authority-preserving-delivery/) |
-| AUTH-005 | **Scoped runtime and durable reference implemented.** Exact requests, independent grants, and issued approvals govern the supported Warehouse operations. Local SQLite conformance covers cross-process replay, rollback, and reconciliation. A separately administered hosted typed deployment and production authorization integrations remain open. [Durable reservation #122](https://github.com/gosplash/splash/pull/122) · [Typed conformance #131](https://github.com/gosplash/splash/pull/131) |
+| AUTH-005 | **Scoped runtime implemented.** Exact requests, independent grants, and issued approvals govern the supported inventory operations. The pinned Warehouse reference demonstrates local SQLite conformance for cross-process replay, rollback, and reconciliation. A separately administered hosted typed deployment and production authorization integrations remain open. [Durable reservation #122](https://github.com/gosplash/splash/pull/122) · [Typed conformance #131](https://github.com/gosplash/splash/pull/131) |
 
 Every compared property should distinguish known changes from missing evidence. Never interpret an unchanged declared-grant report as proof of unchanged reachable authority. Preserve deterministic witnesses and scope information; do not implement a second semantic resolver for comparisons.
 
@@ -107,7 +107,7 @@ Keep compiler, model, backend within each workload, shared tools, task instructi
 
 The follow-up to Pilot 004 compares the evidence available during integration and measures independently accepted composition and verified sandbox deployment. [Concurrent integration study](docs/design/concurrent-integration-study.md)
 
-Compiler-directed change verification reports semantic impact and attributes public command-level test inputs. The closed pure-VM reference also compares hosted preparation and replay evidence under pinned policies. Selection and evidence applicability run in shadow mode, with full CI, replay and release verification still required. [Calibration and applicability evidence #96](https://github.com/gosplash/splash/pull/96)
+The compiler reports semantic change impact. The archived four-command experiment demonstrates command-level test attribution. The closed pure-VM reference also compares hosted preparation and replay evidence under pinned policies. Selection and evidence applicability run in shadow mode, with full CI, replay and release verification still required. [Calibration and applicability evidence #96](https://github.com/gosplash/splash/pull/96)
 
 See [TTCS protocol](docs/design/time-to-correct-software.md), [semantic compiler interface](docs/design/semantic-compiler-interface.md) and [invoice benchmarks](benchmarks/ttcs/invoice/README.md).
 

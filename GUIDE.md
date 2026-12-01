@@ -8,7 +8,7 @@ This guide explains how to design and write Splash programs. The [specification]
 
 Splash is designed for typed backend and control-plane applications written by people or coding agents. Explicit contracts and compiler-derived program knowledge are useful for ordinary business logic as well as software that runs agents.
 
-When authority matters, design around agent entry points, tool surfaces, approval-gated actions, and policy-aware data access. Keep pure business logic separate from host operations. For a stateful example with scoped grants and request-bound approvals, see [Warehouse Governed](examples/warehouse-governed/README.md).
+When authority matters, design around agent entry points, tool surfaces, approval-gated actions, and policy-aware data access. Keep pure business logic separate from host operations. For a stateful example with scoped grants and request-bound approvals, see [the pinned Warehouse Governed experiment](examples/README.md#warehouse-governed-application-experiments).
 
 Splash is experimental, not a general-purpose replacement for established languages.
 

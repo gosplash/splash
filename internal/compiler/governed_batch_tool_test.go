@@ -25,7 +25,7 @@ var commitOrderDeclaration = compiler.AuthorityFunctionID{Path: "commit_order.sp
 var commitOrderLimits = vm.Limits{Instructions: 4096, Frames: 12}
 
 func TestGovernedWarehouseBatchToolUsesTwoHostOrders(t *testing.T) {
-	verified := verify(t, analyze(t, filepath.Join("..", "..", "examples", "warehouse-governed", commitOrderDeclaration.Path)))
+	verified := verify(t, analyze(t, filepath.Join("..", "..", "testdata", "governed", commitOrderDeclaration.Path)))
 	artifact, err := verified.EmitGovernedVMBatchTool(commitOrderDeclaration)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestGovernedWarehouseBatchToolUsesTwoHostOrders(t *testing.T) {
 }
 
 func TestGovernedWarehouseBatchToolRequiresExactArtifactAndSelection(t *testing.T) {
-	verified := verify(t, analyze(t, filepath.Join("..", "..", "examples", "warehouse-governed", commitOrderDeclaration.Path)))
+	verified := verify(t, analyze(t, filepath.Join("..", "..", "testdata", "governed", commitOrderDeclaration.Path)))
 	if _, err := verified.EmitGovernedVMTool(commitOrderDeclaration); err == nil {
 		t.Fatal("legacy governed tool producer admitted a write")
 	}
@@ -188,7 +188,7 @@ func TestLegacyWarehouseGovernedArtifactBytes(t *testing.T) {
 		{"shortage.splash", "5d3a32e045c3adf3752d47dc1e3fe617f31277bfd28d08af5c5b61d9eab05ff0"},
 	} {
 		t.Run(test.entry, func(t *testing.T) {
-			verified := verify(t, analyze(t, filepath.Join("..", "..", "examples", "warehouse-governed", test.entry)))
+			verified := verify(t, analyze(t, filepath.Join("..", "..", "testdata", "governed", test.entry)))
 			var raw []byte
 			var err error
 			if test.entry == "read.splash" {
@@ -207,7 +207,7 @@ func TestLegacyWarehouseGovernedArtifactBytes(t *testing.T) {
 }
 
 func TestGovernedWarehouseBatchToolKeepsDurableOutcomeAcrossCancellation(t *testing.T) {
-	verified := verify(t, analyze(t, filepath.Join("..", "..", "examples", "warehouse-governed", commitOrderDeclaration.Path)))
+	verified := verify(t, analyze(t, filepath.Join("..", "..", "testdata", "governed", commitOrderDeclaration.Path)))
 	artifact, err := verified.EmitGovernedVMBatchTool(commitOrderDeclaration)
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +316,7 @@ func (writer *committedOutputFault) Write(data []byte) (int, error) {
 }
 
 func TestGovernedWarehouseBatchToolReportsStoreDecisionIndependently(t *testing.T) {
-	verified := verify(t, analyze(t, filepath.Join("..", "..", "examples", "warehouse-governed", commitOrderDeclaration.Path)))
+	verified := verify(t, analyze(t, filepath.Join("..", "..", "testdata", "governed", commitOrderDeclaration.Path)))
 	artifact, err := verified.EmitGovernedVMBatchTool(commitOrderDeclaration)
 	if err != nil {
 		t.Fatal(err)

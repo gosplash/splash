@@ -143,7 +143,7 @@ def stage_fixtures(compiler, app, stage, grader, invoice_cases):
 
     governed = app / "governed.spb"
     emission = oracle.successful(oracle.execute([
-        compiler, "emit-governed-vm", oracle.ROOT.parent / "warehouse-governed/commit.splash",
+        compiler, "emit-governed-vm", REPO / "testdata/governed/commit.splash",
     ], stage), "governed fixture build")
     governed.write_bytes(base64.b64decode(json.loads(emission)["artifact"]["bytes"], validate=True))
     add("governed-unsupported", governed.name, b"", status=2, detail="unsupported closed bytecode profile")

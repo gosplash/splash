@@ -364,75 +364,11 @@ An unresolved call may reference any declaration in the entry closure. When the 
 
 ## Public test dependency attribution JSON v1
 
-From a trusted repository checkout, build Splash and collect the public harness attribution record.
-
-```sh
-go build -o /absolute/path/to/splash ./cmd/splash
-python3 -B benchmarks/compiler/public_test_attribution.py --splash /absolute/path/to/splash
-```
-
-The attribution command uses Python 3.9 or later and an already built compiler. It loads the checkout's public Invoice grader to generate and stage the real probe. The command reads a fixed set of public repository paths and stages the Splash programs as data in temporary directories. Use a trusted copy of the attribution code, the public grader, and the supplied executable. The command collects source and emission evidence without running any test commands or building a host executable. The supplied binary is copied and hashed before the compiler queries run. Exit 0 means a report was produced. Consult the recorded statuses for unavailable evidence.
-
-The JSON envelope contains `schemaVersion`, `evidence`, `inspectionCompiler`, `requiresFullSuite`, and `tests`. Each `testId` is a command-level unit. Case labels and scenarios are informational within that unit.
-
-| `testId` | Public command and checked roots |
-| --- | --- |
-| `invoice.splash-vm.reference` | Public Invoice grader's `splash-vm` reference lane with the checked-in nine-case oracle table. The generated probe links `invoice_probe.main`. |
-| `invoice.splash-go.reference` | The same grader, reference source, and case table with its `splash` native Go profile. The generated probe links `invoice_probe.main`. |
-| `warehouse.vm2.oracle` | The standalone Warehouse VM 2.0 oracle. It links `warehouse.main` and declares the intentionally invalid generated input as a separate subcheck. |
-| `warehouse.governed.oracle` | The standalone Go oracle build and invocation with an empty execution `PATH`. Roots are `governed_read.stock`, `governed_commit.main`, and `governed_shortage.main`. |
-
-The Invoice IDs cover the positive Splash reference commands. The public starter controls, native Go and Rust competitors, and the Governed Go test controls have their existing commands outside these IDs. The attribution command has no arbitrary candidate, case table, or suite root option.
-
-- `commands` records argument vectors relative to the repository root, with argument roles and environment overrides. Substitute an absolute path to the supplied compiler for `{splash}` and an absolute path for the oracle build output and invocation for `{governedOracle}`. The recorded runners retain their usual verification and behavioral verdicts.
-- `inputs` records repo-relative declared inputs with roles, status, and SHA-256 digests. `generatedInputs` carries the actual generated Invoice probe bytes as base64 and their digest. `stagedInputs` maps local source paths to declared repository files or generated inputs. The input list describes staging and harness declarations. The exact captured closure is identified by the compiler's `sourceId` and `analysisId`. A redirected path, missing path, or nonregular declared input is unavailable. An unexpected Invoice staging layout or changed staged candidate bytes leaves the unsupported mapping unknown.
-- `sourceCaptures` records the source check verdict, available effect coverage, and diagnostic codes. A root is `matched` when the compiler verifies the capture, inspection returns the same source and analysis IDs, and the checked symbol and declaration locator match the configured root. Unavailable evidence has a reason. Roots use entry-relative path, module, and declaration name so comparisons can link to compiler declaration IDs. `invocationKind` describes how the harness uses the declaration. Source verification is separate from runtime admission, host binding, and behavioral evidence.
-- `generatedArtifacts` can include the executable Go source artifact emitted by Splash for the native Invoice lane. Its provenance must match the measured compiler, the verified capture, and the checked effect coverage. The digest and the derived verification and artifact IDs must match the versioned emission manifests. The native build receipt and executable remain unknown.
-- `declaredRuntimeState` identifies where the harness declares fixtures and state. The Governed oracle supplies synthetic principals, grants, approvals, a fixed clock, opening stock, adapter behavior, and expected results. The `inspectionCompiler` digest applies to the attribution queries. The Governed runner embeds compiler packages in a separately built host. Its actual executable, build closure, and linkage to the inspecting compiler remain unknown.
-- `dependencies` records unknown completeness and no observed execution dependencies. Actual and transitive reads, selected tools and caches, external behavior, and runtime state and outputs need separate evidence. The record contains no executed test result or authenticated build receipt. `requiresFullSuite` remains true.
-
-## Local public shadow verification experiment
-
-Run the opt-in public experiment from a trusted checkout with a local Go toolchain and Python 3.9 or later. The baseline revision below is the reviewed CV-002 merge used by the public pilot.
-
-```sh
-python3 -B benchmarks/compiler/public_shadow_experiment.py \
-  --baseline db3ee99ecff875b9b5d91658119b3110e6797101 \
-  --compiler-commit "$(git rev-parse HEAD)" \
-  --output /absolute/path/to/a/new/evidence-directory
-```
-
-The experiment extracts a fixed set of tracked public paths from the pinned baseline and creates a temporary copy for each fixture. With `--compiler-commit`, it builds the explicitly pinned compiler and probes exact membership for a caller beyond a one-row projection. If the compiler cannot provide that evidence, the command exits 2 before writing proposals or replaying oracles. Omitting the option builds the baseline compiler and uses the historical bounded projection. Both evidence files record the baseline commit, compiler commit, compiler digest, and `rootEvidence` mode (`exact` or `projection`). The embedded Warehouse host builds from its staged fixture tree. The fixture manifest pins the bytes before and after each edit and records expected witnesses independently of the proposal. The candidate copies contain only the staged public repository paths. The synthetic survivor probe writes its case table to temporary storage outside those copies.
-
-The proposal compares declared and generated inputs from public test attribution. A changed Splash capture is reconstructed from staged byte digests. Both modes require `splash impact` to echo the same source and analysis IDs on both sides. Exact mode checks ownership and location with the independent root result. Projection mode matches the checked declaration ID within the limited `affected` rows, so the bound can omit an affected root. Raw root reasons require a checked declaration or dependency witness and retain its kind and capture. Coverage widening alone requires fallback evidence. Non-source input changes can independently propose the owning lane. `proposals.json` records these raw reasons separately from coverage gaps and fallback causes. An altered candidate Python grader cannot execute in the proposal stage. A mismatched capture, omitted rows, unknown dependencies, and changes outside attribution remain visible.
-
-The runner freezes `proposals.json` before the first oracle command with the impact limit, the digest of the fixture manifest bytes it loaded, and the measured harness digests. It rejects fixture or harness drift across proposal and replay. `outcomes.json` binds the proposal file digest and repeats the pinned inputs. It also records candidate snapshot digests, compiler and tool measurements, elapsed times, and hashed stdout and stderr logs. Go runs with persisted configuration disabled, empty build flag and experiment overrides, and the measured toolchain first on `PATH` for nested builds. Caches and other external execution state remain outside the recorded source model. Every candidate runs all four primary commands from the trusted baseline registry, regardless of its raw proposal. A failed build, missing executable, timeout, or other infrastructure failure stays in the observed outcomes. The native Go Invoice monitor and scratch-only sentinel are reported outside the primary universe.
-
-The primary recall denominator consists of classified behavioral failures observed across candidate–test pairs in the four public lanes. Governed source failures use the named entry and phase reported by the embedded fixture compiler. The outcome carries that observation and compares its status with the separately pinned inspector. An unrecognized host diagnostic stays unclassified. Expectations only cross-check observed outcomes. Source-policy rejections, indeterminate source evidence, surviving fixtures, infrastructure failures, and ambiguous oracle failures have separate fields. An unclassified nonzero result marks recall partial and retains whether the proposal selected that pair. A failed positive baseline stops mutation replay and makes candidate recall unavailable. An empty denominator also has no recall value. Raw selection fraction and effective oracle-start fraction use the same four-lane universe. A lower raw selection fraction does not measure saved CI time because every runnable oracle still runs.
-
-Replay with `--limit 1` to verify exact root membership when the general impact list is truncated. In the CV-003 control, the one-row list omitted both Invoice callers and reduced measured raw recall from 6/6 to 4/6. Exact membership addresses that projection gap. Source-graph uncertainty and open-world execution evidence still require fallback, and all four public lanes remain required. The public fixture families cover body-only arithmetic, removed and rebound calls, record layout and VM limits, fixture-only changes, detached synthetic state, source-policy rejection, an outside-attribution command, and a surviving mutant detected by the separate sentinel.
+The four-command attribution and shadow experiment, including its governed application lane, is archived at `6b52ad3`. Reproduce it from that checkout with the [attribution schema and commands](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/docs/design/semantic-compiler-interface.md#public-test-dependency-attribution-json-v1) and [original shadow experiment instructions](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/docs/design/semantic-compiler-interface.md#local-public-shadow-verification-experiment).
 
 ## Local typed Warehouse shadow calibration
 
-Run the opt-in calibration with a trusted compiler that supports exact impact roots and a local Go toolchain.
-
-```sh
-python3 -B benchmarks/compiler/public_typed_warehouse_calibration.py \
-  --splash /absolute/path/to/splash \
-  --output /absolute/path/to/a/new/evidence-directory
-```
-
-The manifest pins the public snapshot and each fixture edit. The default expanded cohort replays six snapshots. Use `--cohort reference` for the original four or `--cohort compiler` to include the seventh, a compiler-lowering control. A comment in `read.splash` changes the synthetic promotion tree while leaving the typed capture unchanged. A worker fixture changes the receipt ID in its reported JSON, which the worker suite compares with its literal receipt. A source fixture prints the quote total one cent higher. The exact impact result links that edit to `governed_order.commit_order`.
-
-The runner writes `proposals.json` before replay and binds its digest and the fixture snapshots to `outcomes.json`. The clean baseline must pass all six typed worker tests and match the literal native grader transcript before candidate replay starts. The runner builds the independent native grader from the pinned baseline. It verifies that the baseline and quote fixture artifacts match their checked source and analysis identities, compiler digest, and profile-3 tool selection. The outcome retains the artifact, grader input, executable, and log digests.
-
-The SQLite fixture skips a single-unit stock debit. The runner accepts the exact failure from the existing read-only SQL assertion after the order commits and reconciles. The runtime fixture changes string output in `internal/vm/vm.go`, outside the estimator's declared inputs. The runner applies the same literal transcript oracle to byte-identical verified bytecode with the grader rebuilt against the edited runtime. It requires distinct grader digests, matching artifact and oracle identities, and the exact first-order output error with empty output.
-
-The compiler control edits string-literal lowering in a temporary copy of the pinned compiler. The trusted inspector still produces the frozen comparison. The runner builds separate baseline and edited compilers from the two snapshots with the same Go command and build environment. They emit different bytecode for the same captured source and analysis. The independent native grader and literal transcript are the same as the baseline. The runner requires distinct compiler and bytecode digests, matching checked capture and verification scope, and the exact oracle error with empty output.
-
-The source and runtime transcript fixtures stop in promotion setup before any worker test methods start. The existing cohorts combine the setup result with the independent native witness. In the compiler control the worker builds its own CLI and reports a generic setup error. The report keeps that command ungraded and records the independently witnessed native failure in `nativeCompilerControlFailures`. Each snapshot contributes one worker command pair to raw selection and effective run. The report counts native grader starts separately. It retains observed failure counts and withholds recall when classification is incomplete.
-
-In the expanded replay, the raw proposal selected four of six pairs and three of the four observed failures. It missed the unmodeled runtime edit. Mandatory fallback started all six worker commands, and independent native grading caught the missed failure. The four-case reference selected both observed failures and replayed all four pairs. The seven-case compiler replay selected four pairs and started all seven worker commands. The raw proposal was empty for the compiler edit. Four independent native grades supplied the baseline and transcript witnesses. With the compiler fixture's worker outcome ungraded, worker recall is unavailable. The independent compiler failure remains visible separately. These are results for pinned synthetic edits. Full replay, fallback and release checks remain required.
+The authority and functional recall measurements remain reproducible from the [pinned calibration instructions](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/docs/design/semantic-compiler-interface.md#local-typed-warehouse-shadow-calibration). That checkout includes the exact application, manifests, mutation controls and independent oracle.
 
 ## Local closed pure-VM shadow evidence
 
