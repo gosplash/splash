@@ -99,10 +99,10 @@ class GovernedBuildTests(GovernedBuildFixture):
 
     def test_governed_artifacts_produce_bound_receipts(self):
         for entry, tool, size, digest in (
-            ("read.splash", {"path": "read.splash", "module": "governed_read", "name": "stock"}, 648,
-             "1bddc65adf8db8ceb5956a81d38b0404974360f5d09c3e91e3e088e1092d0995"),
-            ("commit.splash", None, 4143, "5c614a4a14ac81697600960c8210a9ae5fcc67bfdf49c27456374f82fd03ee42"),
-            ("shortage.splash", None, 4143, "5d3a32e045c3adf3752d47dc1e3fe617f31277bfd28d08af5c5b61d9eab05ff0"),
+            ("read.splash", {"path": "read.splash", "module": "governed_read", "name": "stock"}, 95,
+             "1faa308c9fb250da3fef98a4296d2853f654da43381b7d0370b839a12d3c8133"),
+            ("commit.splash", None, 436, "354ea3c1f6376418e46a99426006390d300143c6ce7b78ba4655c8d824bc61fe"),
+            ("shortage.splash", None, 436, "04063566b1b90e4f335d21812c70ba2ca47cc1fcc62e1f9c2327698beef18e62"),
         ):
             with self.subTest(entry=entry):
                 self.configure(entry, tool)

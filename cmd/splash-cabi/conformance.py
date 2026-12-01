@@ -62,6 +62,7 @@ def main():
             closed = stage / "ready.spb"
             oracle.build_closed(compiler, source, closed, stage)
             oracle.grade_warehouse(compiler, stage / "consumer", stage, runtime)
+            oracle.grade_governed_admission(compiler, stage / "consumer", stage, runtime)
             oracle.grade_invoice(compiler, stage / "consumer", stage, runtime)
             oracle.successful(
                 oracle.execute([stage / "lifecycle", closed, stage / "governed.spb"], runtime),

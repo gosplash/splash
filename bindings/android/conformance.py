@@ -193,6 +193,7 @@ def grade(compiler, adb, serial, ndk_bin):
             oracle.successful(device.shell("/system/bin/chmod", "700", f"{device.directory}/consumer",
                                            f"{device.directory}/lifecycle"), "make Android probe executable")
             oracle.grade_warehouse(compiler, "consumer", stage, runtime, run_embedded=device.embedded)
+            oracle.grade_governed_admission(compiler, "consumer", stage, runtime, run_embedded=device.embedded)
             oracle.grade_invoice(compiler, "consumer", stage, runtime, run_embedded=device.embedded)
             for name in ("ready.spb", "governed.spb"):
                 device.upload(stage / name, name)

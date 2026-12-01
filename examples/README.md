@@ -29,7 +29,7 @@ The governed application, SQLite adapter, typed promotion workflow and integrati
 git worktree add --detach ../splash-warehouse-governed 6b52ad3f1ce94bd88009347d1d8a3801730963a1
 ```
 
-See the [governed application oracle](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/examples/warehouse-governed/README.md), [durable reservation replay](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/examples/warehouse-durable-reservation/README.md), and [promotion experiment](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/examples/authority-review/README.md#grade-and-stage-the-verified-warehouse-artifacts-locally). The [standalone VM benchmark](warehouse-vm2/README.md) runs on the current compiler. [Governed source fixtures](../testdata/governed) exercise Splash's bytecode and provenance contracts.
+See the [governed application oracle](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/examples/warehouse-governed/README.md), [durable reservation replay](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/examples/warehouse-durable-reservation/README.md), and [promotion experiment](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/examples/authority-review/README.md#grade-and-stage-the-verified-warehouse-artifacts-locally). The [standalone VM benchmark](warehouse-vm2/README.md) runs on the current compiler. Small [governed source fixtures](../testdata/governed) cover host dispatch, bytecode profiles and provenance independently of the application.
 
 ## Warehouse native receiver experiment
 

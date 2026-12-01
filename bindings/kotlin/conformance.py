@@ -167,6 +167,7 @@ def main():
                 "Kotlin bounded artifact read", b"", b"closed artifact byte limit",
             )
             oracle.grade_warehouse(compiler, stage / "consumer", stage, runtime)
+            oracle.grade_governed_admission(compiler, stage / "consumer", stage, runtime)
             oracle.grade_invoice(compiler, stage / "consumer", stage, runtime)
             oracle.successful(
                 oracle.execute(

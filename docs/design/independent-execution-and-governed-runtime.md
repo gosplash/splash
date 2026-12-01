@@ -90,8 +90,8 @@ AUTH-002 compares semantic authority across captures. AUTH-003 protects the base
 
 | Case | Required observable evidence |
 | --- | --- |
-| Warehouse simulator | Preserve the supplied 22 independent order cases and sequential four-order scenario. Check shared pricing, allocations, backorders and stock conservation against expected values. |
-| Warehouse governed read path | Accept a supported verified quote or planning entry. Independently reject sandbox and containment violations, classified returns, and missing required policy evidence. Validate output or absence of dispatch. |
+| Standalone VM benchmark | Run the [measured Warehouse VM benchmark](../../examples/warehouse-vm2/README.md) against independent expectations for allocations, pricing, stock conservation, and exact runtime limits. |
+| Governed read profile | Admit a verified scoped read and validate its optional result. Independently reject sandbox and containment violations, classified returns, and missing required policy evidence. Check that denied invocations dispatch no host operation. |
 | Inventory and supplier operations | Use deterministic reads and simulated commitments. Check that missing grants, wrong scope, denial and exhausted budgets produce zero disallowed host calls and mutations. |
 | Approval and AUTH regression | Independently grade behavior and preservation. Demonstrate grant expansion with equal functional output, a new path under existing grants, and removal of an approval requirement. |
 | Loader and embedding | Test malformed executable input, invalid imports, mismatched provenance, non-exported invocation, invalid arguments and valid cross-host execution. |

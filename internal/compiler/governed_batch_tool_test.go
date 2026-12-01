@@ -24,7 +24,7 @@ var commitOrderDeclaration = compiler.AuthorityFunctionID{Path: "commit_order.sp
 
 var commitOrderLimits = vm.Limits{Instructions: 4096, Frames: 12}
 
-func TestGovernedWarehouseBatchToolUsesTwoHostOrders(t *testing.T) {
+func TestGovernedBatchToolPreservesRequestLineOrder(t *testing.T) {
 	verified := verify(t, analyze(t, filepath.Join("..", "..", "testdata", "governed", commitOrderDeclaration.Path)))
 	artifact, err := verified.EmitGovernedVMBatchTool(commitOrderDeclaration)
 	if err != nil {
@@ -64,7 +64,7 @@ func TestGovernedWarehouseBatchToolUsesTwoHostOrders(t *testing.T) {
 		{{SKU: 2307, Quantity: 3}, {SKU: 1412, Quantity: 4}},
 		{{SKU: 1412, Quantity: 2}, {SKU: 2307, Quantity: 1}},
 	} {
-		identity := vm.InvocationIdentity{Principal: "warehouse-approver", Invocation: fmt.Sprint(index + 1)}
+		identity := vm.InvocationIdentity{Principal: "approver", Invocation: fmt.Sprint(index + 1)}
 		issued, err := vm.NewReservationBatchRequest(lines[:])
 		if err != nil {
 			t.Fatal(err)
@@ -124,7 +124,7 @@ func TestGovernedWarehouseBatchToolUsesTwoHostOrders(t *testing.T) {
 	requireBatchContextFault(t, err, vm.ToolInvocationDenied, false)
 }
 
-func TestGovernedWarehouseBatchToolRequiresExactArtifactAndSelection(t *testing.T) {
+func TestGovernedBatchToolRequiresExactArtifactAndSelection(t *testing.T) {
 	verified := verify(t, analyze(t, filepath.Join("..", "..", "testdata", "governed", commitOrderDeclaration.Path)))
 	if _, err := verified.EmitGovernedVMTool(commitOrderDeclaration); err == nil {
 		t.Fatal("legacy governed tool producer admitted a write")
@@ -179,13 +179,13 @@ tool fn commit_order(a: Int, b: Int, c: Int, d: Int) needs DB.write -> Int? {
 	}
 }
 
-func TestLegacyWarehouseGovernedArtifactBytes(t *testing.T) {
+func TestLegacyGovernedArtifactBytes(t *testing.T) {
 	for _, test := range []struct {
 		entry, digest string
 	}{
-		{"read.splash", "1bddc65adf8db8ceb5956a81d38b0404974360f5d09c3e91e3e088e1092d0995"},
-		{"commit.splash", "5c614a4a14ac81697600960c8210a9ae5fcc67bfdf49c27456374f82fd03ee42"},
-		{"shortage.splash", "5d3a32e045c3adf3752d47dc1e3fe617f31277bfd28d08af5c5b61d9eab05ff0"},
+		{"read.splash", "1faa308c9fb250da3fef98a4296d2853f654da43381b7d0370b839a12d3c8133"},
+		{"commit.splash", "354ea3c1f6376418e46a99426006390d300143c6ce7b78ba4655c8d824bc61fe"},
+		{"shortage.splash", "04063566b1b90e4f335d21812c70ba2ca47cc1fcc62e1f9c2327698beef18e62"},
 	} {
 		t.Run(test.entry, func(t *testing.T) {
 			verified := verify(t, analyze(t, filepath.Join("..", "..", "testdata", "governed", test.entry)))
@@ -206,7 +206,7 @@ func TestLegacyWarehouseGovernedArtifactBytes(t *testing.T) {
 	}
 }
 
-func TestGovernedWarehouseBatchToolKeepsDurableOutcomeAcrossCancellation(t *testing.T) {
+func TestGovernedBatchToolKeepsDurableOutcomeAcrossCancellation(t *testing.T) {
 	verified := verify(t, analyze(t, filepath.Join("..", "..", "testdata", "governed", commitOrderDeclaration.Path)))
 	artifact, err := verified.EmitGovernedVMBatchTool(commitOrderDeclaration)
 	if err != nil {
@@ -230,7 +230,7 @@ func TestGovernedWarehouseBatchToolKeepsDurableOutcomeAcrossCancellation(t *test
 		wantConsumed vm.DurableApprovalConsumption
 		wantCanceled bool
 	}{
-		{"planner rejected", [2]vm.ReservationRequest{{SKU: 1145, Quantity: 1}, {SKU: 1412, Quantity: 2}},
+		{"unsupported resource", [2]vm.ReservationRequest{{SKU: 1145, Quantity: 1}, {SKU: 1412, Quantity: 2}},
 			false, false, 0, vm.BatchNoDispatch, vm.DurableUnconsumed, false},
 		{"pre-canceled", [2]vm.ReservationRequest{{SKU: 2307, Quantity: 1}, {SKU: 1412, Quantity: 2}},
 			true, false, 0, vm.BatchNoDispatch, vm.DurableUnconsumed, true},
@@ -250,7 +250,7 @@ func TestGovernedWarehouseBatchToolKeepsDurableOutcomeAcrossCancellation(t *test
 			}
 			identity := vm.InvocationIdentity{Principal: "approver", Invocation: test.name}
 			issuance := vm.DurableReservationBatchRequest{
-				Issuer: "warehouse-issuer", IssuanceID: test.name, Target: target,
+				Issuer: "issuer", IssuanceID: test.name, Target: target,
 				Authorization: vm.ReservationBatchAuthorization{
 					Operation: hostops.InventoryReserveBatch().Contract, Request: request,
 					Scope: scope, Identity: identity, ExpiresAt: time.Unix(2_000_000_000, 0),
@@ -297,7 +297,7 @@ func TestGovernedWarehouseBatchToolKeepsDurableOutcomeAcrossCancellation(t *test
 					t.Fatal("cancellation discarded the validated receipt")
 				}
 			} else if !test.wantCanceled && err != nil {
-				t.Fatalf("a catalog rejection is an application result: %v", err)
+				t.Fatalf("a resource rejection is an application result: %v", err)
 			}
 		})
 	}
@@ -315,7 +315,7 @@ func (writer *committedOutputFault) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func TestGovernedWarehouseBatchToolReportsStoreDecisionIndependently(t *testing.T) {
+func TestGovernedBatchToolReportsStoreDecisionIndependently(t *testing.T) {
 	verified := verify(t, analyze(t, filepath.Join("..", "..", "testdata", "governed", commitOrderDeclaration.Path)))
 	artifact, err := verified.EmitGovernedVMBatchTool(commitOrderDeclaration)
 	if err != nil {
@@ -338,7 +338,7 @@ func TestGovernedWarehouseBatchToolReportsStoreDecisionIndependently(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		identity := vm.InvocationIdentity{Principal: "warehouse-supervisor", Invocation: t.Name()}
+		identity := vm.InvocationIdentity{Principal: "supervisor", Invocation: t.Name()}
 		issuance := vm.DurableReservationBatchRequest{
 			Issuer: "review-issuer", IssuanceID: t.Name(), Target: target,
 			Authorization: vm.ReservationBatchAuthorization{

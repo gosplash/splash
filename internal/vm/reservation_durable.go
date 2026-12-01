@@ -123,7 +123,7 @@ func (runtime *Runtime) RunMainWithDurableReservationBatchContext(ctx context.Co
 	}
 	target, ok := runtime.DurableReservationTarget()
 	if !ok {
-		return DurableReservationBatchDisposition{}, &Error{Code: InvalidInvocation, Detail: "durable reservation requires a promoted Warehouse commit"}
+		return DurableReservationBatchDisposition{}, &Error{Code: InvalidInvocation, Detail: "durable reservation requires a promoted reservation batch main"}
 	}
 	run := durableReservationInvocation{access: access, target: target}
 	err := runtime.runMain(ctx, run.host(), nil)

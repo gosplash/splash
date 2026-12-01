@@ -91,7 +91,7 @@ fn main() { println("hello") }
 		{"truncated payload", closed[:len(closed)-1]},
 		{"trailing bytes", append(append([]byte(nil), closed...), 0)},
 		{"over-declared profile limit", overLimit},
-		{"governed Warehouse batch", governed},
+		{"governed reservation batch", governed},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			app, err := vm.LoadClosed(test.data)
