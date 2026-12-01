@@ -3,6 +3,7 @@ package compiler_test
 import (
 	"bytes"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -36,6 +37,91 @@ func TestSourceApprovalDeniesBeforeBodyWithoutTrustedAuthority(t *testing.T) {
 		fault.Source.Line != 7 || output.Len() != 0 {
 		t.Fatalf("denied run = %q, %v", output.String(), err)
 	}
+}
+
+const multipleSourceApprovalProgram = `module approval_fixture
+approve fn adjust(n: Int, label: String, step: Int, accepted: Bool) -> Int {
+    println("body")
+    return n + step
+}
+fn main() {
+    let result = adjust(-7, "café", 1, false)
+    println(result)
+}
+`
+
+func multipleSourceApprovalArguments() []vm.Value {
+	return []vm.Value{
+		{Kind: ir.Int, Int: -7}, {Kind: ir.String, Text: "café"},
+		{Kind: ir.Int, Int: 1}, {Kind: ir.Bool},
+	}
+}
+
+func TestSourceApprovalMultipleArgumentsBindsOrderAndSnapshots(t *testing.T) {
+	owner := ir.SourceDeclaration{Path: "main.splash", Module: "approval_fixture", Name: "adjust"}
+	verified, authorization := sourceApprovalFixture(t, multipleSourceApprovalProgram, owner)
+	requireSourceApprovalRun(t, verified, vm.HostAccess{}, sourceApprovalLimits, "", vm.SourceApprovalDenied)
+	authorization.Request.Argument = 0
+	for _, edit := range []func([]vm.Value) []vm.Value{
+		func(args []vm.Value) []vm.Value { return args[:len(args)-1] },
+		func(args []vm.Value) []vm.Value { return append(args, vm.Value{Kind: ir.Bool}) },
+		func(args []vm.Value) []vm.Value { args[0], args[2] = args[2], args[0]; return args },
+		func(args []vm.Value) []vm.Value { args[3] = vm.Value{Kind: ir.Int}; return args },
+		func(args []vm.Value) []vm.Value { args[1].Text = "cafe\u0301"; return args },
+	} {
+		authorization.Request.Arguments = edit(multipleSourceApprovalArguments())
+		issued := vm.DurableSourceApprovalIssuance{
+			Issuer: "reviewer", IssuanceID: "decision", Authorization: authorization,
+		}
+		access := durableSourceAccess(t, issued, func(_ vm.DurableSourceApprovalBinding) (vm.DurableSourceApprovalReply, error) {
+			t.Fatal("argument mismatch called the durable store")
+			return vm.DurableSourceApprovalReply{}, nil
+		})
+		requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "", vm.SourceApprovalDenied)
+	}
+
+	authorization.Request.Arguments = multipleSourceApprovalArguments()
+	access := fixtureSourceAccess(authorization)
+	authorization.Request.Arguments[0].Int = 90
+	requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "body\n-6\n", "")
+	requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "", vm.SourceApprovalDenied)
+
+	program, err := verified.LowerVM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err := bytecode.Lower(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := []ir.Kind{ir.Int, ir.String, ir.Int, ir.Bool}
+	if len(executable.SourceApprovalGates) != 1 || !slices.Equal(executable.SourceApprovalGates[0].Parameters, params) {
+		t.Fatalf("unexpected gate metadata: %+v", executable.SourceApprovalGates)
+	}
+	program.SourceApprovalGates[0].Parameters[1] = ir.Bool
+	if err := ir.Validate(program); err == nil {
+		t.Fatal("IR accepted altered gate parameter metadata")
+	}
+	if err := bytecode.Validate(executable); err != nil {
+		t.Fatalf("bytecode borrowed the IR gate's parameter slice: %v", err)
+	}
+	executable.SourceApprovalGates[0].Parameters = slices.Delete(executable.SourceApprovalGates[0].Parameters, 1, 2)
+	if err := bytecode.Validate(executable); err == nil {
+		t.Fatal("bytecode accepted shortened gate parameter metadata")
+	}
+}
+
+func TestSourceApprovalZeroArgumentsRequiresExplicitEmptyRequest(t *testing.T) {
+	const program = `module approval_fixture
+approve fn confirm() -> Bool { return true }
+fn main() { let result = confirm() println(result) }
+`
+	owner := ir.SourceDeclaration{Path: "main.splash", Module: "approval_fixture", Name: "confirm"}
+	verified, authorization := sourceApprovalFixture(t, program, owner)
+	authorization.Request.Argument = 0
+	requireSourceApprovalRun(t, verified, fixtureSourceAccess(authorization), sourceApprovalLimits, "", vm.SourceApprovalDenied)
+	authorization.Request.Arguments = []vm.Value{}
+	requireSourceApprovalRun(t, verified, fixtureSourceAccess(authorization), sourceApprovalLimits, "true\n", "")
 }
 
 func TestCheckedScalarSourceApprovalBindsTypeAndValue(t *testing.T) {
@@ -88,7 +174,7 @@ func TestCheckedScalarSourceApprovalBindsTypeAndValue(t *testing.T) {
 				t.Fatalf("gate count = %d", len(executable.SourceApprovalGates))
 			}
 			gate := executable.SourceApprovalGates[0]
-			if gate.Declaration != owner || gate.Parameter != test.request.Kind || gate.Result != test.resultKind {
+			if gate.Declaration != owner || !slices.Equal(gate.Parameters, []ir.Kind{test.request.Kind}) || gate.Result != test.resultKind {
 				t.Fatalf("unexpected scalar gate: %+v", gate)
 			}
 
@@ -364,7 +450,7 @@ func TestSourceApprovalRetainsPolicyAndToolAdmission(t *testing.T) {
 		{"nested approval expression", strings.Replace(sourceApprovalProgram, "let adjusted = adjust(-7)", "let adjusted = adjust(-7) + 1", 1), safety.ErrRejected},
 		{"optional parameter", "module approval_fixture\napprove fn adjust(n: Int?) -> Int { return 0 }\nfn main() {}", nil},
 		{"optional result", "module approval_fixture\napprove fn adjust(n: Int) -> Int? { return none }\nfn main() {}", nil},
-		{"multiple parameters", "module approval_fixture\napprove fn adjust(n: Int, flag: Bool) -> Int { return n }\nfn main() {}", nil},
+		{"mixed optional parameter", "module approval_fixture\napprove fn adjust(n: Int, flag: Bool?) -> Int { return n }\nfn main() {}", nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			program := analyze(t, writeSource(t, t.TempDir(), "main.splash", test.source))
@@ -453,7 +539,7 @@ func TestSourceApprovalMetadataValidatedAtBothStages(t *testing.T) {
 			*owner = ir.SourceDeclaration{}
 		}},
 		{"wrong parameter", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
-			(*gates)[0].Parameter = ir.Bool
+			(*gates)[0].Parameters[0] = ir.Bool
 		}},
 		{"wrong result", func(_ *string, gates *[]ir.SourceApprovalGate, _ *ir.SourceDeclaration) {
 			(*gates)[0].Result = ir.IntOptional
@@ -487,11 +573,11 @@ func TestSourceApprovalMetadataValidatedAtBothStages(t *testing.T) {
 			}
 			if program.SourceApprovalCapture != authorization.Request.CaptureID ||
 				executable.SourceApprovalCapture != program.SourceApprovalCapture ||
-				len(program.SourceApprovalGates) != 1 || !slices.Equal(executable.SourceApprovalGates, program.SourceApprovalGates) {
+				len(program.SourceApprovalGates) != 1 || !reflect.DeepEqual(executable.SourceApprovalGates, program.SourceApprovalGates) {
 				t.Fatalf("gate metadata did not follow the verified capture: IR %+v, bytecode %+v", program.SourceApprovalGates, executable.SourceApprovalGates)
 			}
 			gate := program.SourceApprovalGates[0]
-			if gate.Declaration != authorization.Request.Declaration || gate.Parameter != ir.Int || gate.Result != ir.Int {
+			if gate.Declaration != authorization.Request.Declaration || !slices.Equal(gate.Parameters, []ir.Kind{ir.Int}) || gate.Result != ir.Int {
 				t.Fatalf("gate = %+v, request = %+v", gate, authorization.Request)
 			}
 			test.edit(&program.SourceApprovalCapture, &program.SourceApprovalGates, &program.Functions[gate.Function].SourceApproval)

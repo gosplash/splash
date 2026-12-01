@@ -115,32 +115,74 @@ func TestDurableSourceApprovalChecksBindingAndBudget(t *testing.T) {
 	}
 }
 
-// These V1 digests were computed independently using big-endian framing.
-func TestDurableSourceApprovalScalarBindingFormat(t *testing.T) {
+// These V1 and V2 digests were computed independently using big-endian framing.
+func TestDurableSourceApprovalBindingFormat(t *testing.T) {
 	for _, test := range []struct {
-		value  vm.Value
+		values []vm.Value
 		digest string
 	}{
-		{vm.Value{Kind: ir.Int, Int: -7}, "b0a3c6478fc5cac221f1939872e9cafb90b1d0e134756297aaa22b128e853d61"},
-		{vm.Value{Kind: ir.Bool, Bool: true}, "d68e7a51cfa6cdc333ff357bd7c0d7000a2946bf4e362cb6377ad469623bcb9a"},
-		{vm.Value{Kind: ir.String, Text: "café"}, "28c101a2dc894d6c910c530f71d43395c474bb3bc098bf591777823a84d3d3e1"},
+		{[]vm.Value{{Kind: ir.Int, Int: -7}}, "b0a3c6478fc5cac221f1939872e9cafb90b1d0e134756297aaa22b128e853d61"},
+		{[]vm.Value{{Kind: ir.Bool, Bool: true}}, "d68e7a51cfa6cdc333ff357bd7c0d7000a2946bf4e362cb6377ad469623bcb9a"},
+		{[]vm.Value{{Kind: ir.String, Text: "café"}}, "28c101a2dc894d6c910c530f71d43395c474bb3bc098bf591777823a84d3d3e1"},
+		{[]vm.Value{}, "65f7dd463d774223cbf9eaa987755e32e5db661553cca03770c25634d0009f67"},
+		{multipleSourceApprovalArguments(), "b34e495c9f52a3593738e9e164c798df02b8648ef577f81934dd503f778dc018"},
 	} {
 		issued := vm.DurableSourceApprovalIssuance{
 			Issuer: "review", IssuanceID: "decision",
 			Authorization: vm.SourceAuthorization{
 				Request: vm.SourceApprovalRequest{
-					CaptureID:     "splash-analysis-v1:sha256:" + strings.Repeat("a", 64),
-					Declaration:   ir.SourceDeclaration{Path: "main.splash", Module: "demo", Name: "decide"},
-					TypedArgument: test.value,
+					CaptureID:   "splash-analysis-v1:sha256:" + strings.Repeat("a", 64),
+					Declaration: ir.SourceDeclaration{Path: "main.splash", Module: "demo", Name: "decide"},
+					Arguments:   test.values,
 				},
 				Identity:  vm.InvocationIdentity{Principal: "reviewer", Invocation: "invoke"},
 				ExpiresAt: time.Unix(100, 5),
 			},
 		}
-		binding, err := issued.Binding()
-		if err != nil || hex.EncodeToString(binding.Digest[:]) != test.digest {
-			t.Fatalf("binding = %x, %v, want %s", binding.Digest, err, test.digest)
+		check := func(form string) {
+			t.Helper()
+			binding, err := issued.Binding()
+			if err != nil || hex.EncodeToString(binding.Digest[:]) != test.digest {
+				t.Fatalf("%s binding = %x, %v, want %s", form, binding.Digest, err, test.digest)
+			}
 		}
+		check("ordered")
+		if len(test.values) == 1 {
+			request := &issued.Authorization.Request
+			request.Arguments = nil
+			request.TypedArgument = test.values[0]
+			check("typed unary")
+			if request.TypedArgument.Kind == ir.Int {
+				request.Argument = request.TypedArgument.Int
+				request.TypedArgument = vm.Value{}
+				check("legacy integer")
+			}
+		}
+	}
+}
+
+func TestDurableSourceApprovalRejectsInvalidArgumentLists(t *testing.T) {
+	_, issued := durableSourceFixture(t)
+	for _, test := range []struct {
+		name   string
+		args   []vm.Value
+		legacy int64
+		typed  vm.Value
+	}{
+		{name: "mixed legacy", args: []vm.Value{}, legacy: 7},
+		{name: "mixed typed", args: []vm.Value{}, typed: vm.Value{Kind: ir.Bool}},
+		{name: "non-scalar", args: []vm.Value{{Kind: ir.Int}, {Kind: ir.Void}}},
+		{name: "invalid UTF-8", args: []vm.Value{{Kind: ir.String, Text: string([]byte{0xff})}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			invalid := issued
+			invalid.Authorization.Request.Argument = test.legacy
+			invalid.Authorization.Request.TypedArgument = test.typed
+			invalid.Authorization.Request.Arguments = test.args
+			if _, err := invalid.Binding(); err == nil {
+				t.Fatal("invalid issuance has a durable binding")
+			}
+		})
 	}
 }
 
@@ -266,7 +308,13 @@ func TestDurableSourceApprovalAcrossProcesses(t *testing.T) {
 		return reply, nil
 	}
 
-	verified, issued := durableSourceFixture(t)
+	owner := ir.SourceDeclaration{Path: "main.splash", Module: "approval_fixture", Name: "adjust"}
+	verified, authorization := sourceApprovalFixture(t, multipleSourceApprovalProgram, owner)
+	authorization.Request.Argument = 0
+	authorization.Request.Arguments = multipleSourceApprovalArguments()
+	issued := vm.DurableSourceApprovalIssuance{
+		Issuer: "fixture-reviewer", IssuanceID: "fixture-decision", Authorization: authorization,
+	}
 	if dir := os.Getenv(dirEnv); dir != "" {
 		access := durableSourceAccess(t, issued, func(binding vm.DurableSourceApprovalBinding) (vm.DurableSourceApprovalReply, error) {
 			return consume(dir, os.Getenv(workerEnv), binding)

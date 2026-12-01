@@ -112,7 +112,7 @@ func Lower(input ir.Program) (Program, error) {
 		HostImports:           slices.Clone(input.HostImports),
 		ToolExports:           slices.Clone(input.ToolExports),
 		SourceApprovalCapture: input.SourceApprovalCapture,
-		SourceApprovalGates:   slices.Clone(input.SourceApprovalGates),
+		SourceApprovalGates:   ir.CloneSourceApprovalGates(input.SourceApprovalGates),
 	}
 	for index, fn := range input.Functions {
 		result.Functions[index] = lowerFunction(fn)

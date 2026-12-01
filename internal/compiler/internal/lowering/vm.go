@@ -195,10 +195,11 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, too
 		}
 		if owned.approved {
 			checked, ok := owned.module.Types[fn].(*types.FunctionType)
-			if !ok || len(checked.Params) != 1 || len(signature.Params) != 1 ||
-				!ir.IsPrimitiveValue(signature.Params[0]) || !ir.IsPrimitiveValue(signature.Result) ||
-				kinds.value(checked.Params[0]) != signature.Params[0] || kinds.value(checked.Return) != signature.Result {
-				return ir.Program{}, unsupported(fn.Pos(), "source approval requires one checked scalar parameter and a checked scalar result")
+			if !ok || !ir.IsSourceApprovalSignature(signature.Params, signature.Result) ||
+				!slices.EqualFunc(checked.Params, signature.Params, func(param types.Type, kind ir.Kind) bool {
+					return kinds.value(param) == kind
+				}) || kinds.value(checked.Return) != signature.Result {
+				return ir.Program{}, unsupported(fn.Pos(), "source approval requires checked scalar parameters and a checked scalar result")
 			}
 			if program.SourceApprovalCapture == "" {
 				program.SourceApprovalCapture = approvalCapture.Identity()
@@ -207,7 +208,7 @@ func LowerVM(modules []*typechecker.TypedFile, summaries []*effects.Summary, too
 				Path: approvalCapture.SourcePath(fn.Pos().File), Module: owned.module.File.Module.Name, Name: fn.Name,
 			}
 			program.SourceApprovalGates = append(program.SourceApprovalGates, ir.SourceApprovalGate{
-				Declaration: signature.SourceApproval, Function: id, Parameter: signature.Params[0], Result: signature.Result,
+				Declaration: signature.SourceApproval, Function: id, Parameters: slices.Clone(signature.Params), Result: signature.Result,
 			})
 		}
 		if tool == nil && owned.module == entry && fn.Name == "main" {

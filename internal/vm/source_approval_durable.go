@@ -51,8 +51,9 @@ type durableSourceApproval struct {
 }
 
 // Binding derives the stable identity a trusted issuer can provision in its
-// store. V1 uses the prefix below and big-endian 64-bit lengths and integers.
-// Signed integers use two's complement. Strings are framed by byte length.
+// store. Exactly one argument uses V1. V2 records the argument count before
+// the arguments. Lengths and integers are big-endian 64-bit words. Signed
+// integers use two's complement. Strings are framed by byte length.
 func (issuance DurableSourceApprovalIssuance) Binding() (DurableSourceApprovalBinding, error) {
 	authorization, ok := normalizeSourceAuthorization(issuance.Authorization)
 	if !ok {
@@ -79,25 +80,33 @@ func (issuance DurableSourceApprovalIssuance) binding(authorization SourceAuthor
 		number(uint64(len(value)))
 		io.WriteString(hash, value)
 	}
-	io.WriteString(hash, "splash-durable-source-approval-v1\x00")
+	if len(request.Arguments) == 1 {
+		io.WriteString(hash, "splash-durable-source-approval-v1\x00")
+	} else {
+		io.WriteString(hash, "splash-durable-source-approval-v2\x00")
+	}
 	for _, value := range [...]string{issuance.Issuer, issuance.IssuanceID, request.CaptureID, owner.Path, owner.Module, owner.Name} {
 		text(value)
 	}
-	argument := request.TypedArgument
-	switch argument.Kind {
-	case ir.Int:
-		text("int")
-		number(uint64(argument.Int))
-	case ir.Bool:
-		text("bool")
-		if argument.Bool {
-			number(1)
-		} else {
-			number(0)
+	if len(request.Arguments) != 1 {
+		number(uint64(len(request.Arguments)))
+	}
+	for _, argument := range request.Arguments {
+		switch argument.Kind {
+		case ir.Int:
+			text("int")
+			number(uint64(argument.Int))
+		case ir.Bool:
+			text("bool")
+			if argument.Bool {
+				number(1)
+			} else {
+				number(0)
+			}
+		case ir.String:
+			text("string")
+			text(argument.Text)
 		}
-	case ir.String:
-		text("string")
-		text(argument.Text)
 	}
 	text(authorization.Identity.Principal)
 	text(authorization.Identity.Invocation)

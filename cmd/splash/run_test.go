@@ -103,7 +103,7 @@ func TestRunVMStaticSandbox(t *testing.T) {
 		{name: "unknown argument", annotation: "@sandbox(alow: [DB.read])", signature: "fn quote() -> Int { return 42 }", wantError: "unknown @sandbox argument"},
 		{name: "missing arguments", annotation: "@sandbox", signature: "fn quote() -> Int { return 42 }", wantError: "SPLASH_VM_UNSUPPORTED_SOURCE"},
 		{name: "budget still requires runtime support", annotation: "@sandbox(allow: [DB.read])\n@budget(max_calls: 1)", signature: "fn quote() -> Int { return 42 }", wantError: "SPLASH_VM_UNSUPPORTED_SOURCE"},
-		{name: "approval still requires runtime support", annotation: "@sandbox(allow: [DB.read])", signature: "approve fn quote() -> Int { return 42 }", wantError: "SPLASH_VM_UNSUPPORTED_SOURCE"},
+		{name: "approval requires trusted host", annotation: "@sandbox(allow: [DB.read])", signature: "approve fn quote() -> Int { println(42)\nreturn 42 }", wantError: "SPLASH_VM_SOURCE_APPROVAL_DENIED"},
 		{name: "tool export still requires runtime support", annotation: "@sandbox(allow: [DB.read])", signature: "tool fn quote() -> Int { return 42 }", wantError: "SPLASH_VM_UNSUPPORTED_SOURCE"},
 		{name: "declared external authority remains outside admission", annotation: "@sandbox(allow: [DB.read])", signature: "fn quote() needs DB.read -> Int { return 42 }", moduleSource: " needs DB.read", wantError: "SPLASH_VM_UNSUPPORTED_SOURCE"},
 	} {
