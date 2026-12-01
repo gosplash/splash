@@ -346,3 +346,28 @@ Run **Protected Splash aggregate shadow review** from the protected default bran
 The workflow authenticates the outer Actions artifacts, reads the single bounded inner archive in each, and stages Python source only from the approved assessor tree. The upstream run revisions are fetched as Git objects. On success, `splash-protected-aggregate-shadow` retains the review policy, comparison policy, both exact inner archives, the assessment, and a receipt binding the files to the reviewer revision and dispatch. The same assessment requires full shadow replay and ordinary CI. Promotion continues to use its independent release checks.
 
 For a prospective comparison, add `"currentPreparation": true` to the reviewer policy and pin the current preparation artifact ID, inner digest, and full `sourceRef` in `comparison.current`. The prior archive remains a completed push replay. The current archive comes from the dedicated preparation workflow. The receipt and assessment use mode `prospective`, and every current observation is `not_run`.
+
+### Verify retained evidence before using it
+
+Run the readback command from a trusted Splash checkout. Keep its origin file and expected candidate under the consumer's control. Supply the independently approved reviewer repository, numeric repository and workflow IDs, protected branch, reviewer commit, first-attempt run ID, and exact artifact ID and digest.
+
+```json
+{
+  "schemaVersion": 1,
+  "reviewRepository": "example/reviewer",
+  "reviewRepositoryId": 10001,
+  "reviewBranch": "main",
+  "reviewRevision": "<review commit>",
+  "workflowId": 10002,
+  "runId": 10003,
+  "artifactId": 10004,
+  "archiveSha256": "<outer reviewer Actions ZIP SHA-256>"
+}
+```
+
+```sh
+python3 -B examples/authority-review/protected_aggregate_hosted_evidence.py \
+  --origin /trusted/aggregate-review-origin.json --candidate "$candidate_commit"
+```
+
+The command authenticates the completed reviewer run and the exact outer archive. It reads the policy from the current protected reviewer commit and checks it against the retained policy and every archive member. Both retained producer archives must match the digests pinned in that policy. The readback uses the retained copies, so upstream artifact expiry alone does not invalidate an authenticated reviewer bundle. It rejects stale reviewer or candidate refs and preserves the report's shadow or prospective mode. Full replay, ordinary CI, and release checks continue to apply.
