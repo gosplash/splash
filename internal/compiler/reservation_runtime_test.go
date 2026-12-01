@@ -220,6 +220,40 @@ func TestInventoryReservationBudgetDoesNotConsumeApproval(t *testing.T) {
 	requireReservationState(t, fixture, 7, vm.ReservationReceipt{ID: 1, Request: authorization.Request}, 1)
 }
 
+func TestHostCallBudgetAppliesAcrossReadsAndReservations(t *testing.T) {
+	const source = `module meter
+use std/inventory
+fn main() needs DB.read, DB.write {
+    println(inventory.lookup(17) ?? -1)
+    println(inventory.reserve(17, 3) ?? -1)
+}
+`
+	verified := verifiedReservation(t, source)
+	fixture, access, approval := newReservationFixture(t, 10)
+	host := vm.HostAccess{
+		Inventory:   vm.InventoryAccess{GrantedSKU: 17, Lookup: vm.NewInventoryLookup(17, map[int64]int64{17: 10})},
+		Reservation: access,
+	}
+	var output bytes.Buffer
+	limits := reservationLimits
+	limits.HostCalls = new(uint64(1))
+	err := verified.RunVMWithHost(&output, limits, host)
+	var fault *vm.Error
+	if !errors.As(err, &fault) || fault.Code != vm.HostCallLimit ||
+		fault.Source.Line != 5 || fault.HostOutcomeUnknown || output.String() != "10\n" {
+		t.Fatalf("limited invocation = %q, %v", output.String(), err)
+	}
+	requireReservationState(t, fixture, 10, vm.ReservationReceipt{}, 0)
+	requireReservationAudit(t, fixture.events, vm.ReservationAudit{
+		Operation: approval.Operation, Outcome: vm.ReservationBudgetExhausted,
+	})
+	limits.HostCalls = new(uint64(2))
+	if err := verified.RunVMWithHost(io.Discard, limits, host); err != nil {
+		t.Fatalf("host-call budget consumed approval: %v", err)
+	}
+	requireReservationState(t, fixture, 7, vm.ReservationReceipt{ID: 1, Request: approval.Request}, 1)
+}
+
 func TestInventoryReservationReportsInsufficientStockAndConsumesApproval(t *testing.T) {
 	verified := verifiedReservation(t, reservationSource)
 	fixture, access, authorization := newReservationFixture(t, 2)

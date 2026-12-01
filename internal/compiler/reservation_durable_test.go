@@ -52,6 +52,7 @@ func TestDurableReservationDoesNotDispatchWithoutExactAuthority(t *testing.T) {
 		{"wrong scope", "commit", batchLimits, func(a *vm.DurableReservationBatchAccess) { a.Scope = vm.ReservationBatchScope{} }, vm.HostOperationDenied},
 		{"missing adapter", "commit", batchLimits, func(a *vm.DurableReservationBatchAccess) { a.Reserve = nil }, vm.HostUnavailable},
 		{"instruction limit", "commit", vm.Limits{Frames: 2}, nil, vm.InstructionLimit},
+		{"host-call limit", "commit", vm.Limits{Instructions: 1000, Frames: 2, HostCalls: new(uint64)}, nil, vm.HostCallLimit},
 	} {
 		t.Run(example.name, func(t *testing.T) {
 			var output bytes.Buffer
@@ -63,8 +64,13 @@ func TestDurableReservationDoesNotDispatchWithoutExactAuthority(t *testing.T) {
 			if example.edit != nil {
 				example.edit(&access)
 			}
+			var audits []vm.ReservationAudit
+			access.Audit = func(event vm.ReservationAudit) { audits = append(audits, event) }
 			result, err := runtime.RunMainWithDurableReservationBatchContext(t.Context(), access)
 			requireBatchContextFault(t, err, example.want, false)
+			if example.want == vm.HostCallLimit {
+				requireReservationAudit(t, audits, batchAudit(vm.ReservationBudgetExhausted))
+			}
 			if result != (vm.DurableReservationBatchDisposition{}) || output.Len() != 0 {
 				t.Fatalf("denied result = %+v, output = %q", result, &output)
 			}
@@ -203,31 +209,49 @@ func TestDurableReservationDoesNotRetryWithinInvocation(t *testing.T) {
 	target, _ := runtime.DurableReservationTarget()
 	source := strings.Replace(reservationBatchSource, "fn main() needs DB.write {", "fn main() needs DB.write {\nprintln(stock.reserve_batch([17, 23], [3, 4]) ?? -1)\n", 1)
 	target.ArtifactDigest = sha256.Sum256([]byte(source))
-	prepared, err := vm.NewPromotedReservationBatchRuntime(batchContextCode(t, source), io.Discard,
-		batchLimits, target.ReceiptDigest, target.Role, target.ArtifactDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	program := batchContextCode(t, source)
 	access.Issuance.Target = target
 	want := vm.DurableReservationBatchDisposition{
 		State: vm.BatchCommitted, Consumption: vm.DurableConsumed,
 		Result: vm.ReservationBatchResult{Outcome: vm.ReservationCommitted,
 			Receipt: vm.ReservationBatchReceipt{ID: 5, Request: access.Issuance.Authorization.Request}},
 	}
-	calls := 0
-	access.Reserve = func(_ context.Context, request vm.DurableReservationBatchRequest) (vm.DurableReservationBatchReply, error) {
-		calls++
-		return vm.DurableReservationBatchReply{RequestDigest: request.BindingDigest(), DurableReservationBatchDisposition: want}, nil
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if result, err := prepared.RunMainWithDurableReservationBatchContext(ctx, access); err != context.Canceled ||
-		result != (vm.DurableReservationBatchDisposition{}) || calls != 0 {
-		t.Fatalf("pre-canceled result = %+v, calls = %d, error = %v", result, calls, err)
-	}
-	result, err := prepared.RunMainWithDurableReservationBatchContext(t.Context(), access)
-	requireBatchContextFault(t, err, vm.HostOperationDenied, false)
-	if result != want || calls != 1 {
-		t.Fatalf("result on second opcode = %+v, calls = %d", result, calls)
+	for _, test := range []struct {
+		name  string
+		limit *uint64
+		code  vm.ErrorCode
+		audit vm.ReservationOutcome
+	}{
+		{"default", nil, vm.HostOperationDenied, vm.ReservationDenied},
+		{"one host call", new(uint64(1)), vm.HostCallLimit, vm.ReservationBudgetExhausted},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			limits := batchLimits
+			limits.HostCalls = test.limit
+			prepared, err := vm.NewPromotedReservationBatchRuntime(program, io.Discard,
+				limits, target.ReceiptDigest, target.Role, target.ArtifactDigest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			var audits []vm.ReservationAudit
+			access.Audit = func(event vm.ReservationAudit) { audits = append(audits, event) }
+			access.Reserve = func(_ context.Context, request vm.DurableReservationBatchRequest) (vm.DurableReservationBatchReply, error) {
+				calls++
+				return vm.DurableReservationBatchReply{RequestDigest: request.BindingDigest(), DurableReservationBatchDisposition: want}, nil
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if result, err := prepared.RunMainWithDurableReservationBatchContext(ctx, access); err != context.Canceled ||
+				result != (vm.DurableReservationBatchDisposition{}) || calls != 0 {
+				t.Fatalf("pre-canceled result = %+v, calls = %d, error = %v", result, calls, err)
+			}
+			result, err := prepared.RunMainWithDurableReservationBatchContext(t.Context(), access)
+			requireBatchContextFault(t, err, test.code, false)
+			if result != want || calls != 1 {
+				t.Fatalf("result on second opcode = %+v, calls = %d", result, calls)
+			}
+			requireReservationAudit(t, audits, batchAudit(vm.ReservationApproved), batchAudit(vm.ReservationCommitted), batchAudit(test.audit))
+		})
 	}
 }

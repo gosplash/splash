@@ -106,6 +106,15 @@ func auditReservation(emit func(ReservationAudit), operation hostops.Contract, o
 	}
 }
 
+func (access *HostAccess) auditReservationBudget(operation hostops.Contract) {
+	switch operation {
+	case hostops.InventoryReserve().Contract:
+		auditReservation(access.Reservation.Audit, operation, ReservationBudgetExhausted, false)
+	case hostops.InventoryReserveBatch().Contract:
+		auditReservation(access.ReservationBatch.Audit, operation, ReservationBudgetExhausted, false)
+	}
+}
+
 func (access InventoryReservationAccess) dispatch(operation hostops.Contract, request ReservationRequest) (int64, *Error) {
 	fail := func(code ErrorCode, detail string, outcome ReservationOutcome, unknown bool) (int64, *Error) {
 		auditReservation(access.Audit, operation, outcome, unknown)
