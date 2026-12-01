@@ -36,12 +36,37 @@ class AggregateShadowTest(unittest.TestCase):
                   patch.object(shadow.conformance.embedding, "build_consumer", return_value=output / "consumer"),
                   patch.object(shadow, "prepare", return_value=proposal),
                   patch.object(shadow, "prepare_runtime_inputs"),
+                  patch.object(shadow, "verify_prepared_runtime_inputs"),
                   patch.object(shadow, "replay", side_effect=AssertionError("runtime dispatched"))):
                 receipt = shadow.run(output / "splash", output, prepare_only=True)
             self.assertEqual(receipt["mode"], "prepare_only")
             self.assertEqual(receipt["replayStatus"], "not_run")
             self.assertTrue(receipt["requiresFullReplay"])
             self.assertEqual({path.name for path in output.iterdir()}, {"proposal.json", "preparation.json"})
+
+    def test_receipt_rechecks_prepared_bytes_after_the_last_control(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            directory = root / "base"
+            directory.mkdir()
+            source = directory / "main.splash"
+            source.write_text("test source")
+            artifact = directory / "application.spb"
+            artifact.write_bytes(b"original artifact")
+            consumer = root / "consumer"
+            consumer.write_bytes(b"original consumer")
+            consumer_digest = shadow.conformance.file_sha256(consumer)
+            proposal = {"baseline": {"filesSha256": shadow.conformance.staged_sources(directory),
+                                     "executionInputs": {"vm-artifact": {
+                                         "closedArtifactSha256": shadow.conformance.file_sha256(artifact)}}},
+                        "controls": []}
+            shadow.verify_prepared_runtime_inputs(root, proposal, consumer, consumer_digest)
+            for changed, reason in ((source, "sources"), (artifact, "artifact"), (consumer, "consumer")):
+                original = changed.read_bytes()
+                changed.write_bytes(b"changed")
+                with self.subTest(changed=changed.name), self.assertRaisesRegex(ValueError, reason):
+                    shadow.verify_prepared_runtime_inputs(root, proposal, consumer, consumer_digest)
+                changed.write_bytes(original)
 
     def test_considers_both_root_captures(self):
         self.assertEqual(shadow.source_selection(report_for("affected")), "selected")

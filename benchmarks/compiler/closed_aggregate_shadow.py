@@ -292,6 +292,18 @@ def verify_frozen(splash, output, measured, proposal, proposal_digest):
             raise ValueError("impact report changed after preparation")
 
 
+def verify_prepared_runtime_inputs(workspace, proposal, consumer, consumer_digest):
+    if consumer_digest is not None and conformance.file_sha256(consumer) != consumer_digest:
+        raise ValueError("prepared Go consumer changed")
+    for scenario in (proposal["baseline"], *proposal["controls"]):
+        directory = workspace / scenario.get("control", "base")
+        if conformance.staged_sources(directory) != scenario["filesSha256"]:
+            raise ValueError(f"{directory.name}: prepared sources changed")
+        artifact_digest = scenario["executionInputs"].get("vm-artifact", {}).get("closedArtifactSha256")
+        if artifact_digest is not None and conformance.file_sha256(directory / "application.spb") != artifact_digest:
+            raise ValueError(f"{directory.name}: prepared artifact changed")
+
+
 def run(splash, output, *, prepare_only=False, preparation_output=None):
     measured = conformance.file_sha256(splash)
     with tempfile.TemporaryDirectory(prefix="splash-aggregate-shadow-") as temporary:
@@ -319,6 +331,7 @@ def run(splash, output, *, prepare_only=False, preparation_output=None):
         proposal_digest = conformance.file_sha256(proposal_path)
         if prepare_only or preparation_output is not None:
             verify_frozen(splash, output, measured, proposal, proposal_digest)
+            verify_prepared_runtime_inputs(workspace, proposal, consumer, consumer_digest)
             receipt = preparation_ledger(proposal, proposal_digest)
             destination = output if prepare_only else preparation_output
             if preparation_output is not None:
