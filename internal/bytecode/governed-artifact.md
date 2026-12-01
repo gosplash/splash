@@ -21,7 +21,7 @@ Both variants enforce the existing limits on frame length, table counts, type sh
 
 `VerifiedProgram.EmitGovernedVM` lowers a verified main program. `VerifiedProgram.EmitGovernedVMTool` selects a single exact declaration through the same source-closure lookup as `BindVMTool`. The codec validates either form independently. Decoding checks the framing, typed representation, and supported inventory profile. These checks establish that the bytes fit the format and VM invariants. The exact source, verification report, selected declaration, and artifact digest need separate protected provenance for deployment.
 
-Role bindings, per-invocation scopes, adapter state, and request-bound approvals remain with the host. They are absent from the frame. The Warehouse Governed test suite runs separately prepared source and decoded artifacts through the existing scenario with fresh fixture-owned host inputs.
+Role bindings, per-invocation scopes, adapter state, and request-bound approvals remain with the host. They are absent from the frame. The [pinned Warehouse parity experiment](https://github.com/gosplash/splash/blob/6b52ad3f1ce94bd88009347d1d8a3801730963a1/examples/warehouse-governed/portable_test.go) ran separately prepared source and decoded artifacts with fresh fixture-owned host inputs.
 
 ## Derivation report
 
