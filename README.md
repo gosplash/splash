@@ -76,8 +76,6 @@ The build verifies the source and its imports. The runner validates the artifact
 
 Go applications can load the same closed artifact with `gosplash.dev/splash/vm`. Instances run `main` with explicit limits, cooperative cancellation, and caller-owned output. [Closed Go embedding](docs/design/splash-ir-and-vm.md#closed-go-embedding)
 
-The Warehouse example includes a Go adapter for typed stock reads from an authenticated promoted snapshot. The embedding host supplies the verified receipt pin and authorizes the exact SKU separately for each lookup. [Promoted Warehouse stock reads](examples/warehouse-governed/README.md#read-promoted-stock-from-go)
-
 The project is experimental. Mainline capabilities may be ahead of the latest published release.
 
 ## A compiler that agents can query
@@ -152,7 +150,7 @@ splash effects examples/effects/effects.splash
 splash tools examples/agent_tools/agent_tools.splash
 ```
 
-These checks depend on supported source semantics and explicit trust boundaries. For supported Warehouse operations, runtime grants and exact request-bound approvals supplement source effects. The local durable reference tests transactional issuance consumption and replay across workers. Generalized information-flow enforcement and production authorization integrations remain open. See [Warehouse Governed](examples/warehouse-governed/README.md) and the [durable reference](examples/warehouse-durable-reservation/README.md).
+These checks depend on supported source semantics and explicit trust boundaries. The governed VM profiles supplement source effects with runtime grants and exact request-bound approvals for admitted operations. Generalized information-flow enforcement and production authorization integrations remain open. [Governed VM profiles](internal/bytecode/governed-artifact.md)
 
 ## Verification with explicit uncertainty
 
@@ -240,7 +238,7 @@ These are different workloads, with distinct pinned revisions and measurement bo
 
 Splash is experimental and independently executable. The [roadmap](ROADMAP.md) is the canonical capability and evidence tracker; [release notes](https://github.com/gosplash/splash/releases) define what is in each published build. Mainline may be ahead of the latest release.
 
-Start with the [standalone Warehouse application](examples/warehouse-vm2/README.md), [governed Warehouse](examples/warehouse-governed/README.md), [durable SQLite reference](examples/warehouse-durable-reservation/README.md), or [embedding and runtime packages](bindings/README.md). These have documented scopes and independent oracles. They are not evidence of general production readiness.
+See the [runnable examples](examples/README.md) for language features and benchmark workloads. The [embedding and runtime packages](bindings/README.md) document the supported host interfaces.
 
 ## Contributing
 

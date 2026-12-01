@@ -87,7 +87,7 @@ A missing attestation or a mismatch in the archive bytes or any identity pin mus
 
 See the [C, Swift, and Kotlin consumer commands](../docs/design/splash-ir-and-vm.md#closed-c-abi-v1) for examples. The [iOS Simulator](swift/README.md) has separate source conformance instructions.
 
-[Warehouse native receivers](../examples/warehouse-governed/README.md#native-conformance) document the governed example. For reproduction of its desktop package experiment, use the [pinned packaging instructions](../examples/README.md#warehouse-package-experiment).
+[Pinned Warehouse receiver experiments](../examples/README.md#warehouse-native-receiver-experiment) document the earlier governed receivers and desktop package replay.
 
 ## Run the Android arm64 native probe
 

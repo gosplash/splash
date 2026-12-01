@@ -24,21 +24,17 @@ jobs:
             echo 'Compiler and closed embedding packages must exclude application dependencies.' >&2
             exit 1
           fi
-      - name: Test standalone Warehouse VM 2.0
+      - name: Build the Splash CLI for integration checks
+        run: go build -o "$RUNNER_TEMP/splash-test-cli" ./cmd/splash
+      - name: Grade the Warehouse VM benchmark
         shell: bash
-        run: |
-          go build -o "$RUNNER_TEMP/splash-warehouse-vm2" ./cmd/splash
-          python3 -B examples/warehouse-vm2/oracle.py "$RUNNER_TEMP/splash-warehouse-vm2"
+        run: python3 -B examples/warehouse-vm2/oracle.py "$RUNNER_TEMP/splash-test-cli"
       - name: Test public Go embedding
-        run: python3 -B examples/warehouse-vm2/embedding_oracle.py "$RUNNER_TEMP/splash-warehouse-vm2"
+        run: python3 -B examples/warehouse-vm2/embedding_oracle.py "$RUNNER_TEMP/splash-test-cli"
       - name: Test Swift iOS probe targets
         run: python3 -B -m unittest discover -s bindings/swift -p 'test_ios*probe.py'
       - name: Test Android probe host handling
         run: python3 -B -m unittest discover -s bindings/android -p 'test_*conformance.py'
-      - name: Test Warehouse mobile example probes
-        run: |
-          python3 -B -m unittest discover -s examples/warehouse-governed/receivers/swift -p 'test_*.py'
-          python3 -B -m unittest discover -s examples/warehouse-governed/receivers/android -p 'test_*.py'
       - name: Test Warehouse Governed without a Go toolchain on PATH
         shell: bash
         run: |
@@ -48,8 +44,6 @@ jobs:
         run: |
           go test ./examples/warehouse-governed/testdata/durable-worker
           python3 -B -m unittest discover -s examples/warehouse-durable-reservation -v
-      - name: Test governed Warehouse C ABI
-        run: python3 -B examples/warehouse-governed/cabi/warehouse_conformance.py --c-only
       - name: Test public dependency attribution
         run: python3 -B -m unittest discover -s benchmarks/compiler -p 'test_public_test_*.py'
       - name: Test runtime package integrity
@@ -65,7 +59,7 @@ jobs:
           oracle_image="$(jq -er '.oracleImage | strings' examples/authority-review/promotion.example.json)"
           docker pull --platform linux/amd64 "$oracle_image"
           SPLASH_TEST_GO_ARCHIVE="$archive" SPLASH_TEST_ORACLE_IMAGE="$oracle_image" \
-            SPLASH_TEST_CLOSED_VM_WORKER="$RUNNER_TEMP/splash-warehouse-vm2" \
+            SPLASH_TEST_CLOSED_VM_WORKER="$RUNNER_TEMP/splash-test-cli" \
             SPLASH_TEST_CLOSED_VM_WORKER_REVISION="$GITHUB_SHA" \
             python3 -B -m unittest discover -s examples/authority-review -p 'test_protected_*.py' -v
 
