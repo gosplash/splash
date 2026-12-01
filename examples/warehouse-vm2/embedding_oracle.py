@@ -100,6 +100,10 @@ def grade_warehouse(compiler, embed, stage, runtime, *, run_embedded=execute):
         rejected(run_embedded([embed, flag, str(bound - 1), closed], runtime), f"Warehouse {flag} one under", output, diagnostic)
     rejected(run_embedded([embed, "--pre-canceled", closed], runtime), "Warehouse pre-canceled", b"", b"context canceled")
 
+    print(f"Warehouse passed all {len(report['orders'])} orders and exact embedded limits")
+
+
+def grade_governed_admission(compiler, embed, stage, runtime, *, run_embedded=execute):
     emission = successful(
         execute([compiler, "emit-governed-vm", REPO / "testdata/governed/commit.splash"], stage),
         "governed fixture build",
@@ -107,7 +111,6 @@ def grade_warehouse(compiler, embed, stage, runtime, *, run_embedded=execute):
     governed = stage / "governed.spb"
     governed.write_bytes(base64.b64decode(json.loads(emission)["artifact"]["bytes"], validate=True))
     rejected(run_embedded([embed, governed], runtime), "governed admission", b"", b"unsupported closed bytecode profile")
-    print(f"Warehouse passed all {len(report['orders'])} orders and exact embedded limits")
 
 
 def grade_invoice(compiler, embed, stage, runtime, *, run_embedded=execute):
@@ -158,6 +161,7 @@ def main():
             runtime.mkdir()
             embed = build_consumer(stage)
             grade_warehouse(compiler, embed, stage, runtime)
+            grade_governed_admission(compiler, embed, stage, runtime)
             grade_invoice(compiler, embed, stage, runtime)
             if any(runtime.iterdir()):
                 raise ValueError("artifact runtime left files in the empty working directory")

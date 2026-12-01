@@ -29,7 +29,7 @@ Source verification, backend admission, bytecode validation, runtime authorizati
 
 ## Runtime milestones
 
-The runtime roadmap tracks independently verifiable Splash capabilities. Invoice and Warehouse provide measured example workloads and regression oracles. Keep the exact sources, fixtures and reproduction instructions for published evidence. Warehouse-specific application, deployment and packaging experiments are reproduced from pinned revisions. [Experiment instructions](examples/README.md#warehouse-governed-application-experiments)
+The runtime roadmap tracks independently verifiable Splash capabilities. Invoice and Warehouse provide measured example workloads and regression oracles. Keep the exact sources, fixtures and reproduction instructions for published evidence. Keep Warehouse application code in the standalone benchmark. Use minimal fixtures for compiler and runtime conformance. Reproduce the governed application, deployment and packaging experiments from pinned revisions. [Experiment instructions](examples/README.md#warehouse-governed-application-experiments)
 
 ### 1. Independent application execution
 
@@ -40,7 +40,7 @@ The VM supports aggregate composition and allocation accounting, unit and one-pa
 - Specify supported aggregate shapes precisely. Lists of optionals, nested optional wrappers, optional member access and maps should be introduced only where needed and with independent conformance. Define map key equality and iteration order before adding maps.
 - Bound aggregate traversal, serialization and input decoding separately from allocation accounting. Preserve nominal identity, immutable ownership and structural sharing; avoid recursively copying shared values.
 
-**Exit evidence:** Run with Go absent from `PATH`. Preserve the existing 22 single-order cases and sequential four-order inventory scenario. Independently grade multi-line allocations, insufficient stock, typed failures, monetary totals, inventory conservation and deterministic output. Record source-to-result latency, allocations and exact budget-boundary behavior.
+**Exit evidence:** Run with Go absent from `PATH`. The pinned original Warehouse oracle preserves 22 single-order cases and the sequential four-order scenario. In the active VM benchmark, independently grade multi-line allocations, insufficient stock, typed failures, monetary totals, inventory conservation and deterministic output. Record source-to-result latency, allocations and exact budget-boundary behavior.
 
 ### 2. Governed stateful execution
 

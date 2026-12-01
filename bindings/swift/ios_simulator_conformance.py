@@ -236,7 +236,8 @@ def verify_result(raw, expected, grader, invoice_cases, *, sdk_name="iphonesimul
     oracle.warehouse.check_conservation(fixture, report)
     if report != want:
         raise ValueError(f"{label} Warehouse differs from the literal order expectations")
-    print(f"{label} passed all {len(report['orders'])} Warehouse orders, exact limits, cancellation, and profile refusal")
+    print(f"{label} passed all {len(report['orders'])} Warehouse orders, exact limits, and cancellation")
+    print(f"{label} refused the governed artifact in the closed runtime")
     print(f"Warehouse SHA-256 {hashlib.sha256(warehouse).hexdigest()} ({len(warehouse)} bytes)")
     for name in ("reference", "edited", "rounding"):
         mismatch = grader.output_mismatch(outputs[f"invoice-{name}"].decode("ascii").splitlines(), invoice_cases)

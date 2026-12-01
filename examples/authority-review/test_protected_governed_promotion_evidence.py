@@ -18,7 +18,7 @@ class GovernedPromotionEvidenceTests(GovernedIntegrationFixture):
         self.assertEqual(link["artifact"]["profile"], 3)
         self.assertEqual(link["artifact"]["selection"], {"entry": "commit_order.splash", "tool": ORDER_TOOL})
         self.assertEqual((len(raw), sha256(raw)), (
-            4266, "e52e0eaf1cd1769b2e3ecf1e4b87bdad77bcfb28f790913dd49b57f8871df384",
+            732, "8e6f3d0bd424a2b45a8a59300c3155cc2cf9638a76ab7876b9c1f1ca0f2e2a8b",
         ))
 
         self.configure("commit_order.splash", ORDER_TOOL, profile=2)
@@ -49,7 +49,7 @@ class GovernedPromotionEvidenceTests(GovernedIntegrationFixture):
         self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
         return revision
 
-    def test_verifies_exact_warehouse_bytes_and_review_identity(self):
+    def test_verifies_exact_artifact_bytes_and_review_identity(self):
         for entry, tool, module in (
             ("read.splash", TOOL, None), ("commit.splash", None, None),
             ("shortage.splash", None, "governed_shortage"),
@@ -71,7 +71,7 @@ class GovernedPromotionEvidenceTests(GovernedIntegrationFixture):
                 self.assertEqual(link["scope"], "modules" if module is not None else "entryClosure")
 
     def test_current_authorized_decision_requires_current_signers(self):
-        candidate = self.changed_warehouse_order()
+        candidate = self.changed_batch_entry()
         self.sign_review(candidate)
         revision = self.protect()
         result = self.integrate(candidate, revision)
@@ -102,7 +102,7 @@ class GovernedPromotionEvidenceTests(GovernedIntegrationFixture):
         with self.assertRaisesRegex(ReviewFailure, "integration_receipt_mismatch"):
             self.verify(self.protect())
 
-    def test_distinct_valid_warehouse_artifact_does_not_match_receipts(self):
+    def test_distinct_valid_governed_artifact_does_not_match_receipts(self):
         revision = self.build_preserved()
         first = self.output
         self.output = self.root / "shortage"

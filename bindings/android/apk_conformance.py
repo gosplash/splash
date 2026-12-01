@@ -245,6 +245,7 @@ def grade(compiler, adb, serial, ndk_bin, android_jar, build_tools, java_home, a
         oracle.build_closed(compiler, source, ready, stage)
         with app.installed(apk):
             oracle.grade_warehouse(compiler, "consumer", stage, runtime, run_embedded=app.embedded)
+            oracle.grade_governed_admission(compiler, "consumer", stage, runtime, run_embedded=app.embedded)
             oracle.grade_invoice(compiler, "consumer", stage, runtime, run_embedded=app.embedded)
             app.stage_fixture(ready, "ready.spb")
             app.stage_fixture(stage / "governed.spb", "governed.spb")

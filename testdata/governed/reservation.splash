@@ -1,0 +1,13 @@
+module reservation
+expose reserve
+use std/inventory
+
+fn reserve(first: Int, first_quantity: Int, second: Int, second_quantity: Int) needs DB.write -> Int? {
+    let receipt = inventory.reserve_batch([first, second], [first_quantity, second_quantity]) ?? 0
+    if receipt == 0 {
+        println("no_commit")
+        return none
+    }
+    println("committed")
+    return receipt
+}

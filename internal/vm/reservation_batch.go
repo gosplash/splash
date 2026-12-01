@@ -96,17 +96,17 @@ func NewReservationBatchApproval(authorization ReservationBatchAuthorization) *R
 	return &ReservationBatchApproval{state: &reservationBatchApprovalState{authorization: authorization}}
 }
 
-// NewPromotedReservationBatchRuntime prepares a promoted Warehouse batch main.
+// NewPromotedReservationBatchRuntime prepares a promoted reservation batch main.
 // The trusted caller supplies identities measured by protected admission.
 func NewPromotedReservationBatchRuntime(program bytecode.Program, output io.Writer, limits Limits,
 	receiptDigest [sha256.Size]byte, role string, artifactDigest [sha256.Size]byte) (*Runtime, error) {
 	if role != "commit" && role != "shortage" {
-		return nil, &Error{Code: InvalidInvocation, Detail: "invalid promoted Warehouse write role"}
+		return nil, &Error{Code: InvalidInvocation, Detail: "invalid promoted reservation batch role"}
 	}
 	if program.Entry < 0 || len(program.ToolExports) != 0 || program.SourceApprovalCapture != "" ||
 		len(program.SourceApprovalGates) != 0 || len(program.HostImports) != 1 ||
 		program.HostImports[0] != ir.HostImportFor(hostops.InventoryReserveBatch()) {
-		return nil, &Error{Code: InvalidBytecode, Detail: "promoted Warehouse write requires a batch main"}
+		return nil, &Error{Code: InvalidBytecode, Detail: "promoted reservation batch requires a batch main"}
 	}
 	runtime, err := New(program, output, limits)
 	if err != nil {

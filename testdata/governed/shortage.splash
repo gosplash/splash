@@ -1,7 +1,7 @@
 module governed_shortage
-use fulfillment as order
+use reservation
 
 @sandbox(allow: [DB.write])
 fn main() needs DB.write {
-    order.fulfill(2307, 2, 1412, 8)
+    reservation.reserve(2307, 2, 1412, 8)
 }
