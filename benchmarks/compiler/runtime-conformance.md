@@ -34,3 +34,17 @@ The lanes represent execution entry points. `go-build` compiles Splash to a nati
 - `not_run` identifies a supported case whose lane was omitted with repeatable `--lane` flags.
 
 CI runs all lanes and retains the existing exact-limit and lifecycle oracles. This matrix supports the VM-013 transition decision. The current v0.2 candidate keeps explicit VM selection for `splash run` and native output as the default for `splash build`. [Roadmap](../../ROADMAP.md#3-portable-artifacts-and-embedding)
+
+## Closed aggregate shadow cohort
+
+Run with a prebuilt Splash CLI that supports `impact --root` and `--max-output-bytes`.
+
+```sh
+scratch=$(mktemp -d)
+go build -o "$scratch/splash" ./cmd/splash
+python3 -B benchmarks/compiler/closed_aggregate_shadow.py --splash "$scratch/splash" --output "$scratch/shadow"
+```
+
+The runner stages the public two-module aggregate fixture and freezes the compiler's source-only proposals before executing any candidate. It uses exact entry membership in both captures. The output budget is a separately measured test input. Changing it requires fallback even when source impact is empty. A dormant helper addition exercises the compiler's conservative scope widening.
+
+The cohort runs all six controls in source, portable, and Go embedding lanes with an empty runtime working directory and PATH. The report counts raw selection and recall before applying fallback. A tighter output budget produces three observed raw misses. The complete replay records all observations and checks the expected literal output or runtime diagnostic. The proposal and report carry source, artifact, executable, and output digests. The cohort provides local shadow evidence. CI, full replay, and protected eligibility checks remain required.
