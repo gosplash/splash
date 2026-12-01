@@ -1,7 +1,7 @@
 ---
 layout: default
 title: v0.2 Whitepaper
-description: Splash's v0.2 whitepaper covers autonomous software authorship, semantic verification, protected delivery, and independent execution.
+description: Splash's v0.2 whitepaper explores how a language, semantic compiler, runtime, and verification infrastructure work together.
 whitepaper_version: v0.2
 ---
 
@@ -13,23 +13,33 @@ whitepaper_version: v0.2
 
 **Designed for machines to write and humans to trust.**
 
-Splash is a statically typed language for backend and control-plane software. Its compiler exposes checked program facts to authors, its verifier evaluates explicit authority contracts, and its VM executes supported programs with defined semantics and resource limits.
+Splash brings together a statically typed language, semantic compiler, execution environment, and verification infrastructure for autonomous software engineering. It starts with backend and control-plane software. Its aim is to improve both the software machines help produce and the systems through which people understand, verify, integrate, and run it.
 
-This edition describes the staged experimental v0.2 release candidate at `343d509` and draws on separately pinned research. The April 2026 v0.1 paper records the original design for governing AI agents. This edition follows the same authority question through authorship, integration, deployment, and execution. [v0.2 source snapshot][release-capture] · [Original April 2026 whitepaper][original]
+This edition describes the staged experimental v0.2 release candidate at `343d509` and draws on separately pinned research. The April 2026 v0.1 paper records the original design for governing AI agents. This edition examines how authority, semantic understanding, verification, and execution work together across software production. [v0.2 source snapshot][release-capture] · [Original April 2026 whitepaper][original]
 
 [Get started][quickstart] · [Specification][specification] · [Research][research] · [Capability status][roadmap]
 
 ## Abstract
 
-Faster authorship can move a bottleneck downstream. A change written in minutes still has to be understood, tested, integrated, approved where required, and released. Splash explores how language semantics can make that work cheaper and more precise. A single checked analysis supports diagnostics, function and dependency queries, authority comparisons, and the compiler's artifact gates. Independent tests establish behavior. Protected workflows link review and build evidence to executable bytes. A bounded VM provides fast feedback and a separate runtime authorization boundary for supported host operations. Published experiments demonstrate specific gains in execution feedback and cases where semantic review catches authority changes that functional tests miss. The effect on total engineering effort and delivery time remains open.
+Software development was built around the constraints of human authorship. As machines increasingly write software, the foundations of software production must evolve. Splash studies what happens when authors, verifiers, and runtimes can work from compatible definitions of the same program. Agents can query checked facts before editing. Reviewers can see how a change affects public contracts and authority. Independent tests grade behavior, and protected workflows can bind the review and build evidence to the executable that passed grading. Portable bytecode carries the checked program across supported hosts. Experimental results establish specific capabilities and expose gaps in how they are used. The research question is whether these capabilities together improve correctness, reliability, and human oversight while reducing avoidable discovery, coordination, and rework.
 
-## 1. The production bottleneck
+## 1. What the capabilities make possible together
 
-Sprints, issue trackers, pull requests, and CI help people coordinate work and establish confidence in a release. Increasing the rate at which agents write code also increases the rate at which changes arrive at review and integration. A faster edit loop helps the author. If most elapsed time is spent waiting for validation, review, or deployment, the same improvement may barely change when the software is available.
+Software production involves decisions about what to change, what must stay true, which checks establish that, and which artifact is eligible to run. Today much of the evidence for those decisions has to be reconstructed at each handoff. A coding agent searches for a caller. A reviewer reconstructs the impact of a diff. A release system gathers identity and policy evidence from separate jobs. Faster authorship can increase the load on each of these stages.
 
-Splash treats two roles separately. A coding agent can maintain an invoice service that runs without an embedded model. An application can also expose tools to an agent and limit the operations it may reach or request. The first role needs precise discovery, feedback, and independent grading. The second needs explicit authority at source, deployment, and execution. A single compiler can supply semantic evidence for both roles, and the same checks apply regardless of who wrote the code.
+| Capability | Potential contribution |
+| --- | --- |
+| Fast compiler and VM | Make frequent verification and experimentation practical. |
+| Machine-queryable semantics | Help authors make decisions from checked types, contracts, and dependencies. |
+| Explicit authority contracts | Make permissions and modeled operating constraints mechanically enforceable. |
+| Semantic change comparisons | Show reviewers how a change affects contracts, effects, or reachability. |
+| Compiler-directed test selection | Propose relevant checks from compiler impact and identify when the evidence requires a full replay. |
+| Artifact provenance | Tie the reviewed revision to the executable bytes that were built and graded. |
+| Portable execution | Provide consistent behavior across supported hosts and invocation paths. |
 
-**Time to Correct Software (TTCS)** measures how long it takes to reach an independently accepted revision. **Time to Production (TTProd)** extends the interval from intent through integration, verification, review, and deployment. The two measures can move independently. An improvement in either leaves questions about correctness, cost, maintainability, and oversight that need their own evidence. [TTCS protocol][ttcs] · [Concurrent integration study design][concurrent]
+These capabilities reinforce each other through shared evidence. A resolved call can help an author find a consumer, show a reviewer why a change reaches a new operation, and guide an impact analysis toward tests that exercise that dependency. The proposed tests still need independent oracles. An authority contract gives the reviewer a separate criterion to check. The protected build and promotion workflow can bind both kinds of evidence to the exact combined revision and executable. For supported closed bytecode, conformance testing can follow the same program across source execution, artifact loading, and embedding. Where evidence is incomplete, the workflow can require more analysis, wider replay, or review. [Semantic compiler interface][semantic] · [Impact report][impact] · [Authority-preserving delivery study][delivery] · [Runtime conformance][conformance]
+
+Splash supports two roles for agents. A coding agent can maintain an invoice service that runs without an embedded model. An application can also expose tools to an agent under explicit authority. The first role needs precise discovery, feedback, and independent grading. The second needs enforceable authority at source, deployment, and execution. Both benefit when a candidate's meaning and the scope of the evidence are explicit.
 
 ## 2. A compiler authors can query
 
@@ -101,22 +111,28 @@ Governed profiles add typed host imports and explicit invocation grants for supp
 
 **Autonomous authoring.** In Pilot 001, agents repaired the same invoice defect in three Go trials and three Splash trials. All six submissions passed. In Pilot 004, all 16 submissions passed across four task variants and four context delivery conditions. The semantic-context conditions used more total reported input and less uncached input than conventional source access. The experiments establish feasibility and leave comparative authoring productivity unresolved. [Pilot 001][pilot-001] · [Pilot 004][pilot-004]
 
-**Verification and integration.** In a synthetic prepared comparison, Splash reported 40,000 changed approval relationships across 40 roots in a median of 296.04 ms on an Apple M5. That measure excludes capture, parsing, source verification, and JSON encoding. The compiler's impact report walks dependencies in both the base and candidate captures, so removed declarations and edges can still inform the result. The change-verification work tests proposed selection and evidence reuse in shadow mode. Incomplete attribution or unmodeled inputs can require fresh replay. Full CI and release checks remain in force. The broader question is whether these tools lower the cost of accepting an integrated change while preserving functional and authority evidence. [Authority comparison measurements][verification-bench] · [Impact report][impact]
+**Verification and integration.** In a synthetic prepared comparison, Splash reported 40,000 changed approval relationships across 40 roots in a median of 296.04 ms on an Apple M5. That measure excludes capture, parsing, source verification, and JSON encoding. The compiler's impact report walks dependencies in both the base and candidate captures, so removed declarations and edges can still inform the result. The change-verification work tests proposed selection and evidence reuse in shadow mode. Incomplete attribution or unmodeled inputs can require fresh replay. Full CI and release checks remain in force. The concurrent integration study will test whether delivering impact, authority, and provenance together improves decisions about combined changes while keeping the grading pipeline fixed. [Authority comparison measurements][verification-bench] · [Impact report][impact] · [Concurrent integration study design][concurrent]
 
-## 7. Where evidence is still needed
+**Execution conformance.** The v0.2 candidate's macOS runtime matrix and Linux CI matrix each recorded 20 passing case–lane pairs and 25 unsupported pairs. The matrix includes the source VM, closed bytecode, Go embedding, governed host, and native paths. It records unsupported cases so portability claims can be read against the tested feature and backend scope. [Runtime conformance matrix][conformance] · [Candidate CI][candidate-ci]
+
+## 7. Evaluating the software production system
+
+Time to Correct Software (TTCS) measures elapsed authoring time to the first observed snapshot accepted by an independent grader. End-to-end studies can also measure elapsed time to a verified deployment in the stated environment. Each belongs alongside correctness, preserved authority, reliability, maintainability, human oversight, and the cost and effort needed to get there. [TTCS protocol][ttcs] · [Concurrent integration study design][concurrent]
+
+The research needs experiments that isolate individual capabilities and experiments that exercise them in combination.
 
 - **Semantic context.** Determine when compiler facts replace source discovery and how proactive delivery affects total context, errors, and time to an accepted change.
 - **Authority coverage.** Extend evidence where source analysis and runtime admission leave gaps. Test production adapter behavior and independent operating controls under the intended trust model.
 - **Portable execution.** Establish supported application parity, debugging and packaging readiness before changing default execution behavior.
 - **Integration.** Measure missed failures, fallback rates, review and coordination effort, and total delivery time on exact combined candidates. Keep functional and authority grading separately auditable.
 
-Splash's thesis is that the language and compiler can take on more of the work of establishing what a change does and what it is allowed to do. Human reviewers can then spend more of their attention on intent, tradeoffs, and consequential decisions. The v0.2 work makes that thesis testable from a local edit through a protected release. [Capability status and roadmap][roadmap] · [Open research questions][questions]
+Splash should be judged by the quality of the software it helps produce and the effectiveness of the system that produces it. The v0.2 work makes that thesis testable from a local edit through a protected release. [Capability status and roadmap][roadmap] · [Open research questions][questions]
 
 [release-capture]: https://github.com/gosplash/splash/tree/343d509f74a35a106c3fda1554addff13f4abb6d
 [original]: https://github.com/gosplash/splash/blob/45b7644f27a850d830ea0e6687e7c2bcaa96d9b7/WHITEPAPER.md
 [research]: https://gosplash.dev/research/
 [ttcs]: https://github.com/gosplash/splash/blob/343d509f74a35a106c3fda1554addff13f4abb6d/docs/design/time-to-correct-software.md
-[concurrent]: https://github.com/gosplash/splash/blob/343d509f74a35a106c3fda1554addff13f4abb6d/docs/design/concurrent-integration-study.md
+[concurrent]: https://github.com/gosplash/splash/blob/master/docs/design/concurrent-integration-study.md
 [semantic]: https://github.com/gosplash/splash/blob/343d509f74a35a106c3fda1554addff13f4abb6d/docs/design/semantic-compiler-interface.md
 [compact]: https://github.com/gosplash/splash/blob/343d509f74a35a106c3fda1554addff13f4abb6d/docs/design/semantic-compiler-interface.md#compact-context-measurements
 [specification]: https://github.com/gosplash/splash/blob/343d509f74a35a106c3fda1554addff13f4abb6d/SPEC.md
@@ -138,3 +154,5 @@ Splash's thesis is that the language and compiler can take on more of the work o
 [roadmap]: https://github.com/gosplash/splash/blob/master/ROADMAP.md
 [questions]: https://gosplash.dev/research/#open-methodological-questions
 [quickstart]: https://github.com/gosplash/splash#quick-start
+[conformance]: https://github.com/gosplash/splash/blob/343d509f74a35a106c3fda1554addff13f4abb6d/benchmarks/compiler/runtime-conformance.md
+[candidate-ci]: https://github.com/gosplash/splash/actions/runs/46573866890
