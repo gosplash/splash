@@ -98,15 +98,55 @@ class AggregateProvisioningTest(unittest.TestCase):
         with self.assertRaisesRegex(ReviewFailure, "archive"):
             review.inner_archive(wrapper({review.ARCHIVE: b"prior", "extra.txt": b""}), pin["archiveSha256"])
 
+    def assessment(self):
+        return {"schemaVersion": 1, "mode": "shadow", "fullReplayRequired": True,
+                "ordinaryFullCIRequired": True, "policySha256": hashlib.sha256(canonical_json(self.comparison)).hexdigest(),
+                "prior": self.comparison["prior"], "current": self.comparison["current"],
+                "rows": [{"control": control, "lane": lane, "status": "fresh_replay_required"}
+                         for control in ("outside-capture", "dormant-helper", "imported-arithmetic", "propagated-result",
+                                         "removed-call", "tighter-output-budget")
+                         for lane in ("vm-source", "vm-artifact", "vm-go-embedding")]}
+
+    def test_report_requires_the_exact_control_lane_inventory(self):
+        assessment = self.assessment()
+        assessment["rows"][0]["control"] = "unexpected-control"
+        with self.assertRaisesRegex(ReviewFailure, "assessment_mismatch"):
+            review.check_report(assessment, self.comparison, assessment["policySha256"])
+
+    def test_staged_directory_must_not_be_a_symlink(self):
+        with TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            evidence = root / "original"
+            evidence.mkdir()
+            (evidence / "comparison.json").write_bytes(b"same")
+            redirected = root / "staged"
+            redirected.symlink_to(evidence, target_is_directory=True)
+            with self.assertRaisesRegex(ReviewFailure, "staged_evidence_mismatch"):
+                review.verify_staged(redirected, {"comparison.json": b"same"})
+
+    def test_publish_rejects_changed_or_added_staged_inputs(self):
+        context = review.hosted_context(self.env)
+        for name in ("current.zip", "extra.txt"):
+            with self.subTest(name=name), TemporaryDirectory() as scratch:
+                output = Path(scratch) / "evidence"
+
+                def changed_assessment(policy, staged, workspace):
+                    (staged / name).write_bytes(b"unexpected output")
+                    return canonical_json(self.assessment())
+
+                with (patch.object(review, "verify_dispatch", return_value=5),
+                      patch.object(review, "policy_from_revision", return_value=canonical_json(self.policy)),
+                      patch.object(review, "acquire_archive",
+                                   side_effect=[(b"prior", {"id": 31}), (b"current", {"id": 32})]),
+                      patch.object(review, "run_assessment", side_effect=changed_assessment)):
+                    with self.assertRaisesRegex(ReviewFailure, "staged.*mismatch"):
+                        review.publish(context, FakeGitHub(context, self.job), output)
+                    self.assertFalse(output.exists())
+
     def test_publishes_exact_evidence_only_while_review_tip_is_current(self):
         context = review.hosted_context(self.env)
         policy = canonical_json(self.policy)
-        comparison = canonical_json(self.comparison)
-        result = {"schemaVersion": 1, "mode": "shadow", "fullReplayRequired": True,
-                  "ordinaryFullCIRequired": True, "policySha256": hashlib.sha256(comparison).hexdigest(),
-                  "prior": self.comparison["prior"], "current": self.comparison["current"],
-                  "rows": [{"control": str(index), "lane": "lane", "status": "fresh_replay_required"}
-                           for index in range(18)]}
+        result = self.assessment()
         for valid in (True, False):
             with self.subTest(valid=valid), TemporaryDirectory() as scratch:
                 output = Path(scratch) / "evidence"

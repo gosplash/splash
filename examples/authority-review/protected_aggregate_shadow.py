@@ -27,6 +27,10 @@ PUBLISHER_URL = "https://github.com/" + PUBLISHER
 POLICY = "aggregate-shadow-review.json"
 ARCHIVE = "splash-aggregate-shadow-evidence.zip"
 SIDES = ("prior", "current")
+CONTROLS = ("outside-capture", "dormant-helper", "imported-arithmetic", "propagated-result",
+            "removed-call", "tighter-output-budget")
+LANES = ("vm-source", "vm-artifact", "vm-go-embedding")
+PAIRS = {(control, lane) for control in CONTROLS for lane in LANES}
 ARCHIVE_LIMIT = 512 * 1024
 WRAPPER_LIMIT = ARCHIVE_LIMIT + 64 * 1024
 REPORT_LIMIT = 64 * 1024
@@ -164,10 +168,20 @@ def check_report(report, comparison, comparison_sha):
             or report.get("fullReplayRequired") is not True or report.get("ordinaryFullCIRequired") is not True
             or report.get("policySha256") != comparison_sha
             or any(report.get(side) != comparison[side] for side in SIDES)
-            or not isinstance(rows, list) or len(rows) != 18
-            or len({(row["control"], row["lane"]) for row in rows}) != len(rows)
+            or not isinstance(rows, list) or len(rows) != len(PAIRS)
+            or {(row["control"], row["lane"]) for row in rows} != PAIRS
             or any(row["status"] not in ("applicable", "fresh_replay_required") for row in rows)):
         raise ReviewFailure("aggregate_assessment_mismatch")
+
+
+def verify_staged(staged, expected):
+    try:
+        if staged.is_symlink() or {member.name for member in staged.iterdir()} != set(expected):
+            raise ValueError("unexpected staged inventory")
+        if any(read_regular(staged / name, len(data)) != data for name, data in expected.items()):
+            raise ValueError("changed staged input")
+    except (OSError, ValueError) as error:
+        raise ReviewFailure("staged_evidence_mismatch") from error
 
 
 def publish(context, provider, output):
@@ -176,25 +190,27 @@ def publish(context, provider, output):
     policy = load_policy(raw_policy)
     raw_comparison = canonical_json(policy["comparison"])
     artifacts = {}
+    inputs = {POLICY: raw_policy, "comparison.json": raw_comparison}
     with TemporaryDirectory(prefix=".aggregate-review-", dir=output.parent) as scratch:
         workspace = Path(scratch)
         staged = workspace / "evidence"
         staged.mkdir()
-        (staged / POLICY).write_bytes(raw_policy)
-        (staged / "comparison.json").write_bytes(raw_comparison)
         for side in SIDES:
             data, artifacts[side] = acquire_archive(provider, policy["comparison"][side],
                                                    policy["artifactIds"][side], workspace, side)
-            (staged / f"{side}.zip").write_bytes(data)
+            inputs[f"{side}.zip"] = data
+        for name, data in inputs.items():
+            (staged / name).write_bytes(data)
         report = run_assessment(policy, staged, workspace)
         if len(report) > REPORT_LIMIT:
             raise ReviewFailure("aggregate_assessment_oversized")
         check_report(read_object(report), policy["comparison"], sha256(raw_comparison))
+        verify_staged(staged, inputs)
         (staged / "assessment.json").write_bytes(report)
         receipt = {
             "schemaVersion": 1, "mode": "shadow", "review": {**context, "workflowId": workflow_id},
             "assessor": policy["assessor"], "producerArtifacts": artifacts,
-            "filesSha256": {member.name: sha256(member.read_bytes()) for member in sorted(staged.iterdir())},
+            "filesSha256": {name: sha256(data) for name, data in {**inputs, "assessment.json": report}.items()},
             "fullReplayRequired": True, "ordinaryFullCIRequired": True,
         }
         (staged / "review-receipt.json").write_bytes(canonical_json(receipt))
