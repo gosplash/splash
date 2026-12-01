@@ -37,11 +37,11 @@ ARCHIVE_LIMIT = 128 * 1024 * 1024
 DECIMAL_ID = re.compile(r"[1-9][0-9]{0,18}")
 
 
-def read_context(env):
+def read_context(env, workflow_path=WORKFLOW_PATH):
     branch, repository = env.get("REVIEW_DEFAULT_BRANCH", ""), env.get("GITHUB_REPOSITORY")
     revision = env.get("GITHUB_SHA")
     ref = "refs/heads/" + branch
-    workflow = f"{repository}/{WORKFLOW_PATH}@{ref}"
+    workflow = f"{repository}/{workflow_path}@{ref}"
     if (env.get("GITHUB_EVENT_NAME") != "workflow_dispatch" or env.get("GITHUB_RUN_ATTEMPT") != "1"
             or not branch or env.get("GITHUB_REF") != ref or not matches(REVIEW_REPOSITORY, repository)
             or not matches(DECIMAL_ID, env.get("GITHUB_REPOSITORY_ID")) or not matches(COMMIT_ID, revision)
@@ -49,7 +49,7 @@ def read_context(env):
             or env.get("GITHUB_WORKFLOW_SHA") != revision):
         raise ReviewFailure("invalid_hosted_context")
     return {"repository": repository, "repositoryId": int(env["GITHUB_REPOSITORY_ID"]),
-            "branch": branch, "revision": revision, "workflow": WORKFLOW_PATH,
+            "branch": branch, "revision": revision, "workflow": workflow_path,
             "run": {"id": int(env["GITHUB_RUN_ID"]), "attempt": 1}}
 
 
