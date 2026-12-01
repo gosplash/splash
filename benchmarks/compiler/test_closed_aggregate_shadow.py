@@ -52,6 +52,37 @@ class AggregateShadowTest(unittest.TestCase):
             with self.subTest(report=report):
                 self.assertEqual(shadow.source_selection(report), "unavailable")
 
+    def test_prepared_eligibility_checks_all_measured_inputs(self):
+        files = {"main.splash": "main-digest", "values.splash": "values-digest"}
+        runtime = {"executableSha256": "runtime", "closedArtifactSha256": "artifact"}
+        baseline = {"filesSha256": files, "outputBytes": 11, "executionInputs": {"vm-artifact": runtime}}
+        identity = {"sourceId": "source", "analysisId": "analysis"}
+        candidate = {
+            **baseline,
+            "filesSha256": {**files, "unrelated.splash": "outside"},
+            "sourceSelection": "unaffected",
+            "baseIdentity": identity,
+            "candidateIdentity": identity,
+        }
+        decide = lambda item: shadow.prepared_eligibility(baseline, item, "vm-artifact")
+        self.assertEqual(decide(candidate)["decision"], "eligible")
+        for change, reason in (
+            ({"outputBytes": 10}, "output_budget_changed"),
+            ({"candidateIdentity": None}, "capture_identity_unavailable"),
+            ({"candidateIdentity": {**identity, "sourceId": "other"}}, "capture_identity_changed"),
+            ({"filesSha256": {**files, "values.splash": "changed"}}, "captured_source_bytes_changed"),
+            ({"executionInputs": {}}, "execution_inputs_unavailable"),
+            ({"executionInputs": {"vm-artifact": {"executableSha256": "runtime"}}}, "execution_inputs_unavailable"),
+            ({"executionInputs": {"vm-artifact": {**runtime, "executableSha256": "other"}}}, "executable_changed"),
+            ({"executionInputs": {"vm-artifact": {**runtime, "closedArtifactSha256": "other"}}}, "closed_artifact_changed"),
+        ):
+            with self.subTest(change=change):
+                result = decide({**candidate, **change})
+                self.assertEqual(result["decision"], "fallback")
+                self.assertIn(reason, result["reasons"])
+        self.assertEqual(decide({**candidate, "sourceSelection": "selected"})["decision"], "required")
+        self.assertEqual(decide({**candidate, "sourceSelection": "unavailable"})["decision"], "fallback")
+
     def test_replayed_fallback_does_not_hide_raw_miss(self):
         rows = [
             {"control": "arithmetic", "lane": "vm-source", "sourceSelection": "selected", "fallback": None,

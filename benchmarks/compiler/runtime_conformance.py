@@ -142,11 +142,13 @@ def go_host_case(test, evidence):
     require_go_test_pass((json.loads(line) for line in output.splitlines()), test, HOST_SUBTESTS.get(test, ()))
 
 
-def observe_command(command, cwd, evidence, *, artifact=None, label="execution"):
+def observe_command(command, cwd, evidence, *, artifact=None, label="execution", expected_inputs=None):
     inputs = {"executableSha256": Path(command[0])}
     if artifact is not None:
         inputs["closedArtifactSha256"] = artifact
     measured = {key: file_sha256(path) for key, path in inputs.items()}
+    if expected_inputs is not None and measured != expected_inputs:
+        raise ValueError(f"{label}: execution inputs differ from the frozen proposal")
     observation = dict(measured)
     try:
         result = record_process(command, cwd, observation, "stdoutSha256")

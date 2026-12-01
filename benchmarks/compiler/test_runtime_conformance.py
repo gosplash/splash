@@ -107,6 +107,27 @@ class RuntimeMatrixTest(unittest.TestCase):
                     conformance.observe_execution([executable, artifact], stage, evidence, artifact=artifact)
             self.assertNotIn("execution", evidence)
 
+    def test_frozen_inputs_are_checked_before_dispatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            executable, artifact = stage / "runtime", stage / "application.spb"
+            for target in ("executableSha256", "closedArtifactSha256"):
+                with self.subTest(target=target):
+                    executable.write_bytes(b"runtime")
+                    artifact.write_bytes(b"artifact")
+                    expected = {
+                        "executableSha256": hashlib.sha256(b"runtime").hexdigest(),
+                        "closedArtifactSha256": hashlib.sha256(b"artifact").hexdigest(),
+                    }
+                    expected[target] = hashlib.sha256(b"earlier bytes").hexdigest()
+                    evidence = {}
+                    with patch.object(conformance.embedding, "execute") as execute:
+                        with self.assertRaisesRegex(ValueError, "frozen proposal"):
+                            conformance.observe_command([executable, artifact], stage, evidence, artifact=artifact,
+                                                        expected_inputs=expected)
+                        execute.assert_not_called()
+                    self.assertNotIn("execution", evidence)
+
     def test_failed_execution_retains_observation(self):
         with tempfile.TemporaryDirectory() as directory:
             stage = Path(directory)
