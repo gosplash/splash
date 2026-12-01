@@ -132,7 +132,7 @@ The follow-up measured 900 and 1,800 cases on the same host and used the same co
 | 900 | 3.75 | 4.92 | 5.14 | 3.42 |
 | 1,800 | 5.58 | 6.17 | 6.36 | 4.69 |
 
-Each prebuilt measurement launches a native reference executable after one untimed verified launch. Edit measurements include the first launch after replacing the function with the equivalent edited implementation. Both workflows capture output. The VM figures in the edit table include source analysis, lowering, validation and execution. The generated probe grows the source and output with each added case. The 3,600-case Rust dev build exited on `SIGBUS`. The harness published zero matched timing records for that size.
+Each prebuilt measurement launches a native reference executable after one untimed verified launch. Edit measurements include the first launch after replacing the function with the equivalent edited implementation. Both workflows capture output. The VM figures in the edit table include source analysis, lowering, validation and execution. The generated probe grows the source and output with each added case. The original 3,600-case Rust dev build exited on `SIGBUS`. That run yielded zero matched timing records at that size.
 
 Use the pinned checkout from the earlier sweep. The commands below download and verify the measured executable from its CI run. The source build above is a reproduction of the compiler revision. This extension keeps the 90-second build limit and 30-second launch limit.
 
@@ -141,12 +141,38 @@ gh run download 46469096549 --repo gosplash/splash --name splash-darwin-arm64 --
 binary="$scratch/bin/splash-darwin-arm64"
 printf '%s  %s\n' 2a5f4a5dc2e96124d923770d67ee0437d52304586d45f6f74a2938d27eb9659b "$binary" | shasum -a 256 --check || exit 1
 chmod u+x "$binary"
-for cases in 900 1800 3600; do
+for cases in 900 1800; do
   python3 -B benchmarks/ttcs/invoice/benchmark.py --splash "$binary" \
     --splash-revision "$revision" --workflow edit --workflow prebuilt --samples 12 \
     --hardware "Apple M5 (10 cores, 32 GiB)" --case-count "$cases" \
     > "$scratch/invoice-extension-$cases.json"
 done
+```
+
+### Invoice probe at 3600 cases
+
+A separate run completed the 3,600-case probe using `RUST_MIN_STACK=33554432` (32 MiB) for Rust compiler threads. It used the pinned Splash executable, workload generator, tool versions, and timing boundaries above. Each cell is the median of 12 graded timings in milliseconds. The setting differs from the earlier runs, so this is a matched comparison at one size under the stated configuration. [All 108 timing records](../../../site/assets/research/invoice-scaling-3600-apple-m5-2026-11-30.json)
+
+**Incremental edit to result**
+
+| Invoice cases | Rust dev | Native Go | Splash through Go | Splash VM | Rust release |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3,600 | 424.91 | 1,103.58 | 1,130.37 | 55.81 | 4,449.76 |
+
+**Prebuilt native launch and output**
+
+| Invoice cases | Rust dev | Native Go | Splash through Go | Rust release |
+| --- | ---: | ---: | ---: | ---: |
+| 3,600 | 8.60 | 9.94 | 10.02 | 6.76 |
+
+Run this in the pinned checkout after verifying the CI binary as above. The 90-second build limit, 30-second launch limit, and independent oracle still apply.
+
+```bash
+RUST_MIN_STACK=33554432 python3 -B benchmarks/ttcs/invoice/benchmark.py \
+  --splash "$binary" --splash-revision "$revision" \
+  --workflow edit --workflow prebuilt --samples 12 \
+  --hardware "Apple M5 (10 cores, 32 GiB)" --case-count 3600 \
+  > "$scratch/invoice-3600-adjusted-stack.json"
 ```
 
 ## Apple M5 results
