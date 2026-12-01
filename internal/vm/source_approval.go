@@ -34,24 +34,33 @@ type SourceApproval struct {
 type sourceApprovalState struct {
 	authorization SourceAuthorization
 	use           approvalUse
+	durable       *durableSourceApproval
 }
 
 // NewSourceApproval issues approval using a snapshot of the host's decision.
 // An invalid typed argument produces an unissued handle.
 func NewSourceApproval(authorization SourceAuthorization) *SourceApproval {
+	authorization, ok := normalizeSourceAuthorization(authorization)
+	if !ok {
+		return &SourceApproval{}
+	}
+	return &SourceApproval{state: &sourceApprovalState{authorization: authorization}}
+}
+
+func normalizeSourceAuthorization(authorization SourceAuthorization) (SourceAuthorization, bool) {
 	request := &authorization.Request
 	argument := request.TypedArgument
 	if argument == (Value{}) {
 		argument = Value{Kind: ir.Int, Int: request.Argument}
 	} else if request.Argument != 0 {
-		return &SourceApproval{}
+		return SourceAuthorization{}, false
 	}
 	if !ir.IsPrimitiveValue(argument.Kind) || argument.Kind == ir.String && !utf8.ValidString(argument.Text) {
-		return &SourceApproval{}
+		return SourceAuthorization{}, false
 	}
 	request.Argument = 0
 	request.TypedArgument = sourceApprovalScalar(argument)
-	return &SourceApproval{state: &sourceApprovalState{authorization: authorization}}
+	return authorization, true
 }
 
 // sourceApprovalScalar retains only the checked type and its active value.
@@ -94,15 +103,27 @@ type SourceApprovalAudit struct {
 	Outcome     SourceApprovalOutcome
 }
 
-func (access SourceApprovalAccess) admit(request SourceApprovalRequest) bool {
+func (access SourceApprovalAccess) admit(request SourceApprovalRequest) SourceApprovalOutcome {
 	if access.Identity.Principal == "" || access.Identity.Invocation == "" ||
 		access.Approval == nil || access.Approval.state == nil || access.Clock == nil {
-		return false
+		return SourceDenied
 	}
 	state := access.Approval.state
 	authorization := state.authorization
-	return authorization.Request == request && authorization.Identity == access.Identity &&
-		!authorization.ExpiresAt.IsZero() && state.use.consume(access.Clock, authorization.ExpiresAt)
+	if authorization.Request != request || authorization.Identity != access.Identity ||
+		authorization.ExpiresAt.IsZero() || !state.use.consume(access.Clock, authorization.ExpiresAt) {
+		return SourceDenied
+	}
+	if durable := state.durable; durable != nil {
+		reply, err := durable.consume(durable.binding)
+		if err != nil || reply.Digest != durable.binding.Digest {
+			return SourceConsumptionUnknown
+		}
+		if !reply.Consumed {
+			return SourceDenied
+		}
+	}
+	return SourceAdmitted
 }
 
 func (runtime *Runtime) auditSourceApproval(access SourceApprovalAccess, declaration ir.SourceDeclaration, outcome SourceApprovalOutcome) {
@@ -113,16 +134,19 @@ func (runtime *Runtime) auditSourceApproval(access SourceApprovalAccess, declara
 	}
 }
 
-func (runtime *Runtime) admitSourceApproval(access SourceApprovalAccess, declaration ir.SourceDeclaration, argument Value) bool {
-	outcome := SourceDenied
-	admitted := access.admit(SourceApprovalRequest{
+func (runtime *Runtime) admitSourceApproval(access SourceApprovalAccess, declaration ir.SourceDeclaration, argument Value) *Error {
+	outcome := access.admit(SourceApprovalRequest{
 		CaptureID: runtime.program.SourceApprovalCapture, Declaration: declaration, TypedArgument: sourceApprovalScalar(argument),
 	})
-	if admitted {
-		outcome = SourceAdmitted
-	}
 	runtime.auditSourceApproval(access, declaration, outcome)
-	return admitted
+	switch outcome {
+	case SourceAdmitted:
+		return nil
+	case SourceConsumptionUnknown:
+		return &Error{Code: SourceApprovalIndeterminate, Detail: "durable source approval consumption is unknown", HostOutcomeUnknown: true}
+	default:
+		return &Error{Code: SourceApprovalDenied, Detail: sourceApprovalRequired}
+	}
 }
 
 const sourceApprovalRequired = "function requires an active source approval for the exact request and invocation"
