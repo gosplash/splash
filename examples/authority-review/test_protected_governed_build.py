@@ -10,7 +10,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-FIXTURE = REPO / "examples" / "warehouse-governed"
+FIXTURE = REPO / "testdata" / "governed"
 ORDER_TOOL = {"path": "commit_order.splash", "module": "governed_order", "name": "commit_order"}
 
 
@@ -97,7 +97,7 @@ class GovernedBuildTests(GovernedBuildFixture):
                 self.assertIn(reason, result.stderr)
                 self.assertFalse(self.output.exists())
 
-    def test_real_warehouse_artifacts_produce_bound_receipts(self):
+    def test_governed_artifacts_produce_bound_receipts(self):
         for entry, tool, size, digest in (
             ("read.splash", {"path": "read.splash", "module": "governed_read", "name": "stock"}, 648,
              "1bddc65adf8db8ceb5956a81d38b0404974360f5d09c3e91e3e088e1092d0995"),

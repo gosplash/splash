@@ -35,17 +35,8 @@ jobs:
         run: python3 -B -m unittest discover -s bindings/swift -p 'test_ios*probe.py'
       - name: Test Android probe host handling
         run: python3 -B -m unittest discover -s bindings/android -p 'test_*conformance.py'
-      - name: Test Warehouse Governed without a Go toolchain on PATH
-        shell: bash
-        run: |
-          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/warehouse-governed-oracle" ./examples/warehouse-governed
-          env PATH= "$RUNNER_TEMP/warehouse-governed-oracle" "$PWD/examples/warehouse-governed"
-      - name: Test durable Warehouse reservation
-        run: |
-          go test ./examples/warehouse-governed/testdata/durable-worker
-          python3 -B -m unittest discover -s examples/warehouse-durable-reservation -v
-      - name: Test public dependency attribution
-        run: python3 -B -m unittest discover -s benchmarks/compiler -p 'test_public_test_*.py'
+      - name: Test closed pure-VM verification evidence
+        run: python3 -B -m unittest discover -s benchmarks/compiler -p 'test_public_test_closed_vm_evidence.py'
       - name: Test runtime package integrity
         run: python3 -B -m unittest discover -s bindings -p 'test_package_*.py'
       - name: Test protected review and native integration

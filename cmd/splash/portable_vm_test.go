@@ -74,7 +74,7 @@ func TestPortableVMCLI(t *testing.T) {
 		}
 	})
 	t.Run("closed loader rejects governed profiles", func(t *testing.T) {
-		fixture := filepath.Join("..", "..", "examples", "warehouse-governed")
+		fixture := filepath.Join("..", "..", "testdata", "governed")
 		for _, entry := range []string{"read.splash", "commit.splash", "shortage.splash"} {
 			program, err := analyzeProgram(filepath.Join(fixture, entry))
 			if err != nil {

@@ -29,7 +29,7 @@ Source verification, backend admission, bytecode validation, runtime authorizati
 
 ## Runtime milestones
 
-The runtime roadmap tracks independently verifiable Splash capabilities. Invoice and Warehouse provide measured example workloads and regression oracles. Keep the exact sources, fixtures and reproduction instructions for published evidence. Warehouse-specific native receivers and package experiments are reproduced from pinned revisions. [Experiment instructions](examples/README.md#warehouse-native-receiver-experiment)
+The runtime roadmap tracks independently verifiable Splash capabilities. Invoice and Warehouse provide measured example workloads and regression oracles. Keep the exact sources, fixtures and reproduction instructions for published evidence. Warehouse-specific application, deployment and packaging experiments are reproduced from pinned revisions. [Experiment instructions](examples/README.md#warehouse-governed-application-experiments)
 
 ### 1. Independent application execution
 
@@ -44,7 +44,7 @@ The VM supports aggregate composition and allocation accounting, unit and one-pa
 
 ### 2. Governed stateful execution
 
-**Status:** The standalone Warehouse Governed example runs checked planning, scoped reads, and atomic commitment in the VM. The durable reference adds separate issuance and a trusted SQLite adapter for the example's typed Go committer. The Go backend delegates source approval to its demonstration host adapter. [Governed example](examples/warehouse-governed/) · [Durable reservation reference](examples/warehouse-durable-reservation/)
+**Status:** Splash's supported governed VM profiles exercise scoped reads and atomic commitment. The pinned Warehouse experiments demonstrate checked planning, separate approval issuance and a trusted SQLite adapter. The Go backend delegates source approval to its demonstration host adapter. [Governed experiment reproduction](examples/README.md#warehouse-governed-application-experiments)
 
 - The verified read-only and typed commit tools use checked exports bound to exact declarations and roles (VM-007). Extend callable entry points while preserving checked scope and visibility.
 - The typed operation registry carries scoped `inventory.lookup` (`DB.read`), `inventory.reserve` and `inventory.reserve_batch` (`DB.write`) through IR and bytecode (VM-008). Require the default-deny invocation model and checked request and result types for admitted operations.

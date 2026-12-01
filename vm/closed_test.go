@@ -75,7 +75,7 @@ func TestLoadClosedRejectsMalformedAndGovernedArtifacts(t *testing.T) {
 	closed := closedArtifact(t, `module app
 fn main() { println("hello") }
 `)
-	governed, err := verifiedFixture(t, filepath.Join("..", "examples", "warehouse-governed", "commit.splash")).EmitGovernedVM()
+	governed, err := verifiedFixture(t, filepath.Join("..", "testdata", "governed", "commit.splash")).EmitGovernedVM()
 	if err != nil {
 		t.Fatal(err)
 	}

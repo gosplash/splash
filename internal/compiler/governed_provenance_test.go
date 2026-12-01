@@ -17,7 +17,7 @@ import (
 )
 
 func TestGovernedVMProvenanceBindsExactOutputAndSelection(t *testing.T) {
-	fixture := "../../examples/warehouse-governed"
+	fixture := "../../testdata/governed"
 	tool := compiler.AuthorityFunctionID{Path: "read.splash", Module: "governed_read", Name: "stock"}
 	digest := sha256.Sum256([]byte("pinned verifier"))
 	for _, test := range []struct {
@@ -71,7 +71,7 @@ func TestGovernedVMProvenanceBindsExactOutputAndSelection(t *testing.T) {
 }
 
 func TestGovernedVMProvenanceUsesImmutableCaptureAndVerifier(t *testing.T) {
-	source := os.DirFS("../../examples/warehouse-governed")
+	source := os.DirFS("../../testdata/governed")
 	dirs := []string{filepath.Join(t.TempDir(), "warehouse"), filepath.Join(t.TempDir(), "warehouse")}
 	for _, dir := range dirs {
 		if err := os.CopyFS(dir, source); err != nil {
@@ -150,7 +150,7 @@ func independentGovernedID(prefix string, fields ...string) string {
 }
 
 func TestGovernedVMProvenanceRequiresUTF8CaptureEntry(t *testing.T) {
-	fixture := "../../examples/warehouse-governed"
+	fixture := "../../testdata/governed"
 	dir := filepath.Join(t.TempDir(), "warehouse")
 	if err := os.CopyFS(dir, os.DirFS(fixture)); err != nil {
 		t.Fatal(err)
