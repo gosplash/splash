@@ -1,0 +1,114 @@
+Source revision 68f9839615959c82bdcd8e065a31e26d340f6437
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Apple M5
+go version go1.26.3 darwin/arm64
+
+$ GOMAXPROCS=1 go test ./cmd/splash -run '^$' -bench '^BenchmarkDependencyFanOut$/^Edges(10000|100000)$/^(CaptureAnalyze|FirstIdentity|FirstAdjacency)$' -benchmem -benchtime=4x -count=7
+goos: darwin
+goarch: arm64
+pkg: gosplash.dev/splash/cmd/splash
+cpu: Apple M5
+BenchmarkDependencyFanOut/Edges10000/CaptureAnalyze         	       4	  31657562 ns/op	    361079 source-B	76617732 B/op	  176816 allocs/op
+BenchmarkDependencyFanOut/Edges10000/CaptureAnalyze         	       4	  27250177 ns/op	    361079 source-B	76617640 B/op	  176815 allocs/op
+BenchmarkDependencyFanOut/Edges10000/CaptureAnalyze         	       4	  27639375 ns/op	    361079 source-B	76617644 B/op	  176815 allocs/op
+BenchmarkDependencyFanOut/Edges10000/CaptureAnalyze         	       4	  27082458 ns/op	    361079 source-B	76617648 B/op	  176815 allocs/op
+BenchmarkDependencyFanOut/Edges10000/CaptureAnalyze         	       4	  26612625 ns/op	    361079 source-B	76638128 B/op	  176816 allocs/op
+BenchmarkDependencyFanOut/Edges10000/CaptureAnalyze         	       4	  26736750 ns/op	    361079 source-B	76679132 B/op	  176818 allocs/op
+BenchmarkDependencyFanOut/Edges10000/CaptureAnalyze         	       4	  27368438 ns/op	    361079 source-B	76597152 B/op	  176814 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstIdentity          	       4	    179427 ns/op	  374224 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstIdentity          	       4	    151073 ns/op	  374224 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstIdentity          	       4	    153896 ns/op	  374224 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstIdentity          	       4	    203219 ns/op	  374224 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstIdentity          	       4	    179396 ns/op	  374224 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstIdentity          	       4	    156552 ns/op	  374224 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstIdentity          	       4	    159416 ns/op	  374224 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstAdjacency         	       4	    530615 ns/op	   1340336 retained-live-B/op	 1340368 B/op	   10038 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstAdjacency         	       4	    530052 ns/op	   1340340 retained-live-B/op	 1340368 B/op	   10038 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstAdjacency         	       4	    531969 ns/op	   1340336 retained-live-B/op	 1340368 B/op	   10038 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstAdjacency         	       4	    535240 ns/op	   1340336 retained-live-B/op	 1340368 B/op	   10038 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstAdjacency         	       4	    528708 ns/op	   1340336 retained-live-B/op	 1340368 B/op	   10038 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstAdjacency         	       4	    525042 ns/op	   1340336 retained-live-B/op	 1340368 B/op	   10038 allocs/op
+BenchmarkDependencyFanOut/Edges10000/FirstAdjacency         	       4	    532500 ns/op	   1340336 retained-live-B/op	 1340368 B/op	   10038 allocs/op
+BenchmarkDependencyFanOut/Edges100000/CaptureAnalyze        	       4	 329946229 ns/op	   3601079 source-B	851689496 B/op	 1716409 allocs/op
+BenchmarkDependencyFanOut/Edges100000/CaptureAnalyze        	       4	 331892281 ns/op	   3601079 source-B	851689496 B/op	 1716409 allocs/op
+BenchmarkDependencyFanOut/Edges100000/CaptureAnalyze        	       4	 334672406 ns/op	   3601079 source-B	851689488 B/op	 1716409 allocs/op
+BenchmarkDependencyFanOut/Edges100000/CaptureAnalyze        	       4	 333920604 ns/op	   3601079 source-B	851689476 B/op	 1716409 allocs/op
+BenchmarkDependencyFanOut/Edges100000/CaptureAnalyze        	       4	 332675510 ns/op	   3601079 source-B	851689496 B/op	 1716409 allocs/op
+BenchmarkDependencyFanOut/Edges100000/CaptureAnalyze        	       4	 351583188 ns/op	   3601079 source-B	851689512 B/op	 1716409 allocs/op
+BenchmarkDependencyFanOut/Edges100000/CaptureAnalyze        	       4	 327397625 ns/op	   3601079 source-B	851689504 B/op	 1716409 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstIdentity         	       4	   1208583 ns/op	 3677648 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstIdentity         	       4	   3846094 ns/op	 3677648 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstIdentity         	       4	   1221854 ns/op	 3677648 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstIdentity         	       4	   1229000 ns/op	 3677648 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstIdentity         	       4	   3850938 ns/op	 3677648 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstIdentity         	       4	   1660573 ns/op	 3677648 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstIdentity         	       4	   2976531 ns/op	 3677648 B/op	      61 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstAdjacency        	       4	   6664063 ns/op	  12770992 retained-live-B/op	12771024 B/op	  100262 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstAdjacency        	       4	   6653072 ns/op	  12770992 retained-live-B/op	12771024 B/op	  100262 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstAdjacency        	       4	   6693198 ns/op	  12770992 retained-live-B/op	12771024 B/op	  100262 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstAdjacency        	       4	   6518032 ns/op	  12770992 retained-live-B/op	12771024 B/op	  100262 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstAdjacency        	       4	   6599698 ns/op	  12770992 retained-live-B/op	12771024 B/op	  100262 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstAdjacency        	       4	   6763094 ns/op	  12770992 retained-live-B/op	12771024 B/op	  100262 allocs/op
+BenchmarkDependencyFanOut/Edges100000/FirstAdjacency        	       4	   6791073 ns/op	  12771004 retained-live-B/op	12771024 B/op	  100262 allocs/op
+PASS
+ok  	gosplash.dev/splash/cmd/splash	33.449s
+
+$ GOMAXPROCS=1 go test ./cmd/splash -run '^$' -bench '^BenchmarkDependencyFanOut$/^Edges(10000|100000)$/^(WarmCompact|EncodeCompact)$' -benchmem -benchtime=180ms -count=7
+goos: darwin
+goarch: arm64
+pkg: gosplash.dev/splash/cmd/splash
+cpu: Apple M5
+BenchmarkDependencyFanOut/Edges10000/WarmCompact         	     336	    599956 ns/op	 1272792 B/op	     144 allocs/op
+BenchmarkDependencyFanOut/Edges10000/WarmCompact         	     362	    590131 ns/op	 1272792 B/op	     144 allocs/op
+BenchmarkDependencyFanOut/Edges10000/WarmCompact         	     385	    594960 ns/op	 1272792 B/op	     144 allocs/op
+BenchmarkDependencyFanOut/Edges10000/WarmCompact         	     388	    598720 ns/op	 1272792 B/op	     144 allocs/op
+BenchmarkDependencyFanOut/Edges10000/WarmCompact         	     354	    597868 ns/op	 1272792 B/op	     144 allocs/op
+BenchmarkDependencyFanOut/Edges10000/WarmCompact         	     354	    608623 ns/op	 1272792 B/op	     144 allocs/op
+BenchmarkDependencyFanOut/Edges10000/WarmCompact         	     342	    614703 ns/op	 1272792 B/op	     144 allocs/op
+BenchmarkDependencyFanOut/Edges10000/EncodeCompact       	  110190	      1902 ns/op	      2085 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges10000/EncodeCompact       	  112503	      1912 ns/op	      2085 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges10000/EncodeCompact       	  107916	      1923 ns/op	      2085 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges10000/EncodeCompact       	  111177	      1904 ns/op	      2085 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges10000/EncodeCompact       	  113740	      1915 ns/op	      2085 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges10000/EncodeCompact       	  112308	      1906 ns/op	      2085 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges10000/EncodeCompact       	  104983	      1894 ns/op	      2085 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges100000/WarmCompact        	      26	   8260639 ns/op	13668184 B/op	     605 allocs/op
+BenchmarkDependencyFanOut/Edges100000/WarmCompact        	      33	   5920170 ns/op	13668184 B/op	     605 allocs/op
+BenchmarkDependencyFanOut/Edges100000/WarmCompact        	      33	   5960405 ns/op	13668184 B/op	     605 allocs/op
+BenchmarkDependencyFanOut/Edges100000/WarmCompact        	      28	   6455966 ns/op	13668184 B/op	     605 allocs/op
+BenchmarkDependencyFanOut/Edges100000/WarmCompact        	      24	   8047083 ns/op	13669818 B/op	     605 allocs/op
+BenchmarkDependencyFanOut/Edges100000/WarmCompact        	      31	   7223657 ns/op	13668184 B/op	     605 allocs/op
+BenchmarkDependencyFanOut/Edges100000/WarmCompact        	      26	   7960066 ns/op	13668184 B/op	     605 allocs/op
+BenchmarkDependencyFanOut/Edges100000/EncodeCompact      	  110193	      1946 ns/op	      2088 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges100000/EncodeCompact      	  113161	      1921 ns/op	      2088 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges100000/EncodeCompact      	  113828	      1961 ns/op	      2088 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges100000/EncodeCompact      	  110839	      1903 ns/op	      2088 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges100000/EncodeCompact      	  110814	      1908 ns/op	      2088 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges100000/EncodeCompact      	  100764	      2081 ns/op	      2088 output-B	       0 B/op	       0 allocs/op
+BenchmarkDependencyFanOut/Edges100000/EncodeCompact      	  114692	      1883 ns/op	      2088 output-B	       0 B/op	       0 allocs/op
+PASS
+ok  	gosplash.dev/splash/cmd/splash	11.543s
+
+$ GOMAXPROCS=1 go test ./cmd/splash -run '^$' -bench '^BenchmarkDependencyFanOut$/^Edges(10000|100000)$/^FreshCLI$' -benchtime=32x -count=7
+goos: darwin
+goarch: arm64
+pkg: gosplash.dev/splash/cmd/splash
+cpu: Apple M5
+BenchmarkDependencyFanOut/Edges10000/FreshCLI         	      32	  35563542 ns/op	      2085 output-B	  35414250 p50-ns	  36797041 p95-ns
+BenchmarkDependencyFanOut/Edges10000/FreshCLI         	      32	  35862344 ns/op	      2085 output-B	  35868125 p50-ns	  37070417 p95-ns
+BenchmarkDependencyFanOut/Edges10000/FreshCLI         	      32	  35694051 ns/op	      2085 output-B	  35917667 p50-ns	  36802167 p95-ns
+BenchmarkDependencyFanOut/Edges10000/FreshCLI         	      32	  36876298 ns/op	      2085 output-B	  36559125 p50-ns	  42113333 p95-ns
+BenchmarkDependencyFanOut/Edges10000/FreshCLI         	      32	  35294744 ns/op	      2085 output-B	  35193958 p50-ns	  36400375 p95-ns
+BenchmarkDependencyFanOut/Edges10000/FreshCLI         	      32	  35422663 ns/op	      2085 output-B	  35245208 p50-ns	  36994584 p95-ns
+BenchmarkDependencyFanOut/Edges10000/FreshCLI         	      32	  36029320 ns/op	      2085 output-B	  35669750 p50-ns	  37898209 p95-ns
+BenchmarkDependencyFanOut/Edges100000/FreshCLI        	      32	 373428681 ns/op	      2088 output-B	 370227333 p50-ns	 400347417 p95-ns
+BenchmarkDependencyFanOut/Edges100000/FreshCLI        	      32	 375073132 ns/op	      2088 output-B	 375976416 p50-ns	 406376542 p95-ns
+BenchmarkDependencyFanOut/Edges100000/FreshCLI        	      32	 371460855 ns/op	      2088 output-B	 368469083 p50-ns	 392949292 p95-ns
+BenchmarkDependencyFanOut/Edges100000/FreshCLI        	      32	 374872349 ns/op	      2088 output-B	 373969625 p50-ns	 402207083 p95-ns
+BenchmarkDependencyFanOut/Edges100000/FreshCLI        	      32	 375197957 ns/op	      2088 output-B	 373729167 p50-ns	 403546750 p95-ns
+BenchmarkDependencyFanOut/Edges100000/FreshCLI        	      32	 370907168 ns/op	      2088 output-B	 367112208 p50-ns	 392701875 p95-ns
+BenchmarkDependencyFanOut/Edges100000/FreshCLI        	      32	 378018309 ns/op	      2088 output-B	 379547791 p50-ns	 399095792 p95-ns
+PASS
+ok  	gosplash.dev/splash/cmd/splash	100.047s
