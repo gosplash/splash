@@ -137,6 +137,24 @@ def output_mismatch(actual, cases):
     return None
 
 
+def check_conformance_output(output, cases, *, expect_rounding_failure=False):
+    actual = output.decode("ascii").splitlines()
+    expected = cases
+    if expect_rounding_failure:
+        mismatch = output_mismatch(actual, cases)
+        if mismatch is None or not mismatch.startswith("half-cent rounds up:"):
+            raise ValueError(f"expected the half-cent rounding control to fail (mismatch {mismatch!r})")
+        expected = []
+        for case in cases:
+            quantity, unit_cents, percent = case["inputs"]
+            subtotal = quantity * unit_cents
+            discount = subtotal * percent // 100
+            expected.append({**case, "expected": [subtotal, discount, subtotal - discount]})
+    mismatch = output_mismatch(actual, expected)
+    if mismatch is not None:
+        raise ValueError(mismatch)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lane", choices=("rust", "go", "splash", "splash-vm"), required=True)

@@ -1,0 +1,32 @@
+# Runtime conformance matrix
+
+Run from a clean checkout with Python 3.9 or newer and the Go version pinned in `go.mod`.
+
+```sh
+scratch=$(mktemp -d)
+go build -o "$scratch/splash" ./cmd/splash
+python3 -B benchmarks/compiler/runtime_conformance.py "$scratch/splash"
+```
+
+The JSON records the full case-by-lane inventory and status counts. It identifies the checked-out harness, the supplied compiler by executable SHA-256, and the compiler’s embedded source revision when available. Each lane names its evidence source. CLI and embedding cases execute with an empty PATH. Go builds and the governed tests require the local Go toolchain. The governed lane builds the checked-out Go runtime and tests. To compare a historical compiler, use a clean matching checkout and pin the binary and toolchain.
+
+| Case ID | Independent expectation |
+| --- | --- |
+| `invoice.reference` | All nine public cases match the checked-in expected cents. |
+| `invoice.edited` | The quotient-and-remainder implementation matches the same cases. |
+| `invoice.rounding-control` | Every output field matches the floor-rounding control and the half-cent case differs from the correct oracle. |
+| `arithmetic.float` | Native execution prints `1.5` for `3.0 / 2.0`. |
+| `warehouse.vm2` | All eleven measured orders match the literal report and conserve quantities and inventory through the sequence. |
+| `governed.single-commit` | One approved write changes stock and yields its exact receipt. Replay leaves stock and dispatch count at the committed values. |
+| `governed.batch-commit` | One adapter call commits both lines with the expected stock, receipt and redacted events. |
+| `governed.budget-denial` | The read uses the budget. The reservation emits a budget audit event before dispatch. A fresh invocation can use the original approval. |
+| `governed.durable-outcome` | A subsequent denied or budget-limited call preserves the exact first durable commit and reports the expected audit outcome. |
+
+The lanes represent execution entry points. `go-build` compiles Splash to a native Go executable. `vm-source` executes verified source, `vm-artifact` loads a closed artifact through the CLI, and `vm-go-embedding` loads a closed artifact through a separately built public Go consumer. `vm-governed-host` exercises repository-owned trusted reservation bindings using checked Go test assertions. Native Go lowering rejects the Result constructors used in the Warehouse sequence. VM lowering declines the Float-returning arithmetic probe. Closed entry points lack a host grant interface.
+
+- `passed` means execution matched the independent oracle or the exact checked governed assertion ran and passed.
+- `failed` means a declared case failed to execute or match its oracle. The command exits 1 if any case fails.
+- `unsupported` identifies a case outside the lane's declared capability.
+- `not_run` identifies a supported case whose lane was omitted with repeatable `--lane` flags.
+
+CI runs all lanes and retains the existing exact-limit and lifecycle oracles. This matrix supports the VM-013 transition decision. The current v0.2 candidate keeps explicit VM selection for `splash run` and native output as the default for `splash build`. [Roadmap](../../ROADMAP.md#3-portable-artifacts-and-embedding)

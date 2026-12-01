@@ -26,6 +26,10 @@ jobs:
           fi
       - name: Build the Splash CLI for integration checks
         run: go build -o "$RUNNER_TEMP/splash-test-cli" ./cmd/splash
+      - name: Grade the runtime conformance matrix
+        run: |
+          python3 -B -m unittest discover -s benchmarks/compiler -p test_runtime_conformance.py
+          python3 -B benchmarks/compiler/runtime_conformance.py "$RUNNER_TEMP/splash-test-cli"
       - name: Grade the Warehouse VM benchmark
         shell: bash
         run: python3 -B examples/warehouse-vm2/oracle.py "$RUNNER_TEMP/splash-test-cli"
