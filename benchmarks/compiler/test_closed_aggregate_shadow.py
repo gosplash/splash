@@ -1,7 +1,10 @@
 """Verify failure accounting and exact-root selection for the aggregate shadow cohort."""
 
 import copy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import closed_aggregate_shadow as shadow
 
@@ -25,6 +28,21 @@ def report_for(base="not_affected", candidate="not_affected"):
 
 
 class AggregateShadowTest(unittest.TestCase):
+    def test_prepare_only_stops_before_replay(self):
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            proposal = {"baseline": {}, "controls": []}
+            with (patch.object(shadow.conformance, "file_sha256", return_value="pinned"),
+                  patch.object(shadow.conformance.embedding, "build_consumer", return_value=output / "consumer"),
+                  patch.object(shadow, "prepare", return_value=proposal),
+                  patch.object(shadow, "prepare_runtime_inputs"),
+                  patch.object(shadow, "replay", side_effect=AssertionError("runtime dispatched"))):
+                receipt = shadow.run(output / "splash", output, prepare_only=True)
+            self.assertEqual(receipt["mode"], "prepare_only")
+            self.assertEqual(receipt["replayStatus"], "not_run")
+            self.assertTrue(receipt["requiresFullReplay"])
+            self.assertEqual({path.name for path in output.iterdir()}, {"proposal.json", "preparation.json"})
+
     def test_considers_both_root_captures(self):
         self.assertEqual(shadow.source_selection(report_for("affected")), "selected")
         self.assertEqual(shadow.source_selection(report_for(candidate="affected")), "selected")

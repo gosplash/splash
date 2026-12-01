@@ -66,6 +66,19 @@ class AggregateProvisioningTest(unittest.TestCase):
             with self.assertRaisesRegex(ReviewFailure, "policy"):
                 review.load_policy(canonical_json(policy))
 
+    def test_preparation_mode_requires_a_pinned_branch_and_no_current_observations(self):
+        comparison = {**self.comparison, "current": {**self.comparison["current"], "sourceRef": "refs/heads/control"}}
+        policy = {**self.policy, "comparison": comparison, "currentPreparation": True}
+        self.assertEqual(review.load_policy(canonical_json(policy)), policy)
+        with self.assertRaisesRegex(ReviewFailure, "policy"):
+            review.load_policy(canonical_json({**policy, "comparison": self.comparison}))
+        report = {**self.assessment(), "mode": "prospective", "current": comparison["current"]}
+        report["rows"] = [{**row, "currentObservation": "not_run"} for row in report["rows"]]
+        review.check_report(report, comparison, report["policySha256"], current_preparation=True)
+        report["rows"][0]["currentObservation"] = "passed"
+        with self.assertRaisesRegex(ReviewFailure, "assessment_mismatch"):
+            review.check_report(report, comparison, report["policySha256"], current_preparation=True)
+
     def test_checkout_policy_is_read_from_the_pinned_git_tree(self):
         with TemporaryDirectory() as scratch:
             repository = Path(scratch)

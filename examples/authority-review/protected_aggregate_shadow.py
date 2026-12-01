@@ -3,6 +3,7 @@
 import argparse
 from io import BytesIO
 import os
+import re
 from pathlib import Path
 import stat
 import sys
@@ -26,6 +27,8 @@ PUBLISHER_REF = "master"
 PUBLISHER_URL = "https://github.com/" + PUBLISHER
 POLICY = "aggregate-shadow-review.json"
 ARCHIVE = "splash-aggregate-shadow-evidence.zip"
+PREPARATION_ARCHIVE = "splash-aggregate-shadow-preparation.zip"
+HEAD_REF = re.compile(r"refs/heads/[A-Za-z0-9][A-Za-z0-9._/-]{0,179}")
 SIDES = ("prior", "current")
 CONTROLS = ("outside-capture", "dormant-helper", "imported-arithmetic", "propagated-result",
             "removed-call", "tighter-output-budget")
@@ -67,7 +70,11 @@ def load_policy(raw):
     try:
         policy = read_object(raw)
         assessor, artifacts, comparison = (policy[key] for key in ("assessor", "artifactIds", "comparison"))
-        if (set(policy) != {"schemaVersion", "assessor", "artifactIds", "comparison"}
+        fields = {"schemaVersion", "assessor", "artifactIds", "comparison"}
+        prospective = policy.get("currentPreparation") is True
+        if prospective:
+            fields.add("currentPreparation")
+        if (set(policy) != fields
                 or type(policy["schemaVersion"]) is not int or policy["schemaVersion"] != 1
                 or set(assessor) != {"revision", "tree"}
                 or any(not matches(COMMIT_ID, assessor[key]) for key in assessor)
@@ -79,11 +86,16 @@ def load_policy(raw):
             raise ValueError("invalid policy")
         for side in SIDES:
             pin = comparison[side]
-            if (set(pin) != {"revision", "tree", "archiveSha256", "runId", "attempt"}
+            fields = {"revision", "tree", "archiveSha256", "runId", "attempt"}
+            if prospective and side == "current":
+                fields.add("sourceRef")
+            if (set(pin) != fields
                     or not matches(COMMIT_ID, pin["revision"]) or not matches(COMMIT_ID, pin["tree"])
                     or not matches(SHA256, pin["archiveSha256"])
                     or any(not positive_integer(pin[key]) for key in ("runId", "attempt"))):
                 raise ValueError("invalid archive pin")
+            if "sourceRef" in pin and not matches(HEAD_REF, pin["sourceRef"]):
+                raise ValueError("invalid preparation source ref")
         if any(comparison["prior"][field] == comparison["current"][field]
                for field in ("revision", "runId", "archiveSha256")):
             raise ValueError("duplicate archive pin")
@@ -106,7 +118,7 @@ def policy_from_revision(revision):
     return data
 
 
-def inner_archive(wrapper, expected_digest):
+def inner_archive(wrapper, expected_digest, archive_name=ARCHIVE):
     try:
         with ZipFile(BytesIO(wrapper)) as bundle:
             members = bundle.infolist()
@@ -114,7 +126,7 @@ def inner_archive(wrapper, expected_digest):
                 raise ReviewFailure("invalid_producer_archive_inventory")
             member = members[0]
             kind = stat.S_IFMT(member.external_attr >> 16)
-            if (member.filename != ARCHIVE or member.orig_filename != ARCHIVE
+            if (member.filename != archive_name or member.orig_filename != archive_name
                     or kind not in (0, stat.S_IFREG) or member.flag_bits & 1
                     or member.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
                     or not 0 < member.file_size <= ARCHIVE_LIMIT):
@@ -128,10 +140,12 @@ def inner_archive(wrapper, expected_digest):
         raise ReviewFailure("invalid_producer_archive") from error
 
 
-def acquire_archive(provider, pin, artifact_id, directory, side):
+def acquire_archive(provider, pin, artifact_id, directory, side, *, prepare_only=False):
+    branch = pin["sourceRef"].removeprefix("refs/heads/") if prepare_only else PUBLISHER_REF
     policy = {"reviewRepository": PUBLISHER, "reviewRepositoryId": PUBLISHER_ID,
-              "reviewBranch": PUBLISHER_REF, "reviewRevision": pin["revision"]}
-    name = f"splash-aggregate-shadow-evidence-{pin['attempt']}"
+              "reviewBranch": branch, "reviewRevision": pin["revision"]}
+    archive_name = PREPARATION_ARCHIVE if prepare_only else ARCHIVE
+    name = f"{archive_name.removesuffix('.zip')}-{pin['attempt']}"
     route, artifact = authenticate_run_artifact(provider, policy, pin["runId"], artifact_id, name, WRAPPER_LIMIT)
     size = artifact["size_in_bytes"]
     path = directory / f"{side}-wrapper.zip"
@@ -140,7 +154,7 @@ def acquire_archive(provider, pin, artifact_id, directory, side):
     outer_digest = "sha256:" + sha256(wrapper)
     if len(wrapper) != size or outer_digest != artifact["digest"]:
         raise ReviewFailure("producer_wrapper_digest_mismatch")
-    return inner_archive(wrapper, pin["archiveSha256"]), {"id": artifact_id, "wrapperSha256": outer_digest}
+    return inner_archive(wrapper, pin["archiveSha256"], archive_name), {"id": artifact_id, "wrapperSha256": outer_digest}
 
 
 def run_assessment(policy, staged, workspace):
@@ -154,23 +168,27 @@ def run_assessment(policy, staged, workspace):
     env = {**public_git_env(), "GIT_DIR": str(objects)}
     if "GH_TOKEN" in os.environ:
         env["GH_TOKEN"] = os.environ["GH_TOKEN"]
+    mode_arguments = ["--current-preparation"] if policy.get("currentPreparation") else []
     return execute(
         [sys.executable, "-B", "-E", "-s", str(source / "benchmarks/compiler/aggregate_shadow_applicability.py"),
          "--policy", str(staged / "comparison.json"),
-         "--prior-archive", str(staged / "prior.zip"), "--current-archive", str(staged / "current.zip")],
+         "--prior-archive", str(staged / "prior.zip"), "--current-archive", str(staged / "current.zip"),
+         *mode_arguments],
         "aggregate_assessment_failed", cwd=source, env=env, timeout=240,
     )
 
 
-def check_report(report, comparison, comparison_sha):
+def check_report(report, comparison, comparison_sha, *, current_preparation=False):
     rows = report.get("rows")
-    if (type(report.get("schemaVersion")) is not int or report["schemaVersion"] != 1 or report.get("mode") != "shadow"
+    mode = "prospective" if current_preparation else "shadow"
+    if (type(report.get("schemaVersion")) is not int or report["schemaVersion"] != 1 or report.get("mode") != mode
             or report.get("fullReplayRequired") is not True or report.get("ordinaryFullCIRequired") is not True
             or report.get("policySha256") != comparison_sha
             or any(report.get(side) != comparison[side] for side in SIDES)
             or not isinstance(rows, list) or len(rows) != len(PAIRS)
             or {(row["control"], row["lane"]) for row in rows} != PAIRS
-            or any(row["status"] not in ("applicable", "fresh_replay_required") for row in rows)):
+            or any(row["status"] not in ("applicable", "fresh_replay_required") for row in rows)
+            or (current_preparation and any(row.get("currentObservation") != "not_run" for row in rows))):
         raise ReviewFailure("aggregate_assessment_mismatch")
 
 
@@ -189,6 +207,7 @@ def publish(context, provider, output):
     raw_policy = policy_from_revision(context["revision"])
     policy = load_policy(raw_policy)
     raw_comparison = canonical_json(policy["comparison"])
+    prospective = policy.get("currentPreparation") is True
     artifacts = {}
     inputs = {POLICY: raw_policy, "comparison.json": raw_comparison}
     with TemporaryDirectory(prefix=".aggregate-review-", dir=output.parent) as scratch:
@@ -197,18 +216,21 @@ def publish(context, provider, output):
         staged.mkdir()
         for side in SIDES:
             data, artifacts[side] = acquire_archive(provider, policy["comparison"][side],
-                                                   policy["artifactIds"][side], workspace, side)
+                                                   policy["artifactIds"][side], workspace, side,
+                                                   prepare_only=prospective and side == "current")
             inputs[f"{side}.zip"] = data
         for name, data in inputs.items():
             (staged / name).write_bytes(data)
         report = run_assessment(policy, staged, workspace)
         if len(report) > REPORT_LIMIT:
             raise ReviewFailure("aggregate_assessment_oversized")
-        check_report(read_object(report), policy["comparison"], sha256(raw_comparison))
+        check_report(read_object(report), policy["comparison"], sha256(raw_comparison),
+                     current_preparation=prospective)
         verify_staged(staged, inputs)
         (staged / "assessment.json").write_bytes(report)
         receipt = {
-            "schemaVersion": 1, "mode": "shadow", "review": {**context, "workflowId": workflow_id},
+            "schemaVersion": 1, "mode": "prospective" if prospective else "shadow",
+            "review": {**context, "workflowId": workflow_id},
             "assessor": policy["assessor"], "producerArtifacts": artifacts,
             "filesSha256": {name: sha256(data) for name, data in {**inputs, "assessment.json": report}.items()},
             "fullReplayRequired": True, "ordinaryFullCIRequired": True,

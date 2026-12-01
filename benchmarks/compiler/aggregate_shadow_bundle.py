@@ -20,6 +20,7 @@ REVISION = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 REPORTS = {"proposal.json", "report.json", *(f"{name}-impact.json" for name in shadow.CONTROLS)}
 MEMBERS = REPORTS | {"manifest.json"}
+PREPARATION_REPORTS = (REPORTS - {"report.json"}) | {"preparation.json"}
 MEMBER_LIMIT = 128 * 1024
 ARCHIVE_LIMIT = 512 * 1024
 
@@ -38,13 +39,14 @@ def read_bounded(path, limit):
     return data
 
 
-def read_archive(archive, expected_digest):
+def read_archive(archive, expected_digest, *, prepare_only=False):
     raw = read_bounded(archive, ARCHIVE_LIMIT)
     if not SHA256.fullmatch(expected_digest) or digest(raw) != expected_digest:
         raise ValueError("archive digest does not match the independent pin")
+    inventory = PREPARATION_REPORTS | {"manifest.json"} if prepare_only else MEMBERS
     with ZipFile(BytesIO(raw)) as bundle:
         members = bundle.infolist()
-        if len(members) != len(MEMBERS) or set(bundle.namelist()) != MEMBERS:
+        if len(members) != len(inventory) or set(bundle.namelist()) != inventory:
             raise ValueError("unexpected archive inventory")
         if any(member.compress_type != ZIP_STORED or member.file_size > MEMBER_LIMIT for member in members):
             raise ValueError("unsupported archive member encoding or size")
@@ -70,7 +72,11 @@ def verify_observation(observation, frozen, lane, output, fault):
 
 def verify_runtime_inputs(scenario, compiler_digest, consumer_digest):
     measurements = scenario["executionInputs"]
+    fields = {"vm-source": {"executableSha256"},
+              **dict.fromkeys(("vm-artifact", "vm-go-embedding"), {"executableSha256", "closedArtifactSha256"})}
     if (set(measurements) != set(shadow.LANES) or scenario["preparationErrors"]
+            or any(set(values) != fields[lane] or any(not SHA256.fullmatch(value) for value in values.values())
+                   for lane, values in measurements.items())
             or any(measurements[lane]["executableSha256"] != compiler_digest
                    for lane in ("vm-source", "vm-artifact"))
             or measurements["vm-go-embedding"]["executableSha256"] != consumer_digest
@@ -118,14 +124,11 @@ def verify_impact(impact, control):
             raise ValueError(f"{name}: expected conservative root widening")
 
 
-def verify_ledgers(files, compiler_digest):
+def verify_proposal(files, compiler_digest):
     proposal = json.loads(files["proposal.json"])
-    report = json.loads(files["report.json"])
     if (proposal["compilerSha256"] != compiler_digest or proposal["oracleSha256"] != digest(shadow.EXPECTED)
-            or report["proposalSha256"] != digest(files["proposal.json"])
-            or report["schemaVersion"] != 1 or report["mode"] != "shadow" or report["unexpected"]
-            or proposal["requiresFullReplay"] is not True or report["requiresFullReplay"] is not True):
-        raise ValueError("shadow report and proposal identities do not agree")
+            or proposal["requiresFullReplay"] is not True):
+        raise ValueError("unexpected shadow proposal identity")
 
     baseline = proposal["baseline"]
     consumer_digest = baseline["executionInputs"]["vm-go-embedding"]["executableSha256"]
@@ -135,17 +138,8 @@ def verify_ledgers(files, compiler_digest):
         raise ValueError("unexpected baseline output budget")
     if baseline["filesSha256"] != {name: digest(data) for name, data in sources.items()}:
         raise ValueError("baseline fixture digest mismatch")
-    if set(report["baseline"]) != set(shadow.LANES):
-        raise ValueError("baseline lane inventory mismatch")
-    for lane, observation in report["baseline"].items():
-        verify_observation(observation, baseline["executionInputs"][lane], lane, shadow.EXPECTED, None)
-
     controls = {control["control"]: control for control in proposal["controls"]}
-    rows = report["rows"]
-    pairs = {(row["control"], row["lane"]) for row in rows}
-    expected_pairs = {(name, lane) for name in shadow.CONTROLS for lane in shadow.LANES}
-    if (len(proposal["controls"]) != len(shadow.CONTROLS) or set(controls) != set(shadow.CONTROLS)
-            or len(rows) != len(expected_pairs) or pairs != expected_pairs):
+    if len(proposal["controls"]) != len(shadow.CONTROLS) or set(controls) != set(shadow.CONTROLS):
         raise ValueError("incomplete shadow case inventory")
 
     for name, control in controls.items():
@@ -159,16 +153,51 @@ def verify_ledgers(files, compiler_digest):
                 or control["fallback"] != fallback or control["filesSha256"] != expected_files):
             raise ValueError(f"{name}: staged source or impact evidence mismatch")
 
+        if (set(control["eligibility"]) != set(shadow.LANES)
+                or any(control["eligibility"][lane] != verify_eligibility(baseline, control, lane)
+                       for lane in shadow.LANES)):
+            raise ValueError(f"{name}: unexpected prepared eligibility")
+    return proposal, controls
+
+
+def verify_preparation(files, compiler_digest):
+    proposal, _ = verify_proposal(files, compiler_digest)
+    expected = shadow.preparation_ledger(proposal, digest(files["proposal.json"]))
+    receipt = json.loads(files["preparation.json"])
+    if (type(receipt.get("schemaVersion")) is not int or receipt.get("requiresFullReplay") is not True
+            or receipt != expected or receipt["unexpected"]):
+        raise ValueError("invalid aggregate preparation receipt")
+    return proposal, receipt
+
+
+def verify_ledgers(files, compiler_digest):
+    proposal, controls = verify_proposal(files, compiler_digest)
+    report = json.loads(files["report.json"])
+    if (report["proposalSha256"] != digest(files["proposal.json"])
+            or report["schemaVersion"] != 1 or report["mode"] != "shadow" or report["unexpected"]
+            or report["requiresFullReplay"] is not True):
+        raise ValueError("shadow report and proposal identities do not agree")
+    baseline = proposal["baseline"]
+    if set(report["baseline"]) != set(shadow.LANES):
+        raise ValueError("baseline lane inventory mismatch")
+    for lane, observation in report["baseline"].items():
+        verify_observation(observation, baseline["executionInputs"][lane], lane, shadow.EXPECTED, None)
+    rows = report["rows"]
+    pairs = {(row["control"], row["lane"]) for row in rows}
+    expected_pairs = {(name, lane) for name in shadow.CONTROLS for lane in shadow.LANES}
+    if len(rows) != len(expected_pairs) or pairs != expected_pairs:
+        raise ValueError("incomplete shadow case inventory")
+
     eligibility_counts = Counter()
     for row in rows:
         control, lane = controls[row["control"]], row["lane"]
         _, expected, fault = shadow.CONTROLS[row["control"]]
         frozen = control["executionInputs"][lane]
         verify_observation(row["observation"], frozen, lane, expected, fault)
-        eligibility = verify_eligibility(baseline, control, lane)
+        eligibility = control["eligibility"][lane]
         confirmed = eligibility["decision"] == "eligible" and row["observation"]["status"] == "passed"
         if (row["sourceSelection"] != control["sourceSelection"] or row["fallback"] != control["fallback"]
-                or row["eligibility"] != eligibility or control["eligibility"][lane] != eligibility
+                or row["eligibility"] != eligibility
                 or row["baselineStatus"] != "passed" or row["candidateStatus"] != row["observation"]["status"]
                 or row["confirmedEligibility"] is not confirmed):
             raise ValueError("replay row does not match the frozen proposal")
@@ -189,18 +218,20 @@ def checkout_binding(revision):
     return {"revision": revision, "tree": git("rev-parse", "HEAD^{tree}")}
 
 
-def package(directory, compiler, archive, revision):
+def package(directory, compiler, archive, revision, *, prepare_only=False):
     source = checkout_binding(revision)
     compiler_digest = conformance.file_sha256(compiler)
     settings = conformance.compiler_build_settings(compiler)
     if settings.get("vcs.revision") != revision or settings.get("vcs.modified") != "false":
         raise ValueError("compiler provenance does not match the clean checkout")
-    if {member.name for member in directory.iterdir()} != REPORTS:
+    inventory = PREPARATION_REPORTS if prepare_only else REPORTS
+    if {member.name for member in directory.iterdir()} != inventory:
         raise ValueError("incomplete evidence directory")
-    files = {name: read_bounded(directory / name, MEMBER_LIMIT) for name in sorted(REPORTS)}
-    verify_ledgers(files, compiler_digest)
+    files = {name: read_bounded(directory / name, MEMBER_LIMIT) for name in sorted(inventory)}
+    validator = verify_preparation if prepare_only else verify_ledgers
+    validator(files, compiler_digest)
     manifest = {
-        "schemaVersion": 1, "mode": "shadow", "source": source, "compilerSha256": compiler_digest,
+        "schemaVersion": 1, "mode": "prepare_only" if prepare_only else "shadow", "source": source, "compilerSha256": compiler_digest,
         "goVersion": subprocess.check_output(["go", "version"], env=conformance.go_environment(), text=True, timeout=15).strip(),
         "pythonVersion": sys.version.split()[0],
         "platform": {"system": sys.platform, "machine": platform.machine(),
@@ -221,19 +252,21 @@ def package(directory, compiler, archive, revision):
     return manifest
 
 
-def verify_contents(archive, source, expected_digest):
-    files = read_archive(archive, expected_digest)
+def verify_contents(archive, source, expected_digest, *, prepare_only=False):
+    files = read_archive(archive, expected_digest, prepare_only=prepare_only)
     manifest = json.loads(files.pop("manifest.json"))
-    if (manifest["schemaVersion"] != 1 or manifest["mode"] != "shadow" or manifest["source"] != source
+    mode = "prepare_only" if prepare_only else "shadow"
+    if (manifest["schemaVersion"] != 1 or manifest["mode"] != mode or manifest["source"] != source
             or manifest["filesSha256"] != {name: digest(data) for name, data in files.items()}
             or not SHA256.fullmatch(manifest["compilerSha256"])):
         raise ValueError("shadow evidence manifest does not match the archive and checkout")
-    proposal, report = verify_ledgers(files, manifest["compilerSha256"])
+    validator = verify_preparation if prepare_only else verify_ledgers
+    proposal, report = validator(files, manifest["compilerSha256"])
     return manifest, proposal, report
 
 
-def verify(archive, revision, expected_digest):
-    manifest, _, _ = verify_contents(archive, checkout_binding(revision), expected_digest)
+def verify(archive, revision, expected_digest, *, prepare_only=False):
+    manifest, _, _ = verify_contents(archive, checkout_binding(revision), expected_digest, prepare_only=prepare_only)
     return manifest
 
 
@@ -244,15 +277,16 @@ def main():
     for command in (producer, receiver):
         command.add_argument("--revision", required=True)
         command.add_argument("--archive", type=Path, required=True)
+        command.add_argument("--prepare-only", action="store_true")
     producer.add_argument("--reports", type=Path, required=True)
     producer.add_argument("--compiler", type=Path, required=True)
     receiver.add_argument("--archive-sha256", required=True)
     args = parser.parse_args()
     try:
         if args.command == "package":
-            manifest = package(args.reports, args.compiler, args.archive, args.revision)
+            manifest = package(args.reports, args.compiler, args.archive, args.revision, prepare_only=args.prepare_only)
         else:
-            manifest = verify(args.archive, args.revision, args.archive_sha256)
+            manifest = verify(args.archive, args.revision, args.archive_sha256, prepare_only=args.prepare_only)
     except (BadZipFile, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"aggregate shadow evidence: {error}\n")
     print(json.dumps(manifest, sort_keys=True))

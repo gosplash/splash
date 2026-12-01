@@ -2,9 +2,11 @@
 
 from copy import deepcopy
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 import aggregate_shadow_applicability as review
@@ -29,6 +31,30 @@ class AggregateShadowBundleTest(unittest.TestCase):
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             with self.assertRaisesRegex(ValueError, "archive inventory"):
                 bundle.read_archive(archive, digest)
+
+    def test_completed_and_prepared_archive_inventories_are_distinct(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "prepared.zip"
+            members = (bundle.MEMBERS - {"report.json"}) | {"preparation.json"}
+            with ZipFile(archive, "w") as output:
+                for name in members:
+                    output.writestr(name, b"{}")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            self.assertEqual(set(bundle.read_archive(archive, digest, prepare_only=True)), members)
+            with self.assertRaisesRegex(ValueError, "archive inventory"):
+                bundle.read_archive(archive, digest)
+
+    def test_preparation_never_promotes_a_runtime_observation(self):
+        proposal = {"controls": []}
+        raw = json.dumps(proposal).encode()
+        receipt = bundle.shadow.preparation_ledger(proposal, bundle.digest(raw))
+        with patch.object(bundle, "verify_proposal", return_value=(proposal, {})):
+            files = {"proposal.json": raw, "preparation.json": json.dumps(receipt).encode()}
+            self.assertEqual(bundle.verify_preparation(files, "compiler")[1]["replayStatus"], "not_run")
+            for change in ({"replayStatus": "passed"}, {"requiresFullReplay": False}, {"observations": []}):
+                files["preparation.json"] = json.dumps({**receipt, **change}).encode()
+                with self.assertRaisesRegex(ValueError, "preparation receipt"):
+                    bundle.verify_preparation(files, "compiler")
 
     def test_self_consistent_fallback_does_not_replace_expected_eligibility(self):
         files = {"main.splash": "main", "values.splash": "values"}
@@ -146,6 +172,21 @@ class AggregateApplicabilityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "run"):
             review.check_run({**self.run, "conclusion": "failure"}, self.pin)
 
+    def test_preparation_requires_its_own_workflow_event_and_exact_source_ref(self):
+        pin = {**self.pin, "sourceRef": "refs/heads/control", "runId": 32, "revision": "d" * 40}
+        preparation = {**self.run, "id": 32, "event": "workflow_dispatch", "workflow_id": 23, "run_number": 1,
+                       "head_sha": pin["revision"], "head_branch": "control", "path": review.PREPARATION_WORKFLOW,
+                       "created_at": "2026-11-30T00:02:00Z", "run_started_at": "2026-11-30T00:02:00Z",
+                       "updated_at": "2026-11-30T00:03:00Z"}
+        before = review.check_run(self.run, self.pin)
+        after = review.check_run(preparation, pin, prepare_only=True, workflow_id=23)
+        review.check_order(before, after, same_workflow=False)
+        with self.assertRaisesRegex(ValueError, "order"):
+            review.check_order(before, after)
+        for wrong in ({"path": review.WORKFLOW}, {"head_branch": "other"}, {"event": "push"}):
+            with self.assertRaisesRegex(ValueError, "dispatch"):
+                review.check_run({**preparation, **wrong}, pin, prepare_only=True, workflow_id=23)
+
     def test_matching_absent_environment_requires_fresh_replay(self):
         control = {
             "control": "outside-capture", "baseIdentity": {}, "candidateIdentity": {},
@@ -160,6 +201,11 @@ class AggregateApplicabilityTest(unittest.TestCase):
         manifest = {"platform": platform, "goVersion": "go version go1.26.2 linux/amd64", "pythonVersion": "3.14.4"}
         complete = (manifest, proposal, report)
         self.assertEqual(review.compare(complete, complete, True)[0]["status"], "applicable")
+        prepared = (manifest, proposal, {"mode": "prepare_only", "replayStatus": "not_run"})
+        control["eligibility"] = {"vm-source": row["eligibility"]}
+        result = review.compare(complete, prepared, True, current_preparation=True)[0]
+        self.assertEqual(result["status"], "applicable")
+        self.assertEqual(result["currentObservation"], "not_run")
         for incomplete in ({}, {**manifest, "goVersion": None}, {**manifest, "platform": {"system": "linux"}}):
             evidence = (incomplete, proposal, report)
             with self.subTest(manifest=incomplete):
