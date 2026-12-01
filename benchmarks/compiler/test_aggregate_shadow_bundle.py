@@ -1,11 +1,13 @@
 """Check archive identity and replay ledger integrity for the aggregate cohort."""
 
+from copy import deepcopy
 import hashlib
 from pathlib import Path
 import tempfile
 import unittest
 from zipfile import ZipFile
 
+import aggregate_shadow_applicability as review
 import aggregate_shadow_bundle as bundle
 
 
@@ -81,6 +83,112 @@ class AggregateShadowBundleTest(unittest.TestCase):
                                       "vm-artifact", output, None)
         with self.assertRaisesRegex(ValueError, "stdout digest"):
             bundle.verify_observation({**observation, "stdout": "41\n"}, frozen, "vm-artifact", output, None)
+
+
+class AggregateApplicabilityTest(unittest.TestCase):
+    def setUp(self):
+        self.pin = {"revision": "a" * 40, "tree": "b" * 40, "archiveSha256": "c" * 64,
+                    "runId": 31, "attempt": 1}
+        self.attestation = {
+            "subject": [{"name": review.ARCHIVE, "digest": {"sha256": self.pin["archiveSha256"]}}],
+            "predicateType": review.PROVENANCE,
+            "predicate": {
+                "buildDefinition": {"internalParameters": {"github": {
+                    "event_name": "push", "repository_id": str(review.REPOSITORY_ID),
+                    "runner_environment": "github-hosted"}}},
+                "runDetails": {"metadata": {"invocationId": review.invocation(self.pin)}},
+            },
+        }
+        self.run = {
+            "id": 31, "run_number": 12, "run_attempt": 1, "workflow_id": review.WORKFLOW_ID,
+            "repository": {"id": review.REPOSITORY_ID}, "head_repository": {"id": review.REPOSITORY_ID},
+            "path": review.WORKFLOW, "head_sha": self.pin["revision"], "head_branch": "master",
+            "status": "completed", "conclusion": "success", "event": "push",
+            "created_at": "2026-11-30T00:00:00Z", "run_started_at": "2026-11-30T00:00:00Z",
+            "updated_at": "2026-11-30T00:01:00Z",
+        }
+
+    def test_require_attestation_for_exact_invocation_and_subject(self):
+        certificate = {
+            "runInvocationURI": review.invocation(self.pin), "buildTrigger": "push",
+            "sourceRepositoryIdentifier": str(review.REPOSITORY_ID), "runnerEnvironment": "github-hosted",
+        }
+
+        def verified(statement, identity=certificate):
+            return {"verificationResult": {"statement": statement, "signature": {"certificate": identity}}}
+
+        review.check_attestation([verified(self.attestation)], self.pin)
+        for field in certificate:
+            wrong = {**certificate, field: "unexpected"}
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "attestation"):
+                review.check_attestation([verified(self.attestation, wrong)], self.pin)
+        for mutate in (
+            lambda statement: statement["predicate"]["runDetails"]["metadata"].update(invocationId="somewhere-else"),
+            lambda statement: statement["subject"][0]["digest"].update(sha256="d" * 64),
+            lambda statement: statement["predicate"]["buildDefinition"]["internalParameters"]["github"].update(
+                event_name="pull_request"),
+        ):
+            wrong = deepcopy(self.attestation)
+            mutate(wrong)
+            with self.assertRaisesRegex(ValueError, "attestation"):
+                review.check_attestation([verified(wrong)], self.pin)
+
+    def test_successful_dispatch_and_strict_order(self):
+        before = review.check_run(self.run, self.pin)
+        after_pin = {**self.pin, "runId": 32, "revision": "d" * 40}
+        successor = {**self.run, "id": 32, "run_number": 13, "head_sha": after_pin["revision"],
+                     "created_at": self.run["updated_at"], "run_started_at": self.run["updated_at"],
+                     "updated_at": "2026-11-30T00:02:00Z"}
+        with self.assertRaisesRegex(ValueError, "order"):
+            review.check_order(before, review.check_run(successor, after_pin))
+        successor.update(created_at="2026-11-30T00:01:01Z", run_started_at="2026-11-30T00:01:01Z")
+        review.check_order(before, review.check_run(successor, after_pin))
+        with self.assertRaisesRegex(ValueError, "run"):
+            review.check_run({**self.run, "conclusion": "failure"}, self.pin)
+
+    def test_matching_absent_environment_requires_fresh_replay(self):
+        control = {
+            "control": "outside-capture", "baseIdentity": {}, "candidateIdentity": {},
+            "filesSha256": {}, "outputBytes": 11,
+            "executionInputs": {"vm-source": {"executableSha256": "runner"}},
+        }
+        proposal = {"oracleSha256": "literal", "controls": [control]}
+        row = {"control": "outside-capture", "lane": "vm-source", "candidateStatus": "passed",
+               "eligibility": {"decision": "eligible", "reasons": ["matching_measured_inputs"]}}
+        report = {"rows": [row]}
+        platform = {"system": "linux", "machine": "x86_64", "runnerImage": "ubuntu26", "runnerImageVersion": "1.2.3"}
+        manifest = {"platform": platform, "goVersion": "go version go1.26.2 linux/amd64", "pythonVersion": "3.14.4"}
+        complete = (manifest, proposal, report)
+        self.assertEqual(review.compare(complete, complete, True)[0]["status"], "applicable")
+        for incomplete in ({}, {**manifest, "goVersion": None}, {**manifest, "platform": {"system": "linux"}}):
+            evidence = (incomplete, proposal, report)
+            with self.subTest(manifest=incomplete):
+                result = review.compare(evidence, evidence, True)[0]
+                self.assertEqual(result["status"], "fresh_replay_required")
+                self.assertIn("runner_environment_unavailable", result["reasons"])
+
+    def test_compare_only_admits_matching_literal_and_measured_inputs(self):
+        control = {
+            "control": "outside-capture", "baseIdentity": {"sourceId": "base", "analysisId": "base"},
+            "candidateIdentity": {"sourceId": "candidate", "analysisId": "candidate"},
+            "filesSha256": {"main.splash": "main"}, "outputBytes": 11,
+            "executionInputs": {"vm-artifact": {"executableSha256": "runner", "closedArtifactSha256": "bytecode"}},
+        }
+        row = {"control": "outside-capture", "lane": "vm-artifact", "candidateStatus": "passed",
+               "eligibility": {"decision": "eligible", "reasons": ["matching_measured_inputs"]}}
+        self.assertEqual(review.applicability(control, control, row, row, []),
+                         ("applicable", ["matching_inputs_and_prior_literal_pass"]))
+        self.assertEqual(review.applicability(control, control, row, row, ["harness_changed"])[0],
+                         "fresh_replay_required")
+        self.assertEqual(
+            review.applicability(control, control, {**row, "candidateStatus": "failed"}, row, [])[1],
+            ["prior_literal_not_passed"],
+        )
+        altered = deepcopy(control)
+        altered["executionInputs"]["vm-artifact"]["closedArtifactSha256"] = "different"
+        self.assertEqual(review.applicability(control, altered, row, row, [])[1], ["execution_inputs_changed"])
+        fallback = {**row, "eligibility": {"decision": "fallback", "reasons": ["output_budget_changed"]}}
+        self.assertEqual(review.applicability(control, control, row, fallback, [])[1], ["output_budget_changed"])
 
 
 if __name__ == "__main__":
