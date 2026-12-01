@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -25,8 +26,27 @@ func (declaration SourceDeclaration) valid() bool {
 type SourceApprovalGate struct {
 	Declaration SourceDeclaration
 	Function    int
-	Parameter   Kind
+	Parameters  []Kind
 	Result      Kind
+}
+
+// IsSourceApprovalSignature limits source approval to checked scalar values.
+func IsSourceApprovalSignature(parameters []Kind, result Kind) bool {
+	for _, parameter := range parameters {
+		if !IsPrimitiveValue(parameter) {
+			return false
+		}
+	}
+	return IsPrimitiveValue(result)
+}
+
+// CloneSourceApprovalGates copies gate metadata and each parameter list.
+func CloneSourceApprovalGates(gates []SourceApprovalGate) []SourceApprovalGate {
+	cloned := slices.Clone(gates)
+	for i := range cloned {
+		cloned[i].Parameters = slices.Clone(cloned[i].Parameters)
+	}
+	return cloned
 }
 
 // ValidateSourceApprovalGates checks that gate metadata and callable owners
@@ -56,8 +76,8 @@ func ValidateSourceApprovalGates(capture string, gates []SourceApprovalGate, ent
 			return fmt.Errorf("invalid or duplicate source approval gate owner or function")
 		}
 		owner, params, result := function(gate.Function)
-		if owner != gate.Declaration || !IsPrimitiveValue(gate.Parameter) || !IsPrimitiveValue(gate.Result) ||
-			len(params) != 1 || params[0] != gate.Parameter || result != gate.Result {
+		if owner != gate.Declaration || !IsSourceApprovalSignature(gate.Parameters, gate.Result) ||
+			!slices.Equal(params, gate.Parameters) || result != gate.Result {
 			return fmt.Errorf("source approval gate does not match its owned function and signature")
 		}
 		functions[gate.Function], owners[gate.Declaration] = true, true

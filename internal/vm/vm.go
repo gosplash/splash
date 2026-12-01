@@ -117,7 +117,7 @@ func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, e
 		HostImports:           slices.Clone(program.HostImports),
 		ToolExports:           slices.Clone(program.ToolExports),
 		SourceApprovalCapture: program.SourceApprovalCapture,
-		SourceApprovalGates:   slices.Clone(program.SourceApprovalGates),
+		SourceApprovalGates:   ir.CloneSourceApprovalGates(program.SourceApprovalGates),
 	}
 	for index := range snapshot.Functions {
 		fn := &snapshot.Functions[index]
@@ -289,7 +289,7 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 			runtime.auditSourceApproval(source, fn.SourceApproval, SourceBudgetExhausted)
 			return Value{}, &Error{Code: InstructionLimit, Source: fn.Code[0].Source, Detail: "instruction budget exhausted before source approval entry"}
 		}
-		if fault := runtime.admitSourceApproval(source, fn.SourceApproval, args[0]); fault != nil {
+		if fault := runtime.admitSourceApproval(source, fn.SourceApproval, args); fault != nil {
 			fault.Source = fn.Source
 			return Value{}, fault
 		}
@@ -535,7 +535,7 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 					runtime.auditSourceApproval(source, callee.SourceApproval, SourceBudgetExhausted)
 					return fail(InstructionLimit, "instruction budget exhausted before source approval entry")
 				}
-				if fault := runtime.admitSourceApproval(source, callee.SourceApproval, current.stack[base]); fault != nil {
+				if fault := runtime.admitSourceApproval(source, callee.SourceApproval, current.stack[base:]); fault != nil {
 					fault.Source, fault.InstructionCount, fault.FrameDepth = instruction.Source, dispatched, len(frames)
 					return Value{}, fault
 				}

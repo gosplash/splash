@@ -2,6 +2,7 @@ package vm
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -17,6 +18,9 @@ type SourceApprovalRequest struct {
 	// explicitly typed request and leave Argument zero.
 	Argument      int64
 	TypedArgument Value
+	// Set Arguments to an ordered list for an explicit request. An empty,
+	// non-nil list supplies zero arguments. Leave both unary fields zero.
+	Arguments []Value
 }
 
 // SourceAuthorization is the exact invocation approved by the trusted host.
@@ -38,7 +42,7 @@ type sourceApprovalState struct {
 }
 
 // NewSourceApproval issues approval using a snapshot of the host's decision.
-// An invalid typed argument produces an unissued handle.
+// An invalid request produces an unissued handle.
 func NewSourceApproval(authorization SourceAuthorization) *SourceApproval {
 	authorization, ok := normalizeSourceAuthorization(authorization)
 	if !ok {
@@ -49,17 +53,27 @@ func NewSourceApproval(authorization SourceAuthorization) *SourceApproval {
 
 func normalizeSourceAuthorization(authorization SourceAuthorization) (SourceAuthorization, bool) {
 	request := &authorization.Request
-	argument := request.TypedArgument
-	if argument == (Value{}) {
-		argument = Value{Kind: ir.Int, Int: request.Argument}
-	} else if request.Argument != 0 {
+	arguments := request.Arguments
+	if arguments == nil {
+		argument := request.TypedArgument
+		if argument == (Value{}) {
+			argument = Value{Kind: ir.Int, Int: request.Argument}
+		} else if request.Argument != 0 {
+			return SourceAuthorization{}, false
+		}
+		arguments = []Value{argument}
+	} else if request.Argument != 0 || request.TypedArgument != (Value{}) {
 		return SourceAuthorization{}, false
 	}
-	if !ir.IsPrimitiveValue(argument.Kind) || argument.Kind == ir.String && !utf8.ValidString(argument.Text) {
-		return SourceAuthorization{}, false
+	request.Arguments = make([]Value, len(arguments))
+	for i, argument := range arguments {
+		if !ir.IsPrimitiveValue(argument.Kind) || argument.Kind == ir.String && !utf8.ValidString(argument.Text) {
+			return SourceAuthorization{}, false
+		}
+		request.Arguments[i] = sourceApprovalScalar(argument)
 	}
 	request.Argument = 0
-	request.TypedArgument = sourceApprovalScalar(argument)
+	request.TypedArgument = Value{}
 	return authorization, true
 }
 
@@ -110,8 +124,11 @@ func (access SourceApprovalAccess) admit(request SourceApprovalRequest) SourceAp
 	}
 	state := access.Approval.state
 	authorization := state.authorization
-	if authorization.Request != request || authorization.Identity != access.Identity ||
-		authorization.ExpiresAt.IsZero() || !state.use.consume(access.Clock, authorization.ExpiresAt) {
+	if authorization.Request.CaptureID != request.CaptureID || authorization.Request.Declaration != request.Declaration ||
+		authorization.Identity != access.Identity || authorization.ExpiresAt.IsZero() ||
+		!slices.EqualFunc(authorization.Request.Arguments, request.Arguments, func(approved, actual Value) bool {
+			return approved == sourceApprovalScalar(actual)
+		}) || !state.use.consume(access.Clock, authorization.ExpiresAt) {
 		return SourceDenied
 	}
 	if durable := state.durable; durable != nil {
@@ -134,9 +151,9 @@ func (runtime *Runtime) auditSourceApproval(access SourceApprovalAccess, declara
 	}
 }
 
-func (runtime *Runtime) admitSourceApproval(access SourceApprovalAccess, declaration ir.SourceDeclaration, argument Value) *Error {
+func (runtime *Runtime) admitSourceApproval(access SourceApprovalAccess, declaration ir.SourceDeclaration, arguments []Value) *Error {
 	outcome := access.admit(SourceApprovalRequest{
-		CaptureID: runtime.program.SourceApprovalCapture, Declaration: declaration, TypedArgument: sourceApprovalScalar(argument),
+		CaptureID: runtime.program.SourceApprovalCapture, Declaration: declaration, Arguments: arguments,
 	})
 	runtime.auditSourceApproval(access, declaration, outcome)
 	switch outcome {

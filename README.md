@@ -208,7 +208,7 @@ The compiler and runtime are implemented in Go. Go source generation remains a t
 
 The VM currently supports checked signed 64-bit arithmetic, recursive functions, qualified module calls, immutable nominal records, supported optional and list types, lazy coalescing, short-circuit evaluation, and ordered list iteration.
 
-A trusted in-process host can authorize a verified approval-gated call with one scalar parameter and a scalar return with an exact, single-use approval. Host operations keep their own authorization requirements. Ordinary CLI runs carry empty authority. [VM source approval](docs/design/splash-ir-and-vm.md#source-level-approval)
+A trusted in-process host can authorize a verified approval-gated call with checked scalar parameters and a scalar return with an exact, single-use approval. Host operations keep their own authorization requirements. Ordinary CLI runs carry empty authority. [VM source approval](docs/design/splash-ir-and-vm.md#source-level-approval)
 
 Execution includes configurable instruction, frame, and logical aggregate-allocation limits. These limits do not constitute a complete process sandbox. Use OS-level isolation when executing untrusted source.
 
