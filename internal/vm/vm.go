@@ -289,8 +289,9 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 			runtime.auditSourceApproval(source, fn.SourceApproval, SourceBudgetExhausted)
 			return Value{}, &Error{Code: InstructionLimit, Source: fn.Code[0].Source, Detail: "instruction budget exhausted before source approval entry"}
 		}
-		if !runtime.admitSourceApproval(source, fn.SourceApproval, args[0]) {
-			return Value{}, &Error{Code: SourceApprovalDenied, Source: fn.Source, Detail: sourceApprovalRequired}
+		if fault := runtime.admitSourceApproval(source, fn.SourceApproval, args[0]); fault != nil {
+			fault.Source = fn.Source
+			return Value{}, fault
 		}
 	}
 	frames := []frame{makeFrame(functionID, fn, args)}
@@ -534,8 +535,9 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 					runtime.auditSourceApproval(source, callee.SourceApproval, SourceBudgetExhausted)
 					return fail(InstructionLimit, "instruction budget exhausted before source approval entry")
 				}
-				if !runtime.admitSourceApproval(source, callee.SourceApproval, current.stack[base]) {
-					return fail(SourceApprovalDenied, sourceApprovalRequired)
+				if fault := runtime.admitSourceApproval(source, callee.SourceApproval, current.stack[base]); fault != nil {
+					fault.Source, fault.InstructionCount, fault.FrameDepth = instruction.Source, dispatched, len(frames)
+					return Value{}, fault
 				}
 			}
 			next := makeFrame(instruction.Index, callee, current.stack[base:])
