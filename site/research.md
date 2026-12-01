@@ -252,7 +252,19 @@ The follow-up measured 900 and 1,800 cases on the same host and used the same co
 
 </div>
 
-The prebuilt-native launch and output measurements are available in the raw report and the reproduction notes. Each prebuilt measurement launches a native reference executable after one untimed verified launch. Edit measurements include the first launch after replacing the function with the equivalent edited implementation. Both workflows capture output. The VM figures in the edit table include source analysis, lowering, validation and execution. The generated probe grows the source and output with each added case. The 3,600-case Rust dev build exited on `SIGBUS`. The harness published zero matched timing records for that size.
+The prebuilt-native launch and output measurements are available in the raw report and the reproduction notes. Each prebuilt measurement launches a native reference executable after one untimed verified launch. Edit measurements include the first launch after replacing the function with the equivalent edited implementation. Both workflows capture output. The VM figures in the edit table include source analysis, lowering, validation and execution. The generated probe grows the source and output with each added case. The original 3,600-case Rust dev build exited on `SIGBUS`. That run yielded zero matched timing records at that size.
+
+### Invoice probe at 3600 cases
+
+A separate 3,600-case run completed with a 32 MiB Rust compiler thread stack. The run used the same pinned Splash compiler and oracle generator. This comparison applies to the adjusted configuration at 3,600 cases. The table shows median edit-to-result latency in milliseconds from 12 graded samples per cell. [Reproduction and prebuilt launch timings][invoice-3600-method] · [All 108 timing records]({{ '/assets/research/invoice-scaling-3600-apple-m5-2026-11-30.json' | relative_url }})
+
+<div class="research-table" role="region" aria-label="3600-case invoice edit to result timings" tabindex="0" markdown="1">
+
+| Invoice cases | Rust dev | Native Go | Splash through Go | Splash VM | Rust release |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3,600 | 424.91 | 1,103.58 | 1,130.37 | 55.81 | 4,449.76 |
+
+</div>
 
 ## Compiler scaling
 
@@ -311,6 +323,7 @@ Define infrastructure failures and reruns before dispatch. Treat an initial smal
 [rust-data]: https://raw.githubusercontent.com/gosplash/splash/0694a9b4ea833d4b6c96ee9a7063ecc2de1da826/benchmarks/ttcs/invoice/results/rust-comparison-apple-m5.json
 [invoice-scaling-method]: https://github.com/gosplash/splash/blob/master/benchmarks/ttcs/invoice/README.md#apple-m5-invoice-edit-scaling
 [invoice-extension-method]: https://github.com/gosplash/splash/blob/master/benchmarks/ttcs/invoice/README.md#extended-apple-m5-scaling
+[invoice-3600-method]: https://github.com/gosplash/splash/blob/master/benchmarks/ttcs/invoice/README.md#invoice-probe-at-3600-cases
 [vm-baseline]: https://raw.githubusercontent.com/gosplash/splash/e15ec6de9706c5c084d577c43bace12361566800/benchmarks/ttcs/invoice/results/vm-004-apple-m5.json
 [preservation-contracts]: https://github.com/gosplash/splash/blob/42f1b9ae388d160083ee47b0f0583b6cd8e871ac/docs/design/semantic-compiler-interface.md#module-preservation-contracts
 [preservation-implementation]: https://github.com/gosplash/splash/blob/42f1b9ae388d160083ee47b0f0583b6cd8e871ac/internal/compiler/authority_preservation.go
