@@ -1,6 +1,6 @@
 # Splash — Writing Guide
 
-This guide explains how to design and write Splash programs. The [specification](SPEC.md) owns language semantics; the [roadmap](ROADMAP.md) owns current capability status. Begin with the runnable [quick start](README.md#quick-start) and [Warehouse VM 2.0](examples/warehouse-vm2/README.md). The control-plane patterns below include illustrative designs using proposed standard-library adapters; they are not all runnable in the current release. Use the specification, supported example oracles, and release notes to establish what is executable.
+This guide explains how to design and write Splash programs. The [specification](SPEC.md) owns language semantics; the [roadmap](ROADMAP.md) owns current capability status. Begin with the runnable [quick start](README.md#quick-start). The control-plane patterns below include illustrative designs using proposed standard-library adapters; they are not all runnable in the current release. Use the specification, supported example oracles, and release notes to establish what is executable.
 
 ---
 

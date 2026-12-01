@@ -15,11 +15,10 @@ import tempfile
 REPO = Path(__file__).resolve().parents[2]
 INVOICE = REPO / "benchmarks/ttcs/invoice"
 sys.path.insert(0, str(INVOICE))
-sys.path.insert(0, str(REPO / "examples/warehouse-vm2"))
+sys.path.insert(0, str(REPO / "testdata/closed"))
 
 import embedding_oracle as embedding
 import grade as invoice
-import oracle as warehouse
 
 
 INVOICE_SOURCES = {
@@ -39,7 +38,7 @@ HOST_SUBTESTS = {
 CASES = {
     **dict.fromkeys(INVOICE_SOURCES, "small-invoice"),
     "arithmetic.float": "floating-point",
-    "warehouse.vm2": "aggregate-results",
+    "closed.aggregates": "aggregate-results",
     **dict.fromkeys(HOST_TESTS, "trusted-reservation"),
 }
 LANES = {
@@ -169,9 +168,9 @@ def grade_case(compiler, lane, case):
             output = native_output(compiler, entry, stage, execution_dir)
             if output != b"1.5\n":
                 raise ValueError(f"floating-point division returned {output!r}, want 1.5")
-        elif case == "warehouse.vm2":
-            output = vm_output(compiler, lane, warehouse.ROOT / "main.splash", stage, execution_dir)
-            warehouse.check_report(output)
+        elif case == "closed.aggregates":
+            output = vm_output(compiler, lane, embedding.ENTRY, stage, execution_dir)
+            embedding.check_probe_output(output)
         else:
             grade_invoice(compiler, lane, case, stage, execution_dir)
 

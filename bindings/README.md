@@ -20,7 +20,7 @@ CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off go build -o "$build_dir/splash" ./cm
 python3 -B bindings/package_macos.py --java-home "$java_home" --kotlinc "$kotlinc" test "$archive" "$build_dir/splash"
 ```
 
-The test command checks the archive inventory and SHA-256 of each payload, extracts it into a new temporary directory, and runs the existing lifecycle tests and independent Warehouse and invoice oracles. The C and Swift test clients link the extracted static archive. The Kotlin test client loads the extracted JAR and shared library with the JVM native-access flags. The consumers run with an empty runtime directory and `PATH`.
+The test command checks the archive inventory and SHA-256 of each payload, extracts it into a new temporary directory, and runs the lifecycle tests, the closed VM probe, and the independent invoice oracle. The C and Swift test clients link the extracted static archive. The Kotlin test client loads the extracted JAR and shared library with the JVM native-access flags. The consumers run with an empty runtime directory and `PATH`.
 
 `manifest.json` records the target, ABI version, bytecode version and profile, Git revision and working tree status at build start, the observed toolchain versions, and the SHA-256 of every other member. `dylibMinimumMacOS` records the shared library's Mach-O deployment version, which depends on the build toolchain. The manifest and hashes establish internal consistency. Verify publisher provenance separately before linking or loading a downloaded runtime.
 
@@ -40,7 +40,7 @@ CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=off go build -o "$build_dir/splash" ./cm
 python3 -B bindings/package_runtime.py --java-home "$java_home" --kotlinc "$kotlinc" test "$archive" "$build_dir/splash"
 ```
 
-The archive contains `include/splash_vm.h`, `lib/libsplash_vm.so`, `kotlin/SplashVM.jar`, the license, and the manifest. The fresh-extraction grader links the native C consumer against the packaged shared library and loads it from Kotlin/JVM. Both receivers run the same lifecycle, Warehouse, and invoice oracles with an empty runtime directory and `PATH`.
+The archive contains `include/splash_vm.h`, `lib/libsplash_vm.so`, `kotlin/SplashVM.jar`, the license, and the manifest. The fresh-extraction grader links the native C consumer against the packaged shared library and loads it from Kotlin/JVM. Both receivers run the same lifecycle, closed VM, and invoice checks with an empty runtime directory and `PATH`.
 
 The manifest field `soRequiredGLIBC` records the highest numeric GLIBC symbol version the ELF library requires. The reference ZIP reports `2.34` and ran on glibc `2.36`. The operating system, loader, and JDK can impose additional requirements. Use the Debian Bookworm baseline for the validated profile.
 
@@ -98,7 +98,7 @@ python3 -B bindings/android/conformance.py /absolute/path/to/splash \
   --ndk-bin "$NDK_BIN" --adb "$ADB" --serial emulator-5554
 ```
 
-The probe builds the closed C ABI shared library and two native executables for Android arm64 with API 24 as the build floor. It checks the ELF interpreter and dependency, then exercises ownership, active cancellation, exact resource limits, Warehouse and invoice behavior, and rejection of the governed profile. The host grades bytecode output with the public oracles. ADB stages the executables and bytecode in a fresh directory on the selected emulator and removes it after replay. Runtime commands execute with an empty `PATH`. This probe covers native shell execution.
+The probe builds the closed C ABI shared library and two native executables for Android arm64 with API 24 as the build floor. It checks the ELF interpreter and dependency, then exercises ownership, active cancellation, exact resource limits, closed VM and invoice behavior, and rejection of the governed profile. The host grades bytecode output with the public oracles. ADB stages the executables and bytecode in a fresh directory on the selected emulator and removes it after replay. Runtime commands execute with an empty `PATH`. This probe covers native shell execution.
 
 On Android 7.x, the probe consumes the single known Bionic advisory about the PIE flag for the exact probe executable and passes the remaining diagnostics to the grader unchanged. [Android NDK tools](https://developer.android.com/ndk/guides/other_build_systems) · [ADB shell protocol](https://android.googlesource.com/platform/packages/modules/adb/+/c362e05a76d7238f684234fe4ad6768c0c461b8d/SERVICES.TXT) · [Android 7.0 linker](https://android.googlesource.com/platform/bionic/+/android-7.0.0_r1/linker/linker.cpp#3772)
 
@@ -113,7 +113,7 @@ python3 -B bindings/android/apk_conformance.py /absolute/path/to/splash \
   --build-tools "$ANDROID_SDK_ROOT/build-tools/35.0.0" --java-home "$JAVA_HOME"
 ```
 
-The debug APK compiles against the AAR classes and packages the archive's exact ARM64 libraries. The command verifies the APK signature and 16 KiB ZIP alignment before installing it as Android user 0 under a randomly generated package name. It reads back the exact bytecode staged in the app's private directory, grades nonce-bound results with the Warehouse, invoice and lifecycle oracles, and removes the temporary app after replay. Physical Android testing remains a separate gate. [Android instrumentation CLI](https://developer.android.com/studio/test/command-line) · [Zipalign](https://developer.android.com/tools/zipalign)
+The debug APK compiles against the AAR classes and packages the archive's exact ARM64 libraries. The command verifies the APK signature and 16 KiB ZIP alignment before installing it as Android user 0 under a randomly generated package name. It reads back the exact bytecode staged in the app's private directory, grades nonce-bound results with the closed VM, invoice and lifecycle checks, and removes the temporary app after replay. Physical Android testing remains a separate gate. [Android instrumentation CLI](https://developer.android.com/studio/test/command-line) · [Zipalign](https://developer.android.com/tools/zipalign)
 
 ## Build and consume the closed Android library
 

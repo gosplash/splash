@@ -10,7 +10,7 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent
 REPO = PACKAGE.parents[1]
-sys.path.insert(0, str(REPO / "examples/warehouse-vm2"))
+sys.path.insert(0, str(REPO / "testdata/closed"))
 
 import embedding_oracle as oracle
 
@@ -61,7 +61,7 @@ def main():
             source.write_text('module ready\nfn main() { println("ready") }\n', encoding="utf-8")
             closed = stage / "ready.spb"
             oracle.build_closed(compiler, source, closed, stage)
-            oracle.grade_warehouse(compiler, stage / "consumer", stage, runtime)
+            oracle.grade_closed_probe(compiler, stage / "consumer", stage, runtime)
             oracle.grade_governed_admission(compiler, stage / "consumer", stage, runtime)
             oracle.grade_invoice(compiler, stage / "consumer", stage, runtime)
             oracle.successful(
@@ -73,7 +73,7 @@ def main():
     except (OSError, ValueError, subprocess.TimeoutExpired) as err:
         print(f"C embedding conformance failed ({err})", file=sys.stderr)
         return 1
-    print("Native C ABI lifecycle and both public oracles passed with an empty runtime PATH")
+    print("Native C ABI lifecycle and closed VM and invoice checks passed with an empty runtime PATH")
     return 0
 
 

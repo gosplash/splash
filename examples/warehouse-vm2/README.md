@@ -10,15 +10,6 @@ python3 -B examples/warehouse-vm2/oracle.py /absolute/path/to/splash
 
 The Python 3.9+ oracle runs the compiler with an empty `PATH`. It compares the decoded report with hand-entered expected outcomes, checks quantity and inventory conservation, and repeats the run to check byte-for-byte determinism. [Fixture inputs](fixture.json) · [Expected outcomes](expected.json)
 
-## Go embedding conformance
-
-```sh
-go build -o /tmp/splash ./cmd/splash
-python3 -B examples/warehouse-vm2/embedding_oracle.py /tmp/splash
-```
-
-The conformance command uses the local Go toolchain to build a consumer in a temporary module that imports `gosplash.dev/splash/vm`. Build dependencies come from the checkout. The harness grades the embedded, portable CLI, and source CLI results against the existing Warehouse and public invoice oracles. Execution uses an empty `PATH`, and artifact runs also use an empty working directory. The harness checks exact limits, partial output, cancellation, and rejection of a governed artifact. The public invoice rounding control fails independent grading in all three execution paths.
-
 ## Allocation and pricing
 
 The planner uses an immutable stock ledger. The newest row for a SKU supplies its current balance, and each allocation appends a row only when stock changes. It fills west stock before east stock. Lines and orders follow their linked source records in order.
@@ -36,6 +27,8 @@ The format uses one ASCII field per line. The header is `warehouse-vm2-v1`. An o
 - A rejected section lists a reason, the one-based line position, and SKU. Its inventory repeats the balances from before the order.
 
 The source fixture uses distinct positive order IDs and SKU IDs. Its linked records carry their own order, so the application needs no input counts or list-length operation. VM instruction, frame, and aggregate-slot budgets apply to execution. The oracle caps the report it decodes at 131,072 bytes.
+
+Run `python3 -B -m unittest discover -s examples/warehouse-vm2 -p test_oracle.py` to check the benchmark oracle itself.
 
 ## Exact fixture budgets
 

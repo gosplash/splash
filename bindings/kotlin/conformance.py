@@ -12,7 +12,7 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent
 REPO = PACKAGE.parents[1]
-sys.path.insert(0, str(REPO / "examples/warehouse-vm2"))
+sys.path.insert(0, str(REPO / "testdata/closed"))
 
 import embedding_oracle as oracle
 
@@ -166,7 +166,7 @@ def main():
                 oracle.execute([stage / "consumer", oversized], runtime),
                 "Kotlin bounded artifact read", b"", b"closed artifact byte limit",
             )
-            oracle.grade_warehouse(compiler, stage / "consumer", stage, runtime)
+            oracle.grade_closed_probe(compiler, stage / "consumer", stage, runtime)
             oracle.grade_governed_admission(compiler, stage / "consumer", stage, runtime)
             oracle.grade_invoice(compiler, stage / "consumer", stage, runtime)
             oracle.successful(
@@ -181,7 +181,7 @@ def main():
     except (OSError, ValueError, subprocess.TimeoutExpired) as err:
         print(f"Kotlin/JVM embedding conformance failed ({err})", file=sys.stderr)
         return 1
-    print("Native Kotlin/JVM lifecycle and both public oracles passed with an empty runtime PATH")
+    print("Native Kotlin/JVM lifecycle and closed VM and invoice checks passed with an empty runtime PATH")
     return 0
 
 

@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -153,15 +152,15 @@ func TestClosedApplicationPreservesCheckedIntegerLimits(t *testing.T) {
 	}
 }
 
-func warehouseProgram(t testing.TB, entry string) bytecode.Program {
+func closedFixtureProgram(t testing.TB, entry string) bytecode.Program {
 	t.Helper()
 	analyzed, diagnostics, err := compiler.Analyze(entry)
 	if err != nil {
-		t.Fatalf("Warehouse analysis: %v (%v)", err, diagnostics)
+		t.Fatalf("closed fixture analysis: %v (%v)", err, diagnostics)
 	}
 	verified, report, err := compiler.Verify(analyzed)
 	if err != nil {
-		t.Fatalf("Warehouse verification: %v (%v)", err, report)
+		t.Fatalf("closed fixture verification: %v (%v)", err, report)
 	}
 	program, err := verified.LowerVM()
 	if err != nil {
@@ -174,12 +173,12 @@ func warehouseProgram(t testing.TB, entry string) bytecode.Program {
 	return lowered
 }
 
-func TestClosedApplicationWarehouseRoundTrip(t *testing.T) {
-	root, err := filepath.Abs("../../examples/warehouse-vm2")
+func TestClosedApplicationAggregatesRoundTrip(t *testing.T) {
+	root, err := filepath.Abs("../../testdata/closed")
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := bytecode.EncodeClosedApplication(warehouseProgram(t, filepath.Join(root, "main.splash")))
+	data, err := bytecode.EncodeClosedApplication(closedFixtureProgram(t, filepath.Join(root, "main.splash")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +197,7 @@ func TestClosedApplicationWarehouseRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	moved, err := bytecode.EncodeClosedApplication(warehouseProgram(t, filepath.Join(relocated, "main.splash")))
+	moved, err := bytecode.EncodeClosedApplication(closedFixtureProgram(t, filepath.Join(relocated, "main.splash")))
 	if err != nil || !bytes.Equal(moved, data) {
 		t.Fatalf("relocated capture changed artifact bytes: %v", err)
 	}
@@ -207,7 +206,7 @@ func TestClosedApplicationWarehouseRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	artifact := filepath.Join(relocated, "warehouse.spb")
+	artifact := filepath.Join(relocated, "closed.spb")
 	if err := os.WriteFile(artifact, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -225,9 +224,9 @@ func TestClosedApplicationWarehouseRoundTrip(t *testing.T) {
 	}
 	encoded, err := bytecode.EncodeClosedApplication(loaded)
 	if err != nil || !bytes.Equal(encoded, data) {
-		t.Fatalf("decode/re-encode of Warehouse changed bytes: %v", err)
+		t.Fatalf("decode/re-encode changed artifact bytes: %v", err)
 	}
-	t.Logf("portable Warehouse footprint: %d bytes, sha256:%x", len(data), sha256.Sum256(data))
+	t.Logf("closed fixture footprint: %d bytes, sha256:%x", len(data), sha256.Sum256(data))
 
 	run := func(instructions, slots uint64) (string, error) {
 		var output bytes.Buffer
@@ -238,25 +237,26 @@ func TestClosedApplicationWarehouseRoundTrip(t *testing.T) {
 		err = runtime.RunMain()
 		return output.String(), err
 	}
-	full, err := run(25961, 813)
-	if err != nil || len(full) != 1396 ||
-		fmt.Sprintf("%x", sha256.Sum256([]byte(full))) != "9a079e5c10e0f61da7c40d37b78290d3c9f24fa65b40fb460b025424cbe42ccf" {
-		t.Fatalf("Warehouse exact budgets: output bytes=%d err=%v", len(full), err)
+	const instructions, slots = 229, 14
+	const prefix, expected = "ready\n1\n", "ready\n1\n42\n"
+	full, err := run(instructions, slots)
+	if err != nil || full != expected {
+		t.Fatalf("exact budgets: output=%q err=%v", full, err)
 	}
-	short, err := run(25961, 812)
+	short, err := run(instructions, slots-1)
 	var fault *vm.Error
-	if !errors.As(err, &fault) || fault.Code != vm.AggregateSlotLimit || short != strings.TrimSuffix(full, "end\n") ||
-		fault.Detail != "aggregate construction needs 5 slots with 4 remaining" {
-		t.Fatalf("one-below aggregate budget: %d bytes, %v", len(short), err)
+	if !errors.As(err, &fault) || fault.Code != vm.AggregateSlotLimit || short != prefix ||
+		fault.Detail != "aggregate construction needs 2 slots with 1 remaining" {
+		t.Fatalf("one-below aggregate budget: output=%q err=%v", short, err)
 	}
-	partial, err := run(25960, 813)
+	partial, err := run(instructions-1, slots)
 	if !errors.As(err, &fault) || fault.Code != vm.InstructionLimit || partial != full || fault.Detail != "instruction budget exhausted" {
-		t.Fatalf("one-below instruction budget: %d bytes, %v", len(partial), err)
+		t.Fatalf("one-below instruction budget: output=%q err=%v", partial, err)
 	}
 }
 
-func BenchmarkClosedApplicationWarehouse(b *testing.B) {
-	program := warehouseProgram(b, "../../examples/warehouse-vm2/main.splash")
+func BenchmarkClosedApplicationAggregates(b *testing.B) {
+	program := closedFixtureProgram(b, "../../testdata/closed/main.splash")
 	data, err := bytecode.EncodeClosedApplication(program)
 	if err != nil {
 		b.Fatal(err)
