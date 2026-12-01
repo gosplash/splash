@@ -72,7 +72,7 @@ Build a closed VM application once and run it from the portable `.spb` file:
 ./splash run invoice.spb --backend vm
 ```
 
-The build verifies the source and its imports. The runner validates the artifact before execution and uses the same instruction, frame, and aggregate limits as source execution, with an additional 128 KiB output limit. Version 1 supports a closed subset of pure applications and omits source locations from runtime diagnostics. `splash build` defaults to the Go-backed native build. [Closed application artifact format](internal/bytecode/closed-artifact.md)
+The build verifies the source and its imports. The runner validates the artifact before execution and applies the same instruction, frame, and aggregate limits as source execution. Set `--max-output-bytes N` to bound stdout for either form. Portable runs default to 128 KiB and can use a lower limit. Source runs have no stdout cap unless you set one. Version 1 supports a closed subset of pure applications and omits source locations from runtime diagnostics. `splash build` defaults to the Go-backed native build. [Closed application artifact format](internal/bytecode/closed-artifact.md)
 
 Go applications can load the same closed artifact with `gosplash.dev/splash/vm`. Instances run `main` with explicit limits, cooperative cancellation, and caller-owned output. [Closed Go embedding](docs/design/splash-ir-and-vm.md#closed-go-embedding)
 

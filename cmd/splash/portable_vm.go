@@ -13,7 +13,7 @@ import (
 	"gosplash.dev/splash/internal/vm"
 )
 
-const maxPortableVMOutput = 128 * 1024
+const maxPortableVMOutput uint64 = 128 * 1024
 
 func isVMArtifact(path string) bool {
 	return strings.EqualFold(filepath.Ext(path), ".spb")
@@ -115,24 +115,25 @@ func runVMArtifact(path string, output io.Writer, limits vm.Limits) error {
 	if err != nil {
 		return &vm.Error{Code: vm.InvalidBytecode, Detail: err.Error()}
 	}
-	bounded := &portableVMOutput{writer: output, remaining: maxPortableVMOutput}
-	runtime, err := vm.New(loaded, bounded, limits)
+	if limits.OutputBytes == nil || *limits.OutputBytes > maxPortableVMOutput {
+		maximum := maxPortableVMOutput
+		limits.OutputBytes = &maximum
+	}
+	if output != nil {
+		// Portable execution has always sent stdout through the sink's Write.
+		output = struct{ io.Writer }{output}
+	}
+	runtime, err := vm.New(loaded, output, limits)
 	if err != nil {
 		return err
 	}
-	return runtime.RunMain()
-}
-
-type portableVMOutput struct {
-	writer    io.Writer
-	remaining int
-}
-
-func (out *portableVMOutput) Write(data []byte) (int, error) {
-	if len(data) > out.remaining {
-		return 0, errors.New("portable VM output limit exceeded")
+	err = runtime.RunMain()
+	var fault *vm.Error
+	if errors.As(err, &fault) && fault.Code == vm.OutputLimit {
+		// Keep the portable CLI's existing limit diagnostic.
+		legacy := *fault
+		legacy.Code, legacy.Detail = vm.OutputError, "portable VM output limit exceeded"
+		return &legacy
 	}
-	n, err := out.writer.Write(data)
-	out.remaining -= n
-	return n, err
+	return err
 }

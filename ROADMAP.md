@@ -37,7 +37,7 @@ The VM supports aggregate composition and allocation accounting, unit and one-pa
 
 - Keep recoverable Result propagation, arithmetic faults, authorization failures and exhausted budgets independently tested.
 - Specify supported aggregate shapes precisely. Lists of optionals, nested optional wrappers, optional member access and maps should be introduced only where needed and with independent conformance. Define map key equality and iteration order before adding maps.
-- Bound aggregate traversal, serialization and input decoding separately from allocation accounting. Preserve nominal identity, immutable ownership and structural sharing; avoid recursively copying shared values.
+- The VM CLI accepts an explicit stdout byte budget for source and portable execution. The existing portable ceiling and embedding limits also apply. Bound aggregate traversal, serialization and input decoding separately from allocation accounting. Preserve nominal identity, immutable ownership and structural sharing; avoid recursively copying shared values.
 
 **Exit evidence:** Run the closed aggregate probe and the [runtime conformance matrix](benchmarks/compiler/runtime-conformance.md), including clean-environment execution with Go absent from `PATH`. Verify propagated failures across source and portable execution and check exact and one-below budgets in the embedding tests. Use the standalone Warehouse oracle for measurements of multi-line orders, pricing, conservation, and source-to-result latency.
 

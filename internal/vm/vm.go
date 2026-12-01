@@ -27,6 +27,7 @@ const (
 	AggregateSlotLimit   ErrorCode = "SPLASH_VM_AGGREGATE_SLOT_LIMIT"
 	HostCallLimit        ErrorCode = "SPLASH_VM_HOST_CALL_LIMIT"
 	OutputError          ErrorCode = "SPLASH_VM_OUTPUT_ERROR"
+	OutputLimit          ErrorCode = "SPLASH_VM_OUTPUT_LIMIT"
 	IntegerOverflow      ErrorCode = "SPLASH_RUNTIME_INTEGER_OVERFLOW"
 	DivisionByZero       ErrorCode = "SPLASH_RUNTIME_DIVISION_BY_ZERO"
 	AbsentOptional       ErrorCode = "SPLASH_RUNTIME_ABSENT_OPTIONAL"
@@ -68,6 +69,8 @@ type Limits struct {
 	AggregateSlots *uint64
 	// HostCalls uses Instructions when nil. New copies the value.
 	HostCalls *uint64
+	// OutputBytes counts completed stdout bytes, including newlines. Nil leaves it unset.
+	OutputBytes *uint64
 }
 
 type Value struct {
@@ -103,6 +106,7 @@ type Runtime struct {
 	maxFrames         int
 	maxAggregateSlots uint64
 	maxHostCalls      uint64
+	maxOutputBytes    uint64
 	enumIdentities    []aggregateValue
 	batchTarget       *reservationBatchTarget
 	// The address identifies this runtime's absent aggregate optionals.
@@ -142,9 +146,14 @@ func New(program bytecode.Program, output io.Writer, limits Limits) (*Runtime, e
 	if limits.HostCalls != nil {
 		maxHostCalls = *limits.HostCalls
 	}
+	maxOutputBytes := uint64(math.MaxUint64)
+	if limits.OutputBytes != nil {
+		maxOutputBytes = *limits.OutputBytes
+	}
 	runtime := &Runtime{
 		program: snapshot, output: output,
-		maxInstructions: limits.Instructions, maxFrames: limits.Frames, maxAggregateSlots: maxAggregateSlots, maxHostCalls: maxHostCalls,
+		maxInstructions: limits.Instructions, maxFrames: limits.Frames, maxAggregateSlots: maxAggregateSlots,
+		maxHostCalls: maxHostCalls, maxOutputBytes: maxOutputBytes,
 		enumIdentities: make([]aggregateValue, len(snapshot.Enums)),
 	}
 	for index := range runtime.enumIdentities {
@@ -314,6 +323,7 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 	}
 	composites := runtime.program.Composites
 	remainingAggregateSlots := runtime.maxAggregateSlots
+	remainingOutputBytes := runtime.maxOutputBytes
 	var dispatched, hostCalls uint64
 	for {
 		if done != nil {
@@ -411,7 +421,12 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 			if runtime.output == nil {
 				return fail(OutputError, "output hook is missing")
 			}
-			line := printValue(current.pop()) + "\n"
+			value := printValue(current.pop())
+			size := uint64(len(value)) + 1
+			if size > remainingOutputBytes {
+				return fail(OutputLimit, "output byte limit exceeded")
+			}
+			line := value + "\n"
 			written, err := io.WriteString(runtime.output, line)
 			if err != nil {
 				return fail(OutputError, err.Error())
@@ -419,6 +434,7 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 			if written != len(line) {
 				return fail(OutputError, io.ErrShortWrite.Error())
 			}
+			remainingOutputBytes -= size
 		case bytecode.MakeRecord, bytecode.MakeList, bytecode.MakeEnum:
 			count := instruction.Index
 			switch instruction.Op {

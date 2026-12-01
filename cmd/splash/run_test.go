@@ -31,7 +31,7 @@ func TestRunVMCli(t *testing.T) {
 		output, err := exec.Command(binary, "run", "--help").CombinedOutput()
 		if err != nil || !strings.Contains(string(output), "--backend vm") ||
 			!strings.Contains(string(output), "1000000") || !strings.Contains(string(output), "256") ||
-			!strings.Contains(string(output), "--max-aggregate-slots") {
+			!strings.Contains(string(output), "--max-aggregate-slots") || !strings.Contains(string(output), "--max-output-bytes") {
 			t.Fatalf("run help = %q, %v", output, err)
 		}
 	})

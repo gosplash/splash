@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"gosplash.dev/splash/internal/bytecode"
 	"gosplash.dev/splash/internal/compiler"
+	"gosplash.dev/splash/internal/vm"
 )
 
 func TestPortableVMCLI(t *testing.T) {
@@ -112,16 +114,92 @@ func TestPortableVMCLI(t *testing.T) {
 		if output, err := run("build", source, "--target", "vm"); err != nil {
 			t.Fatalf("build with default portable filename: %q, %v", output, err)
 		}
-		var stdout, stderr bytes.Buffer
-		cmd := exec.Command(binary, "run", artifact, "--backend", "vm")
-		cmd.Env = []string{"PATH="}
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		if err := cmd.Run(); err == nil ||
-			!strings.Contains(stderr.String(), "SPLASH_VM_OUTPUT_ERROR: portable VM output limit exceeded") {
-			t.Fatalf("expected output-limit failure, got %q, %v", &stderr, err)
+		for _, flags := range [][]string{nil, {"--max-output-bytes", "262144"}} {
+			var stdout, stderr bytes.Buffer
+			cmd := exec.Command(binary, append([]string{"run", artifact, "--backend", "vm"}, flags...)...)
+			cmd.Env = []string{"PATH="}
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err == nil ||
+				!strings.Contains(stderr.String(), "SPLASH_VM_OUTPUT_ERROR: portable VM output limit exceeded") {
+				t.Fatalf("expected output-limit failure with %v, got %q, %v", flags, &stderr, err)
+			}
+			if got := stdout.Len(); got != (128*1024)/(line+1)*(line+1) {
+				t.Fatalf("partial output with %v: got %d bytes", flags, got)
+			}
 		}
-		if got := stdout.Len(); got != (128*1024)/(line+1)*(line+1) {
-			t.Fatalf("partial output: got %d bytes", got)
+		if output, err := run("run", source, "--backend", "vm"); err != nil || len(output) != 150*(line+1) {
+			t.Fatalf("source run with default output budget = %d bytes, %v", len(output), err)
 		}
 	})
+}
+
+func TestVMCLIOutputByteBudget(t *testing.T) {
+	binary := buildSplashCLI(t)
+	dir := t.TempDir()
+	source := writeSplashFile(t, dir, "limits.splash", "module main\nfn print_first() { println(\"é\") }\nfn main() { print_first()\nprintln(\"😀\") }\n")
+	artifact := filepath.Join(dir, "limits.spb")
+	build := exec.Command(binary, "build", source, "--target", "vm", "-o", artifact)
+	build.Env = []string{"PATH="}
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("portable build = %q, %v", output, err)
+	}
+	for _, input := range []struct {
+		name, path, limitError string
+	}{
+		{"source", source, "SPLASH_VM_OUTPUT_LIMIT"},
+		{"portable", artifact, "SPLASH_VM_OUTPUT_ERROR: portable VM output limit exceeded"},
+	} {
+		t.Run(input.name, func(t *testing.T) {
+			for _, test := range []struct {
+				name, budget, stdout, errorText string
+			}{
+				{"default", "", "é\n😀\n", ""},
+				{"exact UTF-8 bytes", "8", "é\n😀\n", ""},
+				{"one byte short", "7", "é\n", input.limitError},
+				{"zero bytes", "0", "", input.limitError},
+				{"negative bytes", "-1", "", "invalid value"},
+				{"overflowing bytes", "18446744073709551616", "", "value out of range"},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					args := []string{"run", input.path, "--backend", "vm"}
+					if test.budget != "" {
+						args = append(args, "--max-output-bytes", test.budget)
+					}
+					cmd := exec.Command(binary, args...)
+					cmd.Env = []string{"PATH="}
+					var stdout, stderr bytes.Buffer
+					cmd.Stdout, cmd.Stderr = &stdout, &stderr
+					err := cmd.Run()
+					if stdout.String() != test.stdout || (err == nil) != (test.errorText == "") ||
+						test.errorText == "" && stderr.Len() != 0 || !strings.Contains(stderr.String(), test.errorText) {
+						t.Fatalf("stdout %q, stderr %q, error %v", &stdout, &stderr, err)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestPortableVMRetainsSinkWriteErrors(t *testing.T) {
+	dir := t.TempDir()
+	source := writeSplashFile(t, dir, "output.splash", "module main\nfn main() { println(42) }\n")
+	artifact := filepath.Join(dir, "output.spb")
+	if err := buildVMArtifact(source, artifact); err != nil {
+		t.Fatal(err)
+	}
+	var sink failingPortableSink
+	err := runVMArtifact(artifact, &sink, vm.Limits{Instructions: 20, Frames: 1})
+	var fault *vm.Error
+	if !errors.As(err, &fault) || fault.Code != vm.OutputError ||
+		fault.Detail != "fixture sink failure" || sink.Len() != 0 {
+		t.Fatalf("portable sink received %q with error %v", sink.String(), err)
+	}
+}
+
+type failingPortableSink struct {
+	bytes.Buffer
+}
+
+func (*failingPortableSink) Write([]byte) (int, error) {
+	return 0, errors.New("fixture sink failure")
 }
