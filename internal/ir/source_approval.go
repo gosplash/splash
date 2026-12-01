@@ -56,7 +56,7 @@ func ValidateSourceApprovalGates(capture string, gates []SourceApprovalGate, ent
 			return fmt.Errorf("invalid or duplicate source approval gate owner or function")
 		}
 		owner, params, result := function(gate.Function)
-		if owner != gate.Declaration || gate.Parameter != Int || gate.Result != Int ||
+		if owner != gate.Declaration || !IsPrimitiveValue(gate.Parameter) || !IsPrimitiveValue(gate.Result) ||
 			len(params) != 1 || params[0] != gate.Parameter || result != gate.Result {
 			return fmt.Errorf("source approval gate does not match its owned function and signature")
 		}

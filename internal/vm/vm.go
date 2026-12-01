@@ -289,7 +289,7 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 			runtime.auditSourceApproval(source, fn.SourceApproval, SourceBudgetExhausted)
 			return Value{}, &Error{Code: InstructionLimit, Source: fn.Code[0].Source, Detail: "instruction budget exhausted before source approval entry"}
 		}
-		if !runtime.admitSourceApproval(source, fn.SourceApproval, args[0].Int) {
+		if !runtime.admitSourceApproval(source, fn.SourceApproval, args[0]) {
 			return Value{}, &Error{Code: SourceApprovalDenied, Source: fn.Source, Detail: sourceApprovalRequired}
 		}
 	}
@@ -534,7 +534,7 @@ func (runtime *Runtime) run(functionID int, fn *bytecode.Function, args []Value,
 					runtime.auditSourceApproval(source, callee.SourceApproval, SourceBudgetExhausted)
 					return fail(InstructionLimit, "instruction budget exhausted before source approval entry")
 				}
-				if !runtime.admitSourceApproval(source, callee.SourceApproval, current.stack[base].Int) {
+				if !runtime.admitSourceApproval(source, callee.SourceApproval, current.stack[base]) {
 					return fail(SourceApprovalDenied, sourceApprovalRequired)
 				}
 			}

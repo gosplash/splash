@@ -4,15 +4,19 @@ import (
 	"context"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"gosplash.dev/splash/internal/ir"
 )
 
-// SourceApprovalRequest contains the exact checked Int request in a source capture.
+// SourceApprovalRequest contains the exact checked scalar request in a source capture.
 type SourceApprovalRequest struct {
 	CaptureID   string
 	Declaration ir.SourceDeclaration
-	Argument    int64
+	// Argument supplies the legacy Int request. Use TypedArgument for an
+	// explicitly typed request and leave Argument zero.
+	Argument      int64
+	TypedArgument Value
 }
 
 // SourceAuthorization is the exact invocation approved by the trusted host.
@@ -33,8 +37,35 @@ type sourceApprovalState struct {
 }
 
 // NewSourceApproval issues approval using a snapshot of the host's decision.
+// An invalid typed argument produces an unissued handle.
 func NewSourceApproval(authorization SourceAuthorization) *SourceApproval {
+	request := &authorization.Request
+	argument := request.TypedArgument
+	if argument == (Value{}) {
+		argument = Value{Kind: ir.Int, Int: request.Argument}
+	} else if request.Argument != 0 {
+		return &SourceApproval{}
+	}
+	if !ir.IsPrimitiveValue(argument.Kind) || argument.Kind == ir.String && !utf8.ValidString(argument.Text) {
+		return &SourceApproval{}
+	}
+	request.Argument = 0
+	request.TypedArgument = sourceApprovalScalar(argument)
 	return &SourceApproval{state: &sourceApprovalState{authorization: authorization}}
+}
+
+// sourceApprovalScalar retains only the checked type and its active value.
+func sourceApprovalScalar(value Value) Value {
+	switch value.Kind {
+	case ir.Int:
+		return Value{Kind: ir.Int, Int: value.Int}
+	case ir.Bool:
+		return Value{Kind: ir.Bool, Bool: value.Bool}
+	case ir.String:
+		return Value{Kind: ir.String, Text: value.Text}
+	default:
+		return Value{}
+	}
 }
 
 // SourceApprovalAccess supplies trusted context for one ordinary VM run.
@@ -82,10 +113,10 @@ func (runtime *Runtime) auditSourceApproval(access SourceApprovalAccess, declara
 	}
 }
 
-func (runtime *Runtime) admitSourceApproval(access SourceApprovalAccess, declaration ir.SourceDeclaration, argument int64) bool {
+func (runtime *Runtime) admitSourceApproval(access SourceApprovalAccess, declaration ir.SourceDeclaration, argument Value) bool {
 	outcome := SourceDenied
 	admitted := access.admit(SourceApprovalRequest{
-		CaptureID: runtime.program.SourceApprovalCapture, Declaration: declaration, Argument: argument,
+		CaptureID: runtime.program.SourceApprovalCapture, Declaration: declaration, TypedArgument: sourceApprovalScalar(argument),
 	})
 	if admitted {
 		outcome = SourceAdmitted

@@ -38,6 +38,80 @@ func TestSourceApprovalDeniesBeforeBodyWithoutTrustedAuthority(t *testing.T) {
 	}
 }
 
+func TestCheckedScalarSourceApprovalBindsTypeAndValue(t *testing.T) {
+	for _, test := range []struct {
+		name, signature, body, argument, output string
+		request, differentValue, differentType  vm.Value
+		resultKind                              ir.Kind
+	}{
+		{
+			name: "Bool to String", signature: "Bool) -> String", body: `return "confirmed"`,
+			argument: "false", output: "body\nconfirmed\n",
+			request: vm.Value{Kind: ir.Bool, Int: 99, Text: "unused"}, differentValue: vm.Value{Kind: ir.Bool, Bool: true},
+			differentType: vm.Value{Kind: ir.Int}, resultKind: ir.String,
+		},
+		{
+			name: "String to Bool", signature: "String) -> Bool", body: "return true",
+			argument: `"café"`, output: "body\ntrue\n",
+			request:        vm.Value{Kind: ir.String, Text: "café"},
+			differentValue: vm.Value{Kind: ir.String, Text: "cafe\u0301"},
+			differentType:  vm.Value{Kind: ir.Bool}, resultKind: ir.Bool,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			program := "module approval_fixture\napprove fn approve_value(value: " + test.signature +
+				" { println(\"body\") " + test.body + " }\nfn main() { let result = approve_value(" + test.argument + ") println(result) }\n"
+			owner := ir.SourceDeclaration{Path: "main.splash", Module: "approval_fixture", Name: "approve_value"}
+			verified, authorization := sourceApprovalFixture(t, program, owner)
+			requireSourceApprovalRun(t, verified, vm.HostAccess{}, sourceApprovalLimits, "", vm.SourceApprovalDenied)
+			authorization.Request.Argument = 0
+			for _, wrong := range []vm.Value{test.differentValue, test.differentType, {Kind: ir.IntOptional},
+				{Kind: ir.String, Text: "\xff"}} {
+				authorization.Request.TypedArgument = wrong
+				requireSourceApprovalRun(t, verified, fixtureSourceAccess(authorization), sourceApprovalLimits, "", vm.SourceApprovalDenied)
+			}
+
+			authorization.Request.TypedArgument = test.request
+			conflict := authorization
+			conflict.Request.Argument = 1
+			requireSourceApprovalRun(t, verified, fixtureSourceAccess(conflict), sourceApprovalLimits, "", vm.SourceApprovalDenied)
+
+			lowered, err := verified.LowerVM()
+			if err != nil {
+				t.Fatal(err)
+			}
+			executable, err := bytecode.Lower(lowered)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(executable.SourceApprovalGates) != 1 {
+				t.Fatalf("gate count = %d", len(executable.SourceApprovalGates))
+			}
+			gate := executable.SourceApprovalGates[0]
+			if gate.Declaration != owner || gate.Parameter != test.request.Kind || gate.Result != test.resultKind {
+				t.Fatalf("unexpected scalar gate: %+v", gate)
+			}
+
+			access := fixtureSourceAccess(authorization)
+			authorization.Request.TypedArgument = test.differentValue
+			var events []vm.SourceApprovalAudit
+			access.SourceApproval.Audit = func(event vm.SourceApprovalAudit) { events = append(events, event) }
+			requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, test.output, "")
+			requireSourceApprovalRun(t, verified, access, sourceApprovalLimits, "", vm.SourceApprovalDenied)
+			var outcomes []vm.SourceApprovalOutcome
+			for _, event := range events {
+				if event.Declaration != owner || event.CaptureID != authorization.Request.CaptureID {
+					t.Fatalf("unexpected audit event: %+v", event)
+				}
+				outcomes = append(outcomes, event.Outcome)
+			}
+			if !slices.Equal(outcomes, []vm.SourceApprovalOutcome{vm.SourceAdmitted, vm.SourceReturned, vm.SourceDenied}) {
+				t.Fatalf("unexpected audit outcomes: %v", outcomes)
+			}
+		})
+	}
+}
+
 var sourceApprovalLimits = vm.Limits{Instructions: 100, Frames: 3}
 var sourceApprovalNow = time.Unix(10, 0)
 
@@ -288,14 +362,12 @@ func TestSourceApprovalRetainsPolicyAndToolAdmission(t *testing.T) {
 		verificationError error
 	}{
 		{"nested approval expression", strings.Replace(sourceApprovalProgram, "let adjusted = adjust(-7)", "let adjusted = adjust(-7) + 1", 1), safety.ErrRejected},
-		{"unsupported signature", strings.Replace(sourceApprovalProgram, "n: Int) -> Int", "n: Int) -> String", 1), nil},
+		{"optional parameter", "module approval_fixture\napprove fn adjust(n: Int?) -> Int { return 0 }\nfn main() {}", nil},
+		{"optional result", "module approval_fixture\napprove fn adjust(n: Int) -> Int? { return none }\nfn main() {}", nil},
+		{"multiple parameters", "module approval_fixture\napprove fn adjust(n: Int, flag: Bool) -> Int { return n }\nfn main() {}", nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			source := test.source
-			if test.verificationError == nil {
-				source = strings.Replace(source, "return n + 1", "return \"body\"", 1)
-			}
-			program := analyze(t, writeSource(t, t.TempDir(), "main.splash", source))
+			program := analyze(t, writeSource(t, t.TempDir(), "main.splash", test.source))
 			verified, _, err := compiler.Verify(program)
 			if !errors.Is(err, test.verificationError) {
 				t.Fatalf("verification = %v, want %v", err, test.verificationError)
