@@ -7,11 +7,11 @@ permalink: /research/
 
 # Splash research
 
-Splash investigates whether an integrated programming language, semantic compiler, execution environment, and verification infrastructure can improve the quality of machine-authored software and the effectiveness of the system that produces it. Fast deterministic feedback is an enabling property: it makes continuous semantic understanding, verification, and execution practical.
+Splash studies whether a programming language, semantic compiler, execution environment, and verification infrastructure designed together improve machine-authored software and the ways people produce it. Performance makes frequent checks, semantic queries, and experiments practical across the program.
 
-We evaluate authorship, semantic understanding, authority, verification, integration, and execution. Outcomes include correctness, maintainability, preserved authority, reliability, effort, cost, rework, human oversight, and the time between recorded intent and trustworthy software in production. Component benchmarks establish technical feasibility; they do not establish these system-level benefits.
+We evaluate individual capabilities and their interaction. Measures include correctness, maintainability, preserved authority, runtime reliability, human oversight, effort, cost, rework, and elapsed delivery time. Component benchmarks and controlled trials support claims at different scopes. [Splash whitepaper]({{ '/' | relative_url }})
 
-**Time to Correct Software (TTCS)** is a task-level experimental metric: elapsed authoring time to the first observed snapshot accepted by an independent grader. We track completion, context use, and regressions alongside it. [TTCS research protocol][protocol]
+**Time to Correct Software (TTCS)** is a task-level experimental metric. It measures elapsed authoring time to the first observed snapshot accepted by an independent grader. Completion, context use, and regressions accompany the timing. [TTCS research protocol][protocol]
 
 [Hypotheses](#hypotheses) · [Semantic verification](#high-performance-semantic-verification) · [Warehouse control](#warehouse-composition-control) · [Pilot 001](#ttcs-pilot-001) · [Pilot 004](#ttcs-pilot-004) · [Execution benchmarks](#rust-and-go-execution-benchmarks) · [Compiler scaling](#compiler-scaling) · [Cross-module study](#proposed-cross-module-experiment)
 
@@ -19,15 +19,20 @@ We evaluate authorship, semantic understanding, authority, verification, integra
 
 ## Hypotheses
 
-1. **Faster feedback can shorten repair loops.** Compare backend workflows using the same Splash source, model, and grading criteria. To isolate latency itself, hold visible checks constant and vary feedback delay.
-2. **Compiler-derived context can reduce discovery and rework.** Test whether signatures, dependencies, effects, and diagnostic witnesses help agents make correct changes with less source context.
-3. **Explicit authority contracts can improve review.** Test whether compiler evidence helps catch unintended authority changes that pass functional tests. Evaluate this separately from conventional authoring tasks.
-4. **Semantic verification can improve integration and delivery.** Investigate whether compiler-derived authority comparisons, change impact, and provenance improve verification decisions and reduce integration costs and rework without weakening required evidence.
-5. **Portable, deterministic execution can improve consistency.** Evaluate conformance across supported runtimes and embedding environments, including resource limits and explicit host authorization. Measure correctness and reliability separately from latency.
+| Research area | Central question |
+| --- | --- |
+| Authorship | Can machines produce better software with less effort? |
+| Semantic understanding | Can checked program facts improve implementation and review decisions? |
+| Authority | Can explicit contracts make permissions and operating constraints enforceable? |
+| Verification | Can teams establish correctness more efficiently and reliably? |
+| Integration | Can independently authored changes be composed safely? |
+| Execution | Can verified software run consistently across supported environments? |
+
+Some experiments isolate a capability. The invoice benchmark compares execution feedback paths, and Pilot 004 varies how agents receive compiler context. An experiment that isolates feedback latency would hold the visible checks fixed and vary the delay. Other experiments study the capabilities in combination. The concurrent integration protocol holds grading fixed while varying whether integrators receive checked impact, authority, and provenance for the same combined revision. It tracks correctness, authority preservation, repair effort, and verified deployment under the stated conditions. [Execution benchmark](#rust-and-go-execution-benchmarks) · [Pilot 004](#ttcs-pilot-004) · [Concurrent integration protocol][concurrent]
 
 ## High-performance semantic verification
 
-As machines produce software faster, establishing the correctness and authority of those changes must become correspondingly inexpensive. Splash approaches this problem at the compiler level: it compares verified semantic representations of programs rather than asking a reviewer to reconstruct their consequences from textual diffs.
+Semantic comparison can give a reviewer direct evidence about how a change affects authority. Efficient comparison makes the same analysis practical for successive candidates during repair and integration.
 
 One example is required-approval analysis: determining which specific approval declarations occur on every resolved call path from an agent or tool root to a reachable privileged declaration. Splash uses the Lengauer–Tarjan dominator algorithm, canonical declaration identities, shared computation across equivalent roots, and independently bounded explanatory evidence. This establishes changes in modeled approval requirements without enumerating every possible execution path.
 
@@ -328,3 +333,4 @@ Define infrastructure failures and reruns before dispatch. Treat an initial smal
 [preservation-contracts]: https://github.com/gosplash/splash/blob/42f1b9ae388d160083ee47b0f0583b6cd8e871ac/docs/design/semantic-compiler-interface.md#module-preservation-contracts
 [preservation-implementation]: https://github.com/gosplash/splash/blob/42f1b9ae388d160083ee47b0f0583b6cd8e871ac/internal/compiler/authority_preservation.go
 [hosted-preservation-evidence]: https://github.com/gosplash/splash-authority-review-fixture/blob/bf720338d95d7b16399d343e06d89b30ad693d40/hosted-auth003-evidence.json
+[concurrent]: https://github.com/gosplash/splash/blob/master/docs/design/concurrent-integration-study.md

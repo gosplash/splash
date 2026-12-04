@@ -2,9 +2,9 @@
 
 **Designed for machines to write and humans to trust.**
 
-Splash is a statically typed programming language, semantic compiler, and independent execution environment designed for autonomous software engineering. It combines machine-queryable program knowledge, deterministic execution, explicit authority contracts, and verifiable changes.
+Splash brings together a statically typed programming language, a semantic compiler, an independent execution environment, and verification infrastructure for autonomous software engineering. It combines machine-queryable program knowledge, explicit authority contracts, verifiable changes, and deterministic execution.
 
-Software development was built around the constraints of human authorship. As machines increasingly write software, the foundations of software production must evolve. Splash explores whether an integrated, inherently fast toolchain can help produce better software and make it less expensive to understand, verify, integrate, and deploy.
+Software development was built around the constraints of human authorship. As machines increasingly write software, the foundations of software production must evolve. Splash asks whether those capabilities together can improve software quality and make it easier to understand, verify, integrate, deploy, and run software under human oversight.
 
 [Website](https://gosplash.dev) · [Research](https://gosplash.dev/research/) · [Releases](https://github.com/gosplash/splash/releases) · [Specification](SPEC.md) · [Roadmap](ROADMAP.md)
 
@@ -12,9 +12,9 @@ Software development was built around the constraints of human authorship. As ma
 
 We've accelerated the author of software without fundamentally changing the system through which software is produced. Programming languages, compilers, version control, pull requests, CI, and release processes evolved around the economics of human engineering. These systems were optimized for a different author.
 
-Splash explores a different foundation. Its capabilities are designed to work together:
+The research asks how six areas of engineering can benefit from capabilities designed to work together.
 
-| Capability | Engineering purpose |
+| Research area | Engineering purpose |
 | --- | --- |
 | **Authorship** | Give coding agents deterministic feedback and explicit contracts for implementation and repair. |
 | **Semantic understanding** | Make checked types, declarations, dependencies, effects, and coverage available to machines and humans. |
@@ -23,9 +23,9 @@ Splash explores a different foundation. Its capabilities are designed to work to
 | **Integration** | Compare semantic changes and investigate safe composition, review, and release. |
 | **Execution** | Run supported software consistently through validated bytecode and mediated host operations. |
 
-Performance is a property of this foundation: it makes frequent semantic queries, verification, and execution practical. It is not a substitute for evidence that the resulting software or workflow is better.
+Checked facts can inform an implementation decision, a change review, and a verification plan. Artifact provenance can then tie the reviewed candidate to the exact executable handed to a deployment system. Fast feedback makes this cycle practical at each step.
 
-The ultimate evaluation is the quality of software and the effectiveness of the system that produces it: correctness, maintainability, preserved authority, reliability, human oversight, effort, cost, rework, and elapsed time from intent to trustworthy production. Comparative advantages remain research questions.
+Evaluate Splash by the quality of the software it helps produce and the effectiveness of the workflow that produces it. Correctness, maintainability, authority preservation, reliability, human oversight, effort, cost, rework, and elapsed delivery time each contribute evidence. [Whitepaper](WHITEPAPER.md) · [Research](https://gosplash.dev/research/)
 
 Splash initially focuses on typed backend and control-plane software, including conventional applications that contain no AI runtime.
 
@@ -276,7 +276,8 @@ Each document has a distinct responsibility. Refer to its owner rather than dupl
 | [Agent instructions](CLAUDE.md) | Repository-specific instructions for coding assistants |
 | [Research](https://gosplash.dev/research/) | Experiments, reproducible measurements, and limitations |
 | [Designs](docs/design/) and [decisions](docs/decisions/) | Technical contracts, architecture decisions, and rationale |
-| [Original whitepaper](WHITEPAPER.md) and [original PRD](PRD.md) | Historical design intent, not current implementation claims |
+| [v0.2 whitepaper](WHITEPAPER.md) | The project thesis, architecture, and evidence at the v0.2 candidate |
+| [April 2026 whitepaper](https://github.com/gosplash/splash/blob/45b7644f27a850d830ea0e6687e7c2bcaa96d9b7/WHITEPAPER.md) and [original PRD](PRD.md) | Historical design intent |
 
 For technical interfaces, see [semantic compiler](docs/design/semantic-compiler-interface.md), [IR and VM](docs/design/splash-ir-and-vm.md), [governed runtime](docs/design/independent-execution-and-governed-runtime.md), and [authoring protocol](docs/design/time-to-correct-software.md).
 
